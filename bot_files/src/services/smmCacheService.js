@@ -406,70 +406,90 @@ async function fetchAndCacheSmmServices(force = false, appStore = null) {
 async function createSmmOrder({ serviceId, link, quantity, appStore = null }) {
   const cached = getCachedSmmServiceById(serviceId);
 
-  let targetUrl = cached?.providerUrl || process.env.SMM_API_URL;
-  let targetKey = cached?.providerKey || process.env.SMM_API_KEY;
+  const candidateProviders = [];
 
-  if (!targetUrl || !targetKey) {
-    if (appStore && typeof appStore.getSmmProviders === "function") {
-      const active = appStore.getSmmProviders().find((p) => p.enabled !== false && p.url && p.key);
-      if (active) {
-        targetUrl = active.url;
-        targetKey = active.key;
+  if (cached?.providerUrl && cached?.providerKey) {
+    candidateProviders.push({ name: cached.providerName || "SMM Provider", url: cached.providerUrl, key: cached.providerKey });
+  }
+
+  if (process.env.SMM_API_URL && process.env.SMM_API_KEY) {
+    if (!candidateProviders.some((p) => p.url === process.env.SMM_API_URL)) {
+      candidateProviders.push({ name: "الرئيسي (.env)", url: process.env.SMM_API_URL, key: process.env.SMM_API_KEY });
+    }
+  }
+
+  if (appStore && typeof appStore.getSmmProviders === "function") {
+    const storeProviders = appStore.getSmmProviders().filter((p) => p.enabled !== false && p.url && p.key);
+    for (const sp of storeProviders) {
+      if (!candidateProviders.some((p) => p.url === sp.url)) {
+        candidateProviders.push(sp);
       }
     }
   }
 
-  if (!targetUrl || !targetKey) {
+  if (!candidateProviders.length) {
     return { success: false, error: "missing_env" };
   }
 
-  const payload = {
-    key: targetKey,
-    action: "add",
-    service: String(serviceId),
-    link: String(link || ""),
-    quantity: Number(quantity),
-  };
+  let lastError = "network_error";
+  let lastRaw = null;
 
-  // Try POST first
-  try {
-    const postBody = new URLSearchParams();
-    Object.entries(payload).forEach(([key, value]) => postBody.append(key, String(value)));
-    const postResponse = await axios.post(targetUrl, postBody.toString(), {
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      timeout: 25000,
-      ...smmNetworkOptions,
-    });
-    const data = postResponse?.data;
-    if (data && (data.order || data.id)) {
-      return { success: true, orderId: String(data.order || data.id), raw: data };
+  for (const provider of candidateProviders) {
+    const payload = {
+      key: provider.key,
+      action: "add",
+      service: String(serviceId),
+      link: String(link || ""),
+      quantity: Number(quantity),
+    };
+
+    // Try POST first
+    try {
+      const postBody = new URLSearchParams();
+      Object.entries(payload).forEach(([key, value]) => postBody.append(key, String(value)));
+      const postResponse = await axios.post(provider.url, postBody.toString(), {
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        timeout: 25000,
+        ...smmNetworkOptions,
+      });
+      const data = postResponse?.data;
+      if (data && (data.order || data.id)) {
+        return { success: true, orderId: String(data.order || data.id), raw: data, providerName: provider.name };
+      }
+      if (data && data.error) {
+        lastError = String(data.error);
+        lastRaw = data;
+      }
+    } catch (error) {
+      logBotError("createSmmOrder.post", error, { serviceId, quantity, targetUrl: provider.url });
+      if (error.response?.data?.error) {
+        lastError = String(error.response.data.error);
+      } else if (error.message) {
+        lastError = error.message;
+      }
     }
-    if (data && data.error) {
-      return { success: false, error: String(data.error), raw: data };
+
+    // Try GET fallback
+    try {
+      const getResponse = await axios.get(provider.url, {
+        params: payload,
+        timeout: 25000,
+        ...smmNetworkOptions,
+      });
+      const data = getResponse?.data;
+      if (data && (data.order || data.id)) {
+        return { success: true, orderId: String(data.order || data.id), raw: data, providerName: provider.name };
+      }
+      if (data && data.error) {
+        lastError = String(data.error);
+        lastRaw = data;
+      }
+    } catch (error) {
+      logBotError("createSmmOrder.get", error, { serviceId, quantity, targetUrl: provider.url });
     }
-  } catch (error) {
-    logBotError("createSmmOrder.post", error, { serviceId, quantity, targetUrl });
   }
 
-  // Try GET fallback
-  try {
-    const getResponse = await axios.get(targetUrl, {
-      params: payload,
-      timeout: 25000,
-      ...smmNetworkOptions,
-    });
-    const data = getResponse?.data;
-    if (data && (data.order || data.id)) {
-      return { success: true, orderId: String(data.order || data.id), raw: data };
-    }
-    if (data && data.error) {
-      return { success: false, error: String(data.error), raw: data };
-    }
-  } catch (error) {
-    logBotError("createSmmOrder.get", error, { serviceId, quantity, targetUrl });
-  }
-
-  return { success: false, error: "network_error" };
+  return { success: false, error: lastError, raw: lastRaw };
 }
 
 module.exports = {

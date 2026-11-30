@@ -753,13 +753,47 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
         return true;
       }
 
+function explainSmmError(rawError, lang = "ar") {
+  const err = String(rawError || "").toLowerCase();
+  if (err.includes("not enough balance") || err.includes("insufficient balance") || err.includes("low balance")) {
+    return lang === "ar"
+      ? "❌ فشل التنفيذ: رصيد الموقع المزود (سيرفر الرشق) غير كافٍ حالياً."
+      : "❌ Order failed: Insufficient provider balance.";
+  }
+  if (err.includes("incorrect service") || err.includes("service not found") || err.includes("disabled")) {
+    return lang === "ar"
+      ? "❌ فشل التنفيذ: الخدمة غير متوفرة أو موقفة حالياً لدى سيرفر المزود."
+      : "❌ Order failed: Service unavailable at provider.";
+  }
+  if (err.includes("min") || err.includes("max") || err.includes("quantity")) {
+    return lang === "ar"
+      ? `❌ فشل التنفيذ: العدد المطلوب لا يتوافق مع حدود المزود (${rawError}).`
+      : `❌ Order failed: Quantity requirement mismatch (${rawError}).`;
+  }
+  if (err.includes("link") || err.includes("url")) {
+    return lang === "ar"
+      ? "❌ فشل التنفيذ: الرابط غير صالح أو القناة/المنشور خاص (Private)."
+      : "❌ Order failed: Invalid link or private post.";
+  }
+  if (err.includes("missing_env") || err.includes("key")) {
+    return lang === "ar"
+      ? "❌ فشل التنفيذ: مفتاح API الخاص بمزود الخدمة غير مضبوط."
+      : "❌ Order failed: Provider API key issue.";
+  }
+  return lang === "ar"
+    ? `❌ فشل تنفيذ العملية من المزود، حاول مرة أخرى (${rawError || "خطأ اتصال"}).`
+    : `❌ Provider failed to place order (${rawError || "Network error"}).`;
+}
+
       const order = await createSmmOrder({
         serviceId: state.serviceId,
         link: state.link,
         quantity,
+        appStore,
       });
 
       if (!order.success) {
+        const errorReasonText = explainSmmError(order.error, lang);
         await safeTelegramCall("handleSocialBoostTextInput.providerError", () =>
           bot.sendMessage(
             msg.chat.id,
@@ -771,7 +805,7 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
               total: formatRuble(total),
               currentBalance: formatRuble(currentBalance),
               afterBalance: formatRuble(currentBalance),
-              statusLine: lang === "ar" ? "❌ فشل تنفيذ العملية من المزود، حاول مرة أخرى." : "❌ Provider failed to place order.",
+              statusLine: errorReasonText,
             }),
             {
               reply_markup: {
