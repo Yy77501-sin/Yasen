@@ -601,12 +601,99 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
   );
 }
 
+async function sendKuraimiPosMenu(bot, chatId, options = {}) {
+  const lang = options.lang || "ar";
+  const isAr = lang === "ar";
+  const posNumber = String(process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim();
+  const posName = String(process.env.KURAIMI_POS_NAME || process.env.KURAIMI_ACCOUNT_NAME || "").trim();
+  const jeebCfg = getGatewayMethodConfig("jeeb", options.appStore || null);
+  const yerPerUsd = Math.max(1, Number(process.env.KURAIMI_YER_PER_USD || jeebCfg?.yer_per_usd || YER_PER_USD || 535));
+  const minYer = Math.max(1, Number(jeebCfg?.min_local || JEEB_MIN_YER || 200));
+
+  if (!posNumber) {
+    const text = isAr
+      ? [
+          "🏪 <b>الشحن عبر نقطة مشتريات كريمي (حاسب)</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          "⚠️ لم يتم ضبط رقم نقطة المشتريات في إعدادات البوت بعد.",
+          "يمكنك الشحن مؤقتاً بالتواصل المباشر مع الدعم الفني وسيتم تفعيل الشحن عبر النقطة فور إضافة الرقم (<code>KURAIMI_POS_NUMBER</code>).",
+        ].join("\n")
+      : [
+          "🏪 <b>Top Up via Kuraimi POS</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          "⚠️ Kuraimi POS number is not configured yet.",
+          "Please contact support to complete your deposit.",
+        ].join("\n");
+
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      text,
+      {
+        inline_keyboard: [
+          [{ text: isAr ? "💬 تواصل مع الدعم للشحن" : "💬 Contact Support", url: "https://t.me/Engineeer000" }],
+          [{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }],
+        ],
+      },
+      options.messageId,
+      "sendKuraimiPosMenu.unconfigured"
+    );
+  }
+
+  const lines = isAr
+    ? [
+        "🏪 <b>الشحن عبر نقطة مشتريات كريمي (حاسب)</b>",
+        "━━━━━━━━━━━━━━━━━━━",
+        `🔢 <b>رقم نقطة المشتريات (حاسب):</b> <code>${escapeHtml(posNumber)}</code>`,
+        ...(posName ? [`👤 <b>اسم النقطة / المستلم:</b> ${escapeHtml(posName)}`] : []),
+        `💱 <b>سعر الصرف:</b> كل <code>$1.00</code> = <code>${yerPerUsd} ر.ي</code>`,
+        `📉 <b>الحد الأدنى:</b> <code>${minYer} ر.ي</code>`,
+        "━━━━━━━━━━━━━━━━━━━",
+        "1️⃣ ادفع المبلغ المطلوب عبر <b>نقطة مشتريات كريمي (حاسب)</b> للرقم أعلاه (اضغط عليه للنسخ).",
+        "2️⃣ بعد السداد اضغط زر <b>«✅ تم الدفع — إرسال بيانات السداد»</b> بالأسفل لإرسال المبلغ ورقم المرجع/السند.",
+      ]
+    : [
+        "🏪 <b>Top Up via Kuraimi POS</b>",
+        "━━━━━━━━━━━━━━━━━━━",
+        `🔢 <b>Kuraimi POS Number:</b> <code>${escapeHtml(posNumber)}</code>`,
+        ...(posName ? [`👤 <b>Recipient:</b> ${escapeHtml(posName)}`] : []),
+        `💱 <b>Exchange Rate:</b> <code>$1.00</code> = <code>${yerPerUsd} YER</code>`,
+        `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
+        "━━━━━━━━━━━━━━━━━━━",
+        "1️⃣ Pay via <b>Kuraimi POS</b> using the number above (tap to copy).",
+        "2️⃣ Tap <b>«✅ I Paid — Submit Receipt»</b> below to submit the amount and reference.",
+      ];
+
+  return sendOrEditMessage(
+    bot,
+    chatId,
+    lines.join("\n"),
+    {
+      inline_keyboard: [
+        [
+          {
+            text: isAr ? "✅ تم الدفع — إرسال بيانات السداد" : "✅ I Paid — Submit Receipt",
+            callback_data: "topup:kuraimi_pos:submit",
+            style: "success",
+          },
+        ],
+        [{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }],
+      ],
+    },
+    options.messageId,
+    "sendKuraimiPosMenu"
+  );
+}
+
 async function sendGatewayWebAppLauncher(bot, chatId, methodKey, options = {}) {
   const lang = options.lang || "ar";
   const userId = Number(options.userId || 0);
   const method = String(methodKey || "").toLowerCase();
   if (method === "jeeb") {
     return sendJeebTopupMenu(bot, chatId, options);
+  }
+  if (method === "kuraimi_pos") {
+    return sendKuraimiPosMenu(bot, chatId, options);
   }
   const methodCfg = getGatewayMethodConfig(method, options.appStore || null);
   if (!methodCfg) {
@@ -620,41 +707,38 @@ async function sendGatewayWebAppLauncher(bot, chatId, methodKey, options = {}) {
     screen: "payment",
     v: String(process.env.WEBAPP_VERSION || "2026-04-28-2"),
   });
-  if (!webAppUrl) {
-    throw new Error("PUBLIC_BASE_URL is missing for WebApp launch");
-  }
 
   const methodLabel = lang === "ar"
     ? (methodCfg.title_ar || methodCfg.title_en || method)
     : (methodCfg.title_en || methodCfg.title_ar || method);
+  const accId = String(methodCfg.account_id || "").trim();
 
   const text = lang === "ar"
     ? [
-      `💳 ${methodLabel}`,
-      "",
-      "✨ تم تفعيل الدفع الذكي عبر واجهة تفاعلية.",
-      "اضغط الزر أدناه لفتح نافذة الدفع وإرسال بيانات العملية.",
+      `💳 <b>${escapeHtml(methodLabel)}</b>`,
+      "━━━━━━━━━━━━━━━━━━━",
+      ...(accId && accId !== "123456789" ? [`🆔 <b>معرّف باينانس (Pay ID):</b> <code>${escapeHtml(accId)}</code>`] : []),
+      "✨ حوّل المبلغ المطلوب بالـ USDT/USD ثم اضغط الزر أدناه لإدخال المبلغ ورقم العملية.",
     ].join("\n")
     : [
-      `💳 ${methodLabel}`,
-      "",
-      "✨ Smart payment flow is enabled for this gateway.",
-      "Tap the button below to open the payment web app.",
+      `💳 <b>${escapeHtml(methodLabel)}</b>`,
+      "━━━━━━━━━━━━━━━━━━━",
+      ...(accId && accId !== "123456789" ? [`🆔 <b>Binance Pay ID:</b> <code>${escapeHtml(accId)}</code>`] : []),
+      "✨ Transfer the amount in USDT/USD then tap below to enter the amount and Transaction ID.",
     ].join("\n");
 
-  const keyboard = {
-    inline_keyboard: [
-      [
-        {
-          text: lang === "ar" ? "🚀 فتح واجهة الدفع" : "🚀 Open Payment Web App",
-          web_app: { url: webAppUrl },
-        },
-      ],
-      [{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }],
-    ],
-  };
+  const rows = [];
+  if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
+    rows.push([
+      {
+        text: lang === "ar" ? "🚀 فتح واجهة الدفع" : "🚀 Open Payment Web App",
+        web_app: { url: webAppUrl },
+      },
+    ]);
+  }
+  rows.push([{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]);
 
-  return sendOrEditMessage(bot, chatId, text, keyboard, options.messageId, `sendGatewayWebAppLauncher.${method}`);
+  return sendOrEditMessage(bot, chatId, text, { inline_keyboard: rows }, options.messageId, `sendGatewayWebAppLauncher.${method}`);
 }
 
 async function createCryptoInvoiceForRub(userId, amountRub, asset) {
@@ -778,6 +862,7 @@ module.exports = {
   sendCryptomusUsdPrompt,
   sendCryptomusInvoiceCard,
   sendJeebTopupMenu,
+  sendKuraimiPosMenu,
   sendGatewayWebAppLauncher,
   sendCryptoInvoiceCheckout,
   sendStarsCheckout,

@@ -1,32 +1,23 @@
 const { t } = require("../locales");
 
 function getTopupHomeKeyboard(lang = "ar") {
+  const isAr = lang === "ar";
   return {
     inline_keyboard: [
       [
-        { text: lang === "ar" ? "🇸🇦 السعودية" : "🇸🇦 Saudi Arabia", callback_data: "topup:country:saudi" },
-        { text: lang === "ar" ? "🇾🇪 اليمن" : "🇾🇪 Yemen", callback_data: "topup:country:yemen" },
+        { text: isAr ? "📲 محفظة جيب" : "📲 Jaib Wallet", callback_data: "topup:auto:jeeb" },
+        { text: isAr ? "🏪 نقطة مشتريات كريمي" : "🏪 Kuraimi POS", callback_data: "topup:auto:kuraimi_pos" },
       ],
       [
-        { text: lang === "ar" ? "🇪🇬 مصر" : "🇪🇬 Egypt", callback_data: "topup:country:egypt" },
-        { text: lang === "ar" ? "🌍 عالمي" : "🌍 Global", callback_data: "topup:country:global" },
+        { text: isAr ? "💸 Binance Pay (ID)" : "💸 Binance Pay (ID)", callback_data: "topup:auto:binance" },
+        { text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "topup:auto:stars" },
       ],
       [
-        { text: "💸 Binance Pay", callback_data: "topup:auto:binance" },
-        { text: lang === "ar" ? "⭐ نجوم تليجرام" : "⭐ Telegram Stars", callback_data: "topup:auto:stars" },
+        { text: isAr ? "🪙 الشحن عبر العملات الرقمية" : "🪙 Pay with Crypto", callback_data: "topup:auto:crypto" },
       ],
       [
-        {
-          text: lang === "ar" ? "💎 الدفع مقابل العملات الرقمية" : "💎 Pay With Crypto",
-          callback_data: "topup:auto:cryptomus",
-        },
+        { text: isAr ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:main" },
       ],
-      [
-        { text: "📱 Vodafone Cash", callback_data: "topup:auto:vodafone" },
-        { text: lang === "ar" ? "📲 محفظة جيب" : "📲 Jeeb Wallet", callback_data: "topup:auto:jeeb" },
-      ],
-      [{ text: lang === "ar" ? "🪙 Crypto / عملات رقمية" : "🪙 Crypto / Digital Coins", callback_data: "topup:auto:crypto" }],
-      [{ text: lang === "ar" ? "🔙 Back / رجوع" : "🔙 Back / رجوع", callback_data: "menu:main" }],
     ],
   };
 }

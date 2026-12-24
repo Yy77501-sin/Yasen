@@ -1,7 +1,7 @@
-const { ADMIN_ID, isAdminUser } = require("../config");
+const { ADMIN_ID, isAdminUser, CRYPTO_PAY_TOKEN, CRYPTOMUS_MERCHANT_ID } = require("../config");
 const { SERVICE_KEYS } = require("../constants/menu");
 const { getArray, t, getUserLang } = require("../locales");
-const { escapeHtml } = require("../utils/formatters");
+const { escapeHtml, RUB_PER_USD, formatUsdInCurrency, getUserDisplayCurrency, formatUserBalance } = require("../utils/formatters");
 const { sendPlaceholderReply } = require("../services/menuService");
 const {
   ensureUserSubscribed,
@@ -47,6 +47,7 @@ const {
   sendCryptoAmountPrompt,
   sendCryptomusUsdPrompt,
   sendJeebTopupMenu,
+  sendKuraimiPosMenu,
   sendGatewayWebAppLauncher,
   sendPlaceholderTopupMethod,
   createStarsInvoice,
@@ -1358,6 +1359,74 @@ async function handleAdminCallbacks(bot, query, appStore) {
           return true;
         }
 
+        if (query.data.startsWith("admin:kuraimi_approve:") || query.data.startsWith("admin:kuraimi_reject:")) {
+          const isApprove = query.data.startsWith("admin:kuraimi_approve:");
+          const txRecordId = query.data.split(":")[2];
+          const txRecord = (appStore.transactions || []).find((t) => String(t.id) === String(txRecordId));
+          if (!txRecord || txRecord.type !== "topup_kuraimi_pending" || txRecord.status !== "pending") {
+            await safeTelegramCall("admin.kuraimi.already", () =>
+              bot.answerCallbackQuery(query.id, { text: "⚠️ تم معالجة هذا الطلب مسبقاً.", show_alert: true })
+            );
+            return true;
+          }
+
+          if (!isApprove) {
+            appStore.updateTransactionById(txRecord.id, { status: "rejected", reviewedAt: new Date().toISOString() });
+            await safeTelegramCall("admin.kuraimi.rejectEdit", () =>
+              bot.editMessageText(
+                `❌ <b>تم رفض طلب نقطة مشتريات كريمي</b>\n👤 العميل: <code>${txRecord.userId}</code>\n💵 المبلغ: <code>${txRecord.amountLocal} YER</code>`,
+                { chat_id: chatId, message_id: messageId, parse_mode: "HTML" }
+              )
+            );
+            await safeTelegramCall("admin.kuraimi.rejectNotify", () =>
+              bot.sendMessage(
+                txRecord.userId,
+                "❌ لم يتم تأكيد طلب السداد عبر نقطة مشتريات كريمي. يرجى التواصل مع الدعم الفني.",
+                { parse_mode: "HTML" }
+              )
+            );
+            return true;
+          }
+
+          // Mark paid synchronously before crediting balance
+          appStore.updateTransactionById(txRecord.id, { status: "paid", reviewedAt: new Date().toISOString() });
+          appStore.addBalance(txRecord.userId, txRecord.amount);
+          appStore.addDeposit(txRecord.userId, txRecord.amount);
+          const updatedTarget = appStore.incrementTransactions(txRecord.userId);
+          appStore.addTransaction({
+            type: "topup_kuraimi_paid",
+            userId: txRecord.userId,
+            amount: txRecord.amount,
+            amountLocal: txRecord.amountLocal,
+            method: "نقطة مشتريات كريمي",
+            serviceKey: "balance_topup",
+            status: "completed",
+          });
+          const targetObj = updatedTarget || appStore.findUserById(txRecord.userId) || { language: "ar" };
+          const usdAdded = Number((Number(txRecord.amount || 0) / Math.max(1, RUB_PER_USD)).toFixed(2));
+          const addedFormatted = formatUsdInCurrency(usdAdded, getUserDisplayCurrency(targetObj));
+          const totalFormatted = formatUserBalance(targetObj);
+
+          await safeTelegramCall("admin.kuraimi.approveEdit", () =>
+            bot.editMessageText(
+              `✅ <b>تم اعتماد طلب نقطة مشتريات كريمي وشحن العميل</b>\n👤 العميل: <code>${txRecord.userId}</code>\n💵 المبلغ: <code>${txRecord.amountLocal} YER</code> ($${usdAdded.toFixed(2)})`,
+              { chat_id: chatId, message_id: messageId, parse_mode: "HTML" }
+            )
+          );
+          await safeTelegramCall("admin.kuraimi.approveNotify", () =>
+            bot.sendMessage(
+              txRecord.userId,
+              [
+                "✅ <b>تم تأكيد السداد عبر نقطة مشتريات كريمي وإضافة الرصيد!</b>",
+                `💰 <b>المضاف لرصيدك:</b> <b>${escapeHtml(addedFormatted)}</b> (<code>$${usdAdded.toFixed(2)}</code>)`,
+                `🏦 <b>رصيدك الحالي:</b> <b>${escapeHtml(totalFormatted)}</b>`,
+              ].join("\n"),
+              { parse_mode: "HTML" }
+            )
+          );
+          return true;
+        }
+
         return false;
     }
   } catch (error) {
@@ -2424,6 +2493,11 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
         if (query.data === "topup:auto:crypto") {
           clearUserState(user.userId);
+          if (!CRYPTO_PAY_TOKEN && CRYPTOMUS_MERCHANT_ID) {
+            setUserState(user.userId, "AWAITING_TOPUP_CRYPTOMUS_USD");
+            await sendCryptomusUsdPrompt(bot, chatId, { messageId, lang: getUserLang(user) });
+            return true;
+          }
           await sendCryptoAssetPrompt(bot, chatId, { messageId, lang: getUserLang(user) });
           return true;
         }
@@ -2442,6 +2516,61 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
             userId: user.userId,
             appStore,
           });
+          return true;
+        }
+
+        if (query.data === "topup:auto:kuraimi_pos") {
+          clearUserState(user.userId);
+          await sendKuraimiPosMenu(bot, chatId, {
+            messageId,
+            lang: getUserLang(user),
+            userId: user.userId,
+            appStore,
+          });
+          return true;
+        }
+
+        if (query.data === "topup:kuraimi_pos:submit") {
+          const lang = getUserLang(user);
+          const posNumber = String(process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim();
+          if (!posNumber) {
+            await safeTelegramCall("topup.kuraimi.unconfigured", () =>
+              bot.answerCallbackQuery(query.id, {
+                text: lang === "ar" ? "نقطة مشتريات كريمي غير مضبوطة حالياً." : "Kuraimi POS is not configured yet.",
+                show_alert: true,
+              })
+            );
+            return true;
+          }
+          setUserState(user.userId, "AWAITING_KURAIMI_POS_PAYMENT");
+          await safeTelegramCall("topup.kuraimi.prompt", () =>
+            bot.sendMessage(
+              chatId,
+              lang === "ar"
+                ? [
+                    "🏪 <b>تأكيد السداد عبر نقطة مشتريات كريمي</b>",
+                    "━━━━━━━━━━━━━━━━━━━",
+                    "أرسل الآن <b>المبلغ بالريال اليمني + رقم المرجع أو اسمك/جوالك</b> في رسالة واحدة:",
+                    "• مثال: <code>1070 775060652</code>",
+                    "",
+                    "💡 أرسل <code>Cancel</code> للإلغاء.",
+                  ].join("\n")
+                : [
+                    "🏪 <b>Confirm Kuraimi POS Payment</b>",
+                    "━━━━━━━━━━━━━━━━━━━",
+                    "Send the <b>Amount (YER) + Reference / Phone</b> in one message:",
+                    "• Example: <code>1070 775060652</code>",
+                    "",
+                    "💡 Send <code>Cancel</code> to cancel.",
+                  ].join("\n"),
+              {
+                parse_mode: "HTML",
+                reply_markup: {
+                  inline_keyboard: [[{ text: lang === "ar" ? "↩️ رجوع لنقطة كريمي" : "↩️ Back", callback_data: "topup:auto:kuraimi_pos" }]],
+                },
+              }
+            )
+          );
           return true;
         }
 
@@ -2491,9 +2620,8 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           return true;
         }
 
-        if (query.data === "topup:auto:binance" || query.data === "topup:auto:vodafone") {
-          const method = query.data.split(":")[2];
-          await sendGatewayWebAppLauncher(bot, chatId, method, {
+        if (query.data === "topup:auto:binance") {
+          await sendGatewayWebAppLauncher(bot, chatId, "binance", {
             messageId,
             lang: getUserLang(user),
             userId: user.userId,

@@ -24,7 +24,7 @@ const {
 } = require("../services/topupService");
 const { safeTelegramCall } = require("../services/telegramSafe");
 const { logBotError } = require("../services/errorLogger");
-const { formatRuble, escapeHtml, getDisplayName } = require("../utils/formatters");
+const { formatRuble, escapeHtml, getDisplayName, RUB_PER_USD } = require("../utils/formatters");
 const { notifyAdmin, ensureOnboardingComplete } = require("./startHandler");
 const { getUserLang } = require("../locales");
 const { handleVirtualNumbersTextInput } = require("../services/virtualNumbersFlowService");
@@ -1631,6 +1631,109 @@ async function handleTextMessage(bot, msg, appStore) {
                   "✅ Balance will be credited <b>automatically</b> as soon as the Jaib notification arrives.",
                 ].join("\n"),
             { parse_mode: "HTML" }
+          )
+        );
+      }
+      return;
+    }
+
+    const kuraimiState = getUserState(msg.from.id);
+    if (kuraimiState && kuraimiState.name === "AWAITING_KURAIMI_POS_PAYMENT") {
+      const lang = getUserLang(user);
+      const rawInput = String(msg.text || "")
+        .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+        .trim();
+
+      if (/^(?:cancel|إلغاء|الغاء)$/i.test(rawInput)) {
+        clearUserState(msg.from.id);
+        await safeTelegramCall("kuraimi.cancel", () =>
+          bot.sendMessage(msg.chat.id, lang === "ar" ? "تم إلغاء تأكيد الدفع." : "Cancelled.")
+        );
+        return;
+      }
+
+      const numericTokens = rawInput.match(/\b\d+(?:\.\d{1,2})?\b/g) || [];
+      const isPhoneOrRef = (tok) => {
+        if (tok.includes(".")) return false;
+        if (/^(?:00?967|967|0)?7[01378]\d{7}$/.test(tok)) return true;
+        return tok.length >= 8;
+      };
+      const amountToken =
+        numericTokens.find((tok) => !isPhoneOrRef(tok) && Number(tok) > 0 && Number(tok) <= 1000000) ||
+        numericTokens.find((tok) => Number(tok) > 0 && Number(tok) <= 1000000) ||
+        null;
+      const amountLocal = amountToken ? Number(amountToken) : 0;
+      const refText = (amountToken ? rawInput.replace(amountToken, "") : rawInput).replace(/\s+/g, " ").trim() || rawInput;
+      if (!Number.isFinite(amountLocal) || amountLocal <= 0 || rawInput.length < 2) {
+        await safeTelegramCall("kuraimi.invalid", () =>
+          bot.sendMessage(
+            msg.chat.id,
+            lang === "ar"
+              ? "❌ أرسل <b>المبلغ باليمني + رقم المرجع أو اسمك</b>، مثال:\n<code>1070 775060652</code>"
+              : "❌ Send <b>Amount (YER) + Reference/Phone</b>, e.g.:\n<code>1070 775060652</code>",
+            { parse_mode: "HTML" }
+          )
+        );
+        return;
+      }
+
+      const cfg = getGatewayMethodConfig("jeeb", appStore);
+      const minYer = Number(cfg?.min_local || 200);
+      if (amountLocal < minYer) {
+        await safeTelegramCall("kuraimi.minYer", () =>
+          bot.sendMessage(
+            msg.chat.id,
+            lang === "ar" ? `⚠️ الحد الأدنى للإيداع هو <code>${minYer} ر.ي</code>.` : `⚠️ Minimum deposit is <code>${minYer} YER</code>.`,
+            { parse_mode: "HTML" }
+          )
+        );
+        return;
+      }
+
+      const yerPerUsd = Math.max(1, Number(process.env.KURAIMI_YER_PER_USD || cfg?.yer_per_usd || 535));
+      const amountRub = Number(((amountLocal / yerPerUsd) * Math.max(1, RUB_PER_USD)).toFixed(2));
+      const tx = appStore.addTransaction({
+        type: "topup_kuraimi_pending",
+        userId: msg.from.id,
+        amount: amountRub,
+        amountLocal,
+        reference: refText,
+        serviceKey: "balance_topup",
+        status: "pending",
+      });
+      clearUserState(msg.from.id);
+
+      await safeTelegramCall("kuraimi.userAck", () =>
+        bot.sendMessage(
+          msg.chat.id,
+          lang === "ar"
+            ? "✅ <b>تم استلام بيانات السداد عبر نقطة مشتريات كريمي!</b>\nسيتم مراجعتها وإضافة الرصيد لحسابك فوراً."
+            : "✅ <b>Kuraimi POS payment details received!</b>\nYour balance will be credited shortly.",
+          { parse_mode: "HTML" }
+        )
+      );
+
+      if (ADMIN_ID) {
+        await safeTelegramCall("kuraimi.adminNotify", () =>
+          bot.sendMessage(
+            ADMIN_ID,
+            [
+              "🏪 <b>طلب شحن جديد — نقطة مشتريات كريمي</b>",
+              `👤 العميل: <code>${msg.from.id}</code> (${escapeHtml(msg.from.first_name || msg.from.username || "-")})`,
+              `💵 المبلغ: <code>${amountLocal} YER</code>`,
+              `🧾 المرجع / البيانات: <code>${escapeHtml(rawInput)}</code>`,
+            ].join("\n"),
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [
+                  [
+                    { text: "✅ اعتماد وشحن الرصيد", callback_data: `admin:kuraimi_approve:${tx.id}`, style: "success" },
+                    { text: "❌ رفض", callback_data: `admin:kuraimi_reject:${tx.id}`, style: "danger" },
+                  ],
+                ],
+              },
+            }
           )
         );
       }
