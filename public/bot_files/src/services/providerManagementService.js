@@ -11,16 +11,21 @@ const smmNetworkOptions = getAxiosNetworkOptions(smmProxyUrl);
  */
 async function checkSmsProviderBalance(providerKey, appStore) {
   let provider = null;
-  if (appStore && typeof appStore.getSmsProvider === "function") {
-    provider = appStore.getSmsProvider(providerKey);
+  const keyStr = String(providerKey || "");
+  if (keyStr.startsWith("wa_") || keyStr.startsWith("tg_")) {
+    provider = getSmsProvider(keyStr);
+  }
+  if (!provider && appStore && typeof appStore.getSmsProvider === "function") {
+    provider = appStore.getSmsProvider(keyStr);
   }
   if (!provider) {
-    provider = getSmsProvider(providerKey);
+    provider = getSmsProvider(keyStr);
   }
 
-  const name = provider?.name || (providerKey === "server1" ? "HeroSMS" : "Grizzly");
+  const name = provider?.name || (keyStr === "server1" ? "HeroSMS" : "Grizzly");
   const baseUrl = provider?.baseUrl || "";
   const apiKey = provider?.apiKey || "";
+  const providerCurrency = String(provider?.currency || "USD").toUpperCase();
 
   if (!baseUrl || !apiKey) {
     return {
@@ -108,13 +113,14 @@ async function checkSmsProviderBalance(providerKey, appStore) {
     // Standard SMS Provider protocol: ACCESS_BALANCE:123.45
     if (data.startsWith("ACCESS_BALANCE:")) {
       const balanceVal = data.split(":")[1]?.trim() || "0";
+      const sym = providerCurrency === "USD" ? "$" : "₽";
       return {
         success: true,
         key: providerKey,
         name,
         balance: balanceVal,
-        currency: "RUB",
-        formatted: `${balanceVal} ₽`,
+        currency: providerCurrency,
+        formatted: `${balanceVal} ${sym}`,
         statusText: "متصل بنجاح ✅",
         raw: data,
       };

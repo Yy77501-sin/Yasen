@@ -148,58 +148,125 @@ function getReadyProviderCandidates(serviceCode = "tg", appStore = null) {
 }
 
 /**
- * Get country prices with per-service profit margin and stock for tg or wa
+ * Pull live country prices and stock across ALL enabled providers for tg or wa.
+ * Uses a 60s TTL (or forceRefresh) so quantities and prices stay fresh.
  */
-async function getReadyCountries(serviceCode = "tg", appStore = null) {
+async function getReadyCountries(serviceCode = "tg", appStore = null, options = {}) {
   const meta = getReadyServiceMeta(serviceCode);
   const cfg = getReadyServiceConfig(meta.code, appStore);
-  const marginMultiplier = 1 + Math.max(0, Number(cfg.profitMarginPercent ?? 30)) / 100;
+  const marginPercent = Math.max(0, Number(cfg.profitMarginPercent ?? 30));
+  const marginMultiplier = 1 + marginPercent / 100;
   const rateRub = Math.max(1, Number(cfg.exchangeRateRubPerUsd || RUB_PER_USD));
 
-  let livePrices = null;
   const candidates = getReadyProviderCandidates(meta.code, appStore);
-  const targetProv = candidates[0] || null;
+  const liveResults = [];
 
-  if (targetProv) {
-    try {
-      livePrices = await getServicePrices(meta.code, targetProv);
-    } catch (_) {}
+  if (candidates.length > 0) {
+    const settled = await Promise.allSettled(
+      candidates.map(async (provKey) => {
+        const provObj = getSmsProvider(provKey) || {};
+        const currency = String(provObj.currency || "USD").trim().toUpperCase();
+        const data = await getServicePrices(meta.code, provKey, {
+          ttlMs: 60 * 1000,
+          forceRefresh: Boolean(options.forceRefresh),
+        });
+        if (!data || typeof data !== "object" || Object.keys(data).length === 0) {
+          return null;
+        }
+        return { provKey, currency, data };
+      })
+    );
+    for (const r of settled) {
+      if (r.status === "fulfilled" && r.value) {
+        liveResults.push(r.value);
+      }
+    }
   }
 
-  return READY_COUNTRIES.map((c) => {
-    let usdPrice = Number((c.baseUsd * (marginMultiplier / 1.3)).toFixed(2));
-    if (usdPrice < 0.05) usdPrice = Number(c.baseUsd.toFixed(2));
-    let stock = c.defaultStock;
+  const hasLiveData = liveResults.length > 0;
+  const countries = READY_COUNTRIES.map((c) => {
+    let bestCostUsd = null;
+    let bestProviderKey = candidates[0] || null;
+    let totalStock = 0;
+    let seenInLive = false;
 
-    if (livePrices && typeof livePrices === "object") {
-      const entry = livePrices[String(c.id)];
-      const svcData = entry?.[meta.code] || entry;
-      if (svcData) {
-        const cost = Number(svcData.cost ?? svcData.price ?? 0);
-        const count = Number(svcData.count ?? svcData.qty ?? svcData.stock ?? 0);
-        if (cost > 0) {
-          usdPrice = Number((cost * marginMultiplier).toFixed(2));
+    if (hasLiveData) {
+      for (const lr of liveResults) {
+        const entry = lr.data[String(c.id)];
+        const svcData = entry?.[meta.code] || entry;
+        if (!svcData || typeof svcData !== "object") continue;
+
+        const rawCost = Number(svcData.cost ?? svcData.price ?? 0);
+        const rawCount = Number(svcData.count ?? svcData.qty ?? svcData.stock ?? 0);
+        const count = Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 0;
+
+        if (rawCost > 0 || count >= 0) {
+          seenInLive = true;
         }
+
+        const costUsd = rawCost > 0
+          ? (lr.currency === "RUB" ? rawCost / rateRub : rawCost)
+          : 0;
+
         if (count > 0) {
-          stock = count;
+          totalStock += count;
+          if (costUsd > 0 && (bestCostUsd === null || costUsd < bestCostUsd)) {
+            bestCostUsd = costUsd;
+            bestProviderKey = lr.provKey;
+          }
+        } else if (costUsd > 0 && bestCostUsd === null) {
+          bestCostUsd = costUsd;
+          bestProviderKey = lr.provKey;
         }
       }
+    }
+
+    let supplierUsd;
+    let usdPrice;
+    let stock;
+    if (hasLiveData) {
+      supplierUsd = bestCostUsd !== null ? Number(bestCostUsd.toFixed(4)) : Number((c.baseUsd / 1.3).toFixed(4));
+      usdPrice = bestCostUsd !== null
+        ? Number((bestCostUsd * marginMultiplier).toFixed(2))
+        : Number((c.baseUsd * (marginMultiplier / 1.3)).toFixed(2));
+      if (usdPrice < 0.05) usdPrice = Number((c.baseUsd).toFixed(2));
+      stock = seenInLive ? totalStock : 0;
+    } else {
+      supplierUsd = Number((c.baseUsd / 1.3).toFixed(4));
+      usdPrice = Number((c.baseUsd * (marginMultiplier / 1.3)).toFixed(2));
+      if (usdPrice < 0.05) usdPrice = Number(c.baseUsd.toFixed(2));
+      stock = c.defaultStock;
     }
 
     const rubPrice = Math.max(15, Math.ceil(usdPrice * rateRub));
 
     return {
       ...c,
+      supplierUsd,
       priceUsd: usdPrice,
       priceRub: rubPrice,
       stock,
-      marginPercent: Number(cfg.profitMarginPercent ?? 30),
+      bestProviderKey,
+      isLive: hasLiveData,
+      liveProvidersCount: liveResults.length,
+      marginPercent,
     };
   });
+
+  if (options.withMeta) {
+    return {
+      countries,
+      hasLiveData,
+      configuredProvidersCount: candidates.length,
+      liveProvidersCount: liveResults.length,
+    };
+  }
+
+  return countries;
 }
 
-async function getReadyTelegramCountries(appStore = null) {
-  return getReadyCountries("tg", appStore);
+async function getReadyTelegramCountries(appStore = null, options = {}) {
+  return getReadyCountries("tg", appStore, options);
 }
 
 /**
@@ -212,15 +279,17 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
   for (let i = 0; i < countriesList.length; i += 2) {
     const row = [];
     const c1 = countriesList[i];
+    const stockTag1 = c1.isLive ? (c1.stock > 0 ? ` (${c1.stock})` : " (0)") : "";
     row.push({
-      text: `${c1.flag}${c1.code}+${c1.dialCode} ¦ ${c1.priceUsd}$`,
+      text: `${c1.flag}${c1.code}+${c1.dialCode} ¦ ${c1.priceUsd}$${stockTag1}`,
       callback_data: `${meta.prefix}:country:${c1.id}:${page}`,
     });
 
     if (i + 1 < countriesList.length) {
       const c2 = countriesList[i + 1];
+      const stockTag2 = c2.isLive ? (c2.stock > 0 ? ` (${c2.stock})` : " (0)") : "";
       row.push({
-        text: `${c2.flag}${c2.code}+${c2.dialCode} ¦ ${c2.priceUsd}$`,
+        text: `${c2.flag}${c2.code}+${c2.dialCode} ¦ ${c2.priceUsd}$${stockTag2}`,
         callback_data: `${meta.prefix}:country:${c2.id}:${page}`,
       });
     }
@@ -238,6 +307,10 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
   if (pageRow.length > 1) {
     keyboard.push(pageRow);
   }
+
+  keyboard.push([
+    { text: "🔄 تحديث الأسعار والكميات", callback_data: `${meta.prefix}:refresh:${page}` },
+  ]);
 
   keyboard.push([
     { text: "🔙 رجوع", callback_data: "menu:main" },
@@ -276,10 +349,20 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
     return await bot.sendMessage(chatId, pausedText, { parse_mode: "HTML", reply_markup: pausedMarkup });
   }
 
-  const allCountries = await getReadyCountries(meta.code, options.appStore || null);
+  const catalog = await getReadyCountries(meta.code, options.appStore || null, {
+    forceRefresh: Boolean(options.forceRefresh),
+    withMeta: true,
+  });
+  const allCountries = catalog.countries;
   const totalPages = Math.ceil(allCountries.length / ITEMS_PER_PAGE);
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
   const slice = allCountries.slice(safePage * ITEMS_PER_PAGE, (safePage + 1) * ITEMS_PER_PAGE);
+
+  const liveLine = catalog.hasLiveData
+    ? `🟢 <b>الأسعار والكميات:</b> محدّثة مباشرة من <code>${catalog.liveProvidersCount}</code> موقع`
+    : (catalog.configuredProvidersCount > 0
+      ? `🟡 <b>الأسعار والكميات:</b> تعذر السحب الحي الآن (اضغط تحديث)`
+      : `⚠️ <b>الحالة:</b> لم يتم ربط مفتاح API لهذا القسم بعد`);
 
   const text = [
     `💠  <b>${meta.bannerAr}</b>  💠`,
@@ -287,7 +370,7 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
     `━━━━━━━━━━━━━━━━━━━━`,
     `✦ <b>تسليم فوري:</b> الكود يصل مباشرة عند الطلب`,
     `✦ <b>ضمان كامل:</b> إمكانية الإلغاء واسترجاع الرصيد قبل وصول الكود`,
-    `✦ <b>الأسعار:</b> محدثة حسب توفر الدول`,
+    `✦ ${liveLine}`,
     `━━━━━━━━━━━━━━━━━━━━`,
     `👇 <b>اختر الدولة التي تريد شراء ${meta.itemAr} لها:</b>`,
   ].join("\n");
@@ -491,10 +574,15 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     { parse_mode: "HTML" }
   );
 
-  let chosenProvider = providerCandidates[0];
+  let chosenProvider = country.bestProviderKey || providerCandidates[0];
   let responseText = null;
 
-  for (const provKey of providerCandidates) {
+  const orderedProviders = [
+    ...(country.bestProviderKey && providerCandidates.includes(country.bestProviderKey) ? [country.bestProviderKey] : []),
+    ...providerCandidates.filter((k) => k !== country.bestProviderKey),
+  ];
+
+  for (const provKey of orderedProviders) {
     try {
       const res = await requestNumber(meta.code, country.id, provKey);
       if (res && res.includes("ACCESS_NUMBER")) {
@@ -536,7 +624,10 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
 
   appStore.deductBalance(user.userId, country.priceRub);
   appStore.incrementTransactions(user.userId);
-  const profitRub = Math.ceil(country.priceRub * 0.30);
+  const actualMargin = Math.max(0, Number(svcConfig.profitMarginPercent ?? 30));
+  const profitRub = actualMargin > 0
+    ? Math.max(1, Math.round(country.priceRub - country.priceRub / (1 + actualMargin / 100)))
+    : 0;
   appStore.addProfit(profitRub);
 
   const purchaseTx = appStore.addTransaction({
@@ -555,8 +646,10 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
       countryName: country.name_ar,
       flag: country.flag,
       dialCode: country.dialCode,
+      supplierUsd: country.supplierUsd,
       priceUsd: country.priceUsd,
       priceRub: country.priceRub,
+      profitRub,
       providerKey: chosenProvider,
       service: meta.code,
     },
@@ -758,12 +851,32 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
 async function handleCancelSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, serviceCode = "tg") {
   const meta = getReadyServiceMeta(serviceCode);
   try {
-    const refundAmount = Number(priceRub) || 0;
+    const existingTx = appStore && typeof appStore.getLatestTransactionByActivationId === "function"
+      ? appStore.getLatestTransactionByActivationId(activationId)
+      : null;
+
+    if (existingTx && ["cancelled", "refunded", "completed"].includes(String(existingTx.status || "").toLowerCase())) {
+      await safeTelegramCall("handleCancelSms.already", () =>
+        bot.answerCallbackQuery(query.id, {
+          text: existingTx.status === "completed"
+            ? "✅ تم استلام كود هذا الرقم بالفعل، لا يمكن إلغاؤه."
+            : "ℹ️ تم إلغاء هذا الطلب واسترجاع رصيده مسبقاً.",
+          show_alert: true,
+        })
+      );
+      return true;
+    }
+
+    const refundAmount = Number(existingTx?.amount || priceRub) || 0;
     try {
-      await setSmsStatus(activationId, 8, providerKey); // 8 = cancel
+      await setSmsStatus(activationId, 8, providerKey); // 8 = cancel at provider
     } catch (_) {}
 
-    if (appStore && typeof appStore.addBalance === "function") {
+    if (existingTx?.id && appStore && typeof appStore.updateTransactionById === "function") {
+      appStore.updateTransactionById(existingTx.id, { status: "cancelled" });
+    }
+
+    if (appStore && typeof appStore.addBalance === "function" && refundAmount > 0) {
       appStore.addBalance(query.from.id, refundAmount);
     }
 

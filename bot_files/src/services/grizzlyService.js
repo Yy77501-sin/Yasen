@@ -18,16 +18,25 @@ function getCacheKey(providerKey, serviceCode) {
   return `prices:${providerKey}:${serviceCode}`;
 }
 
+function normalizeProviderBaseUrl(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!url) return "";
+  if (/\.php(\?|$)/i.test(url) || url.includes("/api/") || url.includes("/stubs/")) {
+    return url;
+  }
+  return url.replace(/\/+$/, "") + "/stubs/handler_api.php";
+}
+
 function parseProviderBaseUrls(providerKey) {
   const provider = getSmsProvider(providerKey);
   const envValue = providerKey === "server1"
     ? process.env.HERO_BASE_URLS
-    : process.env.GRIZZLY_BASE_URLS;
-  const urls = String(envValue || provider.baseUrl || "")
+    : (providerKey === "server2" ? process.env.GRIZZLY_BASE_URLS : "");
+  const urls = String(envValue || provider?.baseUrl || "")
     .split(",")
-    .map((value) => value.trim())
+    .map((value) => normalizeProviderBaseUrl(value))
     .filter(Boolean);
-  return urls.length ? urls : [provider.baseUrl];
+  return urls.length ? urls : [normalizeProviderBaseUrl(provider?.baseUrl)];
 }
 
 function buildProviderUrl(baseUrl, providerKey, params) {
@@ -37,11 +46,12 @@ function buildProviderUrl(baseUrl, providerKey, params) {
     throw new Error(`Missing API key for provider ${provider?.key || providerKey}`);
   }
 
+  const normalized = normalizeProviderBaseUrl(baseUrl);
   const query = new URLSearchParams({
     api_key: apiKey.trim(),
     ...params,
   });
-  return `${baseUrl}?${query.toString()}`;
+  return `${normalized}?${query.toString()}`;
 }
 
 function parseProviderResponse(rawText) {
@@ -273,8 +283,11 @@ async function getServicePrices(serviceCode, providerKey = "server2", options = 
     }
 
     const cacheKey = getCacheKey(providerKey, serviceCode);
+    const effectiveTtl = Number.isFinite(Number(options.ttlMs)) && Number(options.ttlMs) > 0
+      ? Number(options.ttlMs)
+      : CACHE_TTL_MS;
     const cached = priceCache.get(cacheKey);
-    if (!options.forceRefresh && cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    if (!options.forceRefresh && cached && Date.now() - cached.at < effectiveTtl) {
       return cached.data;
     }
 
@@ -282,7 +295,9 @@ async function getServicePrices(serviceCode, providerKey = "server2", options = 
       const fileCached = readCachedPrices(providerKey, serviceCode);
       if (fileCached) {
         priceCache.set(cacheKey, { at: Date.now(), data: fileCached });
-        return fileCached;
+        if (effectiveTtl >= CACHE_TTL_MS) {
+          return fileCached;
+        }
       }
     }
 
@@ -355,7 +370,7 @@ async function getSmsStatus(activationId, providerKey = "server2") {
   }
 }
 
-async function cancelNumber(activationId, providerKey = "server2") {
+async function setSmsStatus(activationId, status = 8, providerKey = "server2") {
   try {
     const provider = getSmsProvider(providerKey);
     if (!provider || !provider.apiKey || !provider.apiKey.trim() || provider.enabled === false) {
@@ -363,16 +378,17 @@ async function cancelNumber(activationId, providerKey = "server2") {
     }
     return await requestProviderWithFailover(providerKey, {
       action: "setStatus",
-      status: "8",
+      status: String(status),
       id: activationId,
     }, "text");
   } catch (error) {
-    if (providerKey === "server1" && DEBUG_HERO) {
-      console.error("[HeroSMS] cancelNumber failed:", error.message);
-    }
-    logBotError("cancelNumber", error, { activationId, providerKey });
+    logBotError("setSmsStatus", error, { activationId, status, providerKey });
     return null;
   }
+}
+
+async function cancelNumber(activationId, providerKey = "server2") {
+  return setSmsStatus(activationId, 8, providerKey);
 }
 
 function extractPriceEntry(countryEntry, serviceCode) {
@@ -460,9 +476,11 @@ function paginateVirtualNumberCountries(countries, pageIndex, pageSize = GRIZZLY
 
 module.exports = {
   GRIZZLY_PRICES_PAGE_SIZE,
+  normalizeProviderBaseUrl,
   getServicePrices,
   requestNumber,
   getSmsStatus,
+  setSmsStatus,
   cancelNumber,
   extractPrice,
   calculateVirtualNumberPrice,

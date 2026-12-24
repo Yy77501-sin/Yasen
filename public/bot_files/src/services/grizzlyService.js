@@ -2,6 +2,7 @@ const { logBotError } = require("./errorLogger");
 const { getGrizzlyServiceCode, getGrizzlyCountryMeta } = require("../constants/grizzly");
 const { getSmsProvider } = require("../constants/smsProviders");
 const { getAxiosNetworkOptions } = require("../utils/network");
+const { notifyAdminAlert } = require("./adminNotifier");
 const fs = require("fs");
 const path = require("path");
 const axios = require("axios");
@@ -17,30 +18,40 @@ function getCacheKey(providerKey, serviceCode) {
   return `prices:${providerKey}:${serviceCode}`;
 }
 
+function normalizeProviderBaseUrl(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!url) return "";
+  if (/\.php(\?|$)/i.test(url) || url.includes("/api/") || url.includes("/stubs/")) {
+    return url;
+  }
+  return url.replace(/\/+$/, "") + "/stubs/handler_api.php";
+}
+
 function parseProviderBaseUrls(providerKey) {
   const provider = getSmsProvider(providerKey);
   const envValue = providerKey === "server1"
     ? process.env.HERO_BASE_URLS
-    : process.env.GRIZZLY_BASE_URLS;
-  const urls = String(envValue || provider.baseUrl || "")
+    : (providerKey === "server2" ? process.env.GRIZZLY_BASE_URLS : "");
+  const urls = String(envValue || provider?.baseUrl || "")
     .split(",")
-    .map((value) => value.trim())
+    .map((value) => normalizeProviderBaseUrl(value))
     .filter(Boolean);
-  return urls.length ? urls : [provider.baseUrl];
+  return urls.length ? urls : [normalizeProviderBaseUrl(provider?.baseUrl)];
 }
 
 function buildProviderUrl(baseUrl, providerKey, params) {
   const provider = getSmsProvider(providerKey);
-  const apiKey = provider.apiKey;
-  if (!apiKey) {
-    throw new Error(`Missing API key for provider ${provider.key}`);
+  const apiKey = provider?.apiKey;
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error(`Missing API key for provider ${provider?.key || providerKey}`);
   }
 
+  const normalized = normalizeProviderBaseUrl(baseUrl);
   const query = new URLSearchParams({
-    api_key: apiKey,
+    api_key: apiKey.trim(),
     ...params,
   });
-  return `${baseUrl}?${query.toString()}`;
+  return `${normalized}?${query.toString()}`;
 }
 
 function parseProviderResponse(rawText) {
@@ -132,20 +143,73 @@ async function fetchText(url, providerKey = "server2") {
   return await fetchRaw(url, providerKey, "text/plain,*/*;q=0.8");
 }
 
+function isApiKeyError(error) {
+  if (!error) return false;
+  const msg = String(error.message || error).toUpperCase();
+  const status = error.response?.status;
+  return (
+    status === 401 ||
+    status === 403 ||
+    msg.includes("BAD_KEY") ||
+    msg.includes("ERROR_KEY") ||
+    msg.includes("INVALID_KEY") ||
+    msg.includes("MISSING API KEY") ||
+    msg.includes("NO_KEY") ||
+    msg.includes("WRONG_KEY") ||
+    msg.includes("ACCESS_DENIED") ||
+    msg.includes("AUTH_KEY")
+  );
+}
+
+function checkAndAlertApiKeyFailure(providerKey, error, actionContext = "query") {
+  const provider = getSmsProvider(providerKey);
+  if (!provider || !provider.apiKey || !provider.apiKey.trim() || provider.enabled === false) {
+    return;
+  }
+  const provName = provider?.name || providerKey;
+  const errorMsg = String(error?.message || error || "Unknown error");
+
+  if (isApiKeyError(error)) {
+    const alertHtml = [
+      `🚨 <b>تنبيه هام للأدمن: خطأ في مفتاح المزود!</b>`,
+      `━━━━━━━━━━━━━━━━━━━`,
+      `🏢 <b>المزود:</b> ${provName} (<code>${providerKey}</code>)`,
+      `⚙️ <b>العملية:</b> ${actionContext}`,
+      `❌ <b>الخطأ:</b> <code>${errorMsg}</code>`,
+      `🔑 <b>المفتاح الحالي:</b> <code>${provider?.apiKey ? provider.apiKey.slice(0, 6) + "..." : "غير محدد"}</code>`,
+      `━━━━━━━━━━━━━━━━━━━`,
+      `⚠️ يرجى التوجه إلى لوحة الإدارة <b>لوحة التحكم > مزودو الأرقام (SMS)</b> لتحديث المفتاح أو تفعيله لتجنب توقف الخدمة.`,
+    ].join("\n");
+
+    notifyAdminAlert(null, alertHtml, {
+      alertKey: `sms_key_err_${providerKey}`,
+      cooldownMs: 180000, // 3 minutes cooldown per provider
+    }).catch(() => {});
+  }
+}
+
 async function requestProviderWithFailover(providerKey, params, mode = "json") {
+  const provider = getSmsProvider(providerKey);
+  if (!provider || !provider.apiKey || !provider.apiKey.trim() || provider.enabled === false) {
+    return mode === "text" ? "" : null;
+  }
+
   const baseUrls = parseProviderBaseUrls(providerKey);
   let lastError = null;
 
   for (const baseUrl of baseUrls) {
-    const url = buildProviderUrl(baseUrl, providerKey, params);
     try {
+      const url = buildProviderUrl(baseUrl, providerKey, params);
       if (mode === "text") {
         return await fetchText(url, providerKey);
       }
       return await fetchJson(url, providerKey);
     } catch (error) {
       lastError = error;
-      logBotError("provider.request.failover", error, { providerKey, baseUrl, action: params.action });
+      if (provider.apiKey && provider.apiKey.trim()) {
+        logBotError("provider.request.failover", error, { providerKey, baseUrl, action: params.action });
+        checkAndAlertApiKeyFailure(providerKey, error, `request_${params.action}`);
+      }
     }
   }
 
@@ -199,6 +263,10 @@ function parseCountriesPayload(payload) {
 
 async function getProviderCountries(providerKey = "server2") {
   try {
+    const provider = getSmsProvider(providerKey);
+    if (!provider || !provider.apiKey || !provider.apiKey.trim() || provider.enabled === false) {
+      return {};
+    }
     const data = await requestProviderWithFailover(providerKey, { action: "getCountries" }, "json");
     return parseCountriesPayload(data);
   } catch (error) {
@@ -209,9 +277,17 @@ async function getProviderCountries(providerKey = "server2") {
 
 async function getServicePrices(serviceCode, providerKey = "server2", options = {}) {
   try {
+    const provider = getSmsProvider(providerKey);
+    if (!provider || !provider.apiKey || !provider.apiKey.trim() || provider.enabled === false) {
+      return null;
+    }
+
     const cacheKey = getCacheKey(providerKey, serviceCode);
+    const effectiveTtl = Number.isFinite(Number(options.ttlMs)) && Number(options.ttlMs) > 0
+      ? Number(options.ttlMs)
+      : CACHE_TTL_MS;
     const cached = priceCache.get(cacheKey);
-    if (!options.forceRefresh && cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    if (!options.forceRefresh && cached && Date.now() - cached.at < effectiveTtl) {
       return cached.data;
     }
 
@@ -219,7 +295,9 @@ async function getServicePrices(serviceCode, providerKey = "server2", options = 
       const fileCached = readCachedPrices(providerKey, serviceCode);
       if (fileCached) {
         priceCache.set(cacheKey, { at: Date.now(), data: fileCached });
-        return fileCached;
+        if (effectiveTtl >= CACHE_TTL_MS) {
+          return fileCached;
+        }
       }
     }
 
@@ -233,7 +311,7 @@ async function getServicePrices(serviceCode, providerKey = "server2", options = 
     }, "json");
 
     if (!data || typeof data !== "object") {
-      throw new Error("Provider returned an invalid JSON payload");
+      return null;
     }
 
     if (providerKey === "server1" && DEBUG_HERO) {
@@ -254,6 +332,10 @@ async function getServicePrices(serviceCode, providerKey = "server2", options = 
 
 async function requestNumber(serviceCode, countryId, providerKey = "server2") {
   try {
+    const provider = getSmsProvider(providerKey);
+    if (!provider || !provider.apiKey || !provider.apiKey.trim() || provider.enabled === false) {
+      return null;
+    }
     const responseText = await requestProviderWithFailover(providerKey, {
       action: "getNumber",
       service: serviceCode,
@@ -271,6 +353,10 @@ async function requestNumber(serviceCode, countryId, providerKey = "server2") {
 
 async function getSmsStatus(activationId, providerKey = "server2") {
   try {
+    const provider = getSmsProvider(providerKey);
+    if (!provider || !provider.apiKey || !provider.apiKey.trim() || provider.enabled === false) {
+      return null;
+    }
     return await requestProviderWithFailover(providerKey, {
       action: "getStatus",
       id: activationId,
@@ -284,20 +370,25 @@ async function getSmsStatus(activationId, providerKey = "server2") {
   }
 }
 
-async function cancelNumber(activationId, providerKey = "server2") {
+async function setSmsStatus(activationId, status = 8, providerKey = "server2") {
   try {
+    const provider = getSmsProvider(providerKey);
+    if (!provider || !provider.apiKey || !provider.apiKey.trim() || provider.enabled === false) {
+      return "ACCESS_CANCEL";
+    }
     return await requestProviderWithFailover(providerKey, {
       action: "setStatus",
-      status: "8",
+      status: String(status),
       id: activationId,
     }, "text");
   } catch (error) {
-    if (providerKey === "server1" && DEBUG_HERO) {
-      console.error("[HeroSMS] cancelNumber failed:", error.message);
-    }
-    logBotError("cancelNumber", error, { activationId, providerKey });
+    logBotError("setSmsStatus", error, { activationId, status, providerKey });
     return null;
   }
+}
+
+async function cancelNumber(activationId, providerKey = "server2") {
+  return setSmsStatus(activationId, 8, providerKey);
 }
 
 function extractPriceEntry(countryEntry, serviceCode) {
@@ -385,9 +476,11 @@ function paginateVirtualNumberCountries(countries, pageIndex, pageSize = GRIZZLY
 
 module.exports = {
   GRIZZLY_PRICES_PAGE_SIZE,
+  normalizeProviderBaseUrl,
   getServicePrices,
   requestNumber,
   getSmsStatus,
+  setSmsStatus,
   cancelNumber,
   extractPrice,
   calculateVirtualNumberPrice,

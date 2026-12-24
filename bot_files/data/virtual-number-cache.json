@@ -216888,5 +216888,44 @@
         }
       }
     }
+  },
+  "prices:wa_server1:wa": {
+    "at": 1798121667642,
+    "data": {
+      "21": {
+        "wa": {
+          "cost": 0.5,
+          "count": 0
+        }
+      },
+      "53": {
+        "wa": {
+          "cost": 1,
+          "count": 10
+        }
+      }
+    }
+  },
+  "prices:wa_server2:wa": {
+    "at": 1798121667846,
+    "data": {
+      "53": {
+        "wa": {
+          "cost": 80,
+          "count": 25
+        }
+      }
+    }
+  },
+  "prices:tg_server1:tg": {
+    "at": 1798121668027,
+    "data": {
+      "53": {
+        "tg": {
+          "cost": 2,
+          "count": 7
+        }
+      }
+    }
   }
 }

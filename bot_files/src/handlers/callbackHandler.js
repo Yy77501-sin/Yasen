@@ -1820,6 +1820,15 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           return true;
         }
 
+        if (query.data.startsWith("tg_ready:refresh:")) {
+          const page = parseInt(query.data.split(":")[2], 10) || 0;
+          await safeTelegramCall("tg_ready.refresh", () =>
+            bot.answerCallbackQuery(query.id, { text: "🔄 جاري سحب أحدث الأسعار والكميات..." })
+          );
+          await sendReadyTelegramMenu(bot, chatId, user, page, { messageId, appStore, forceRefresh: true });
+          return true;
+        }
+
         if (query.data.startsWith("tg_ready:country:")) {
           const [, , countryId, pageStr] = query.data.split(":");
           const page = parseInt(pageStr, 10) || 0;
@@ -1882,6 +1891,15 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         if (query.data.startsWith("wa_ready:page:")) {
           const page = parseInt(query.data.split(":")[2], 10) || 0;
           await sendReadyWhatsAppMenu(bot, chatId, user, page, { messageId, appStore });
+          return true;
+        }
+
+        if (query.data.startsWith("wa_ready:refresh:")) {
+          const page = parseInt(query.data.split(":")[2], 10) || 0;
+          await safeTelegramCall("wa_ready.refresh", () =>
+            bot.answerCallbackQuery(query.id, { text: "🔄 جاري سحب أحدث الأسعار والكميات..." })
+          );
+          await sendReadyWhatsAppMenu(bot, chatId, user, page, { messageId, appStore, forceRefresh: true });
           return true;
         }
 
