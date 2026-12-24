@@ -40,6 +40,13 @@ class AppStore {
       },
       giftCodes: {},
       temporaryEmailInventory: {},
+      receivedGatewayPayments: [],
+      jeebSettings: {
+        accountId: String(process.env.JEEB_ACCOUNT_ID || "").trim(),
+        accountName: String(process.env.JEEB_ACCOUNT_NAME || "").trim(),
+        yerPerUsd: Math.max(1, Number(process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 535)),
+        minYer: Math.max(1, Number(process.env.JEEB_MIN_YER || 200)),
+      },
       smsProviders: {},
       smmProviders: [
         ...((process.env.STORM_SMM_API_URL || process.env.STORM_API_URL) && process.env.STORM_API_KEY
@@ -232,6 +239,17 @@ class AppStore {
       },
       temporaryEmailInventory: {
         ...(loaded.temporaryEmailInventory || {}),
+      },
+      receivedGatewayPayments: Array.isArray(loaded.receivedGatewayPayments)
+        ? loaded.receivedGatewayPayments.slice(-1000)
+        : [],
+      jeebSettings: {
+        ...defaults.jeebSettings,
+        ...(loaded.jeebSettings || {}),
+        accountId: String(loaded.jeebSettings?.accountId || defaults.jeebSettings.accountId || "").trim(),
+        accountName: String(loaded.jeebSettings?.accountName || defaults.jeebSettings.accountName || "").trim(),
+        yerPerUsd: Math.max(1, Number(loaded.jeebSettings?.yerPerUsd || defaults.jeebSettings.yerPerUsd || 535)),
+        minYer: Math.max(1, Number(loaded.jeebSettings?.minYer || defaults.jeebSettings.minYer || 200)),
       },
       smsProviders: cleanSavedSms,
       tgReadyProviders: mergedTgProviders,
@@ -501,6 +519,112 @@ class AppStore {
     };
     this.persistAll();
     return this.transactions[index];
+  }
+
+  getJeebSettings() {
+    const saved = this.config?.jeebSettings || {};
+    const envAcc = String(process.env.JEEB_ACCOUNT_ID || "").trim();
+    const savedAcc = String(saved.accountId || "").trim();
+    const accountId = (savedAcc && savedAcc !== "123456789") ? savedAcc : envAcc;
+    return {
+      accountId,
+      accountName: String(saved.accountName || process.env.JEEB_ACCOUNT_NAME || "").trim(),
+      yerPerUsd: Math.max(1, Number(saved.yerPerUsd || process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 535)),
+      minYer: Math.max(1, Number(saved.minYer || process.env.JEEB_MIN_YER || 200)),
+    };
+  }
+
+  updateJeebSettings(updates = {}) {
+    const current = this.getJeebSettings();
+    const next = { ...current };
+    if (updates.accountId !== undefined) {
+      next.accountId = String(updates.accountId || "").trim();
+    }
+    if (updates.accountName !== undefined) {
+      next.accountName = String(updates.accountName || "").trim();
+    }
+    if (updates.yerPerUsd !== undefined) {
+      const rate = Number(updates.yerPerUsd);
+      if (Number.isFinite(rate) && rate >= 1) next.yerPerUsd = rate;
+    }
+    if (updates.minYer !== undefined) {
+      const min = Number(updates.minYer);
+      if (Number.isFinite(min) && min >= 1) next.minYer = min;
+    }
+    this.config.jeebSettings = next;
+    this.persistAll();
+    return this.getJeebSettings();
+  }
+
+  getReceivedGatewayPayments(method = "") {
+    const list = Array.isArray(this.config?.receivedGatewayPayments) ? this.config.receivedGatewayPayments : [];
+    const targetMethod = String(method || "").trim().toLowerCase();
+    if (!targetMethod) return list;
+    return list.filter((p) => String(p.method || "").toLowerCase() === targetMethod);
+  }
+
+  findReceivedGatewayPayment(method, normalizedTxId) {
+    const m = String(method || "").trim().toLowerCase();
+    const tx = String(normalizedTxId || "").trim().toLowerCase();
+    if (!m || !tx) return null;
+    const list = this.getReceivedGatewayPayments(m);
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (String(list[i].normalizedTxId || "").toLowerCase() === tx) {
+        return list[i];
+      }
+    }
+    return null;
+  }
+
+  recordReceivedGatewayPayment(entry = {}) {
+    if (!Array.isArray(this.config.receivedGatewayPayments)) {
+      this.config.receivedGatewayPayments = [];
+    }
+    const method = String(entry.method || "").trim().toLowerCase();
+    const normalizedTxId = String(entry.normalizedTxId || "").trim().toLowerCase();
+    if (!method || !normalizedTxId) {
+      return { record: null, isDuplicate: false };
+    }
+    const existing = this.findReceivedGatewayPayment(method, normalizedTxId);
+    if (existing) {
+      return { record: existing, isDuplicate: true };
+    }
+
+    const record = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      method,
+      txId: String(entry.txId || normalizedTxId),
+      normalizedTxId,
+      amountLocal: Number(entry.amountLocal || 0),
+      currency: String(entry.currency || "YER").toUpperCase(),
+      sender: String(entry.sender || "").slice(0, 120),
+      rawPreview: String(entry.rawPreview || "").slice(0, 260),
+      source: String(entry.source || "macrodroid"),
+      claimed: Boolean(entry.claimed),
+      claimedByUserId: entry.claimedByUserId ? Number(entry.claimedByUserId) : null,
+      claimedTxRecordId: entry.claimedTxRecordId ? String(entry.claimedTxRecordId) : null,
+      receivedAt: new Date().toISOString(),
+      claimedAt: entry.claimed ? new Date().toISOString() : null,
+    };
+
+    this.config.receivedGatewayPayments.push(record);
+    if (this.config.receivedGatewayPayments.length > 1000) {
+      this.config.receivedGatewayPayments = this.config.receivedGatewayPayments.slice(-1000);
+    }
+    this.persistAll();
+    return { record, isDuplicate: false };
+  }
+
+  markReceivedGatewayPaymentClaimed(recordId, userId, txRecordId = null) {
+    const list = Array.isArray(this.config?.receivedGatewayPayments) ? this.config.receivedGatewayPayments : [];
+    const target = list.find((r) => String(r.id) === String(recordId));
+    if (!target) return null;
+    target.claimed = true;
+    target.claimedByUserId = Number(userId || 0) || null;
+    target.claimedTxRecordId = txRecordId ? String(txRecordId) : null;
+    target.claimedAt = new Date().toISOString();
+    this.persistAll();
+    return target;
   }
 
   getServices() {

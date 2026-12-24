@@ -1,4 +1,4 @@
-﻿{
+{
   "menus": {},
   "topup": {
     "binance": {
@@ -10,11 +10,14 @@
       "verification_channel": "email"
     },
     "jeeb": {
-      "title_ar": "جيب",
-      "title_en": "Jeeb",
-      "account_id": "123456789",
+      "title_ar": "محفظة جيب",
+      "title_en": "Jaib Wallet",
+      "account_id": "",
+      "account_name": "",
       "local_currency": "YER",
-      "local_per_rub": 19,
+      "yer_per_usd": 535,
+      "min_local": 200,
+      "local_per_rub": 6.2941,
       "verification_channel": "sms"
     },
     "vodafone": {

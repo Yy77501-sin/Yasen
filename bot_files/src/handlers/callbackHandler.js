@@ -46,9 +46,11 @@ const {
   sendCryptoAssetPrompt,
   sendCryptoAmountPrompt,
   sendCryptomusUsdPrompt,
+  sendJeebTopupMenu,
   sendGatewayWebAppLauncher,
   sendPlaceholderTopupMethod,
   createStarsInvoice,
+  getGatewayMethodConfig,
 } = require("../services/topupService");
 const {
   sendVirtualNumbersMenu,
@@ -128,6 +130,9 @@ const {
   buildDiagnosticsReport,
   buildOrdersLogMenu,
   buildUsersHubMenu,
+  buildJeebAdminHub,
+  buildJeebIncomingLogMenu,
+  buildMacroDroidGuideText,
 } = require("../services/adminCommandCenterService");
 
 function resolveGrizzlyAppLabel(lang, serviceCode) {
@@ -268,6 +273,91 @@ async function handleAdminCallbacks(bot, query, appStore) {
         );
         return true;
       }
+
+      case "admin:jeeb_hub": {
+        const menu = buildJeebAdminHub(appStore);
+        await safeTelegramCall("admin.jeebHub", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:jeeb_incoming": {
+        const menu = buildJeebIncomingLogMenu(appStore);
+        await safeTelegramCall("admin.jeebIncoming", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:jeeb_guide": {
+        const menu = buildMacroDroidGuideText();
+        await safeTelegramCall("admin.jeebGuide", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:jeeb_set_account":
+        setUserState(query.from.id, "ADMIN_JEEB_SET_ACCOUNT");
+        await safeTelegramCall("admin.jeebSetAccount", () =>
+          bot.sendMessage(
+            chatId,
+            "✏️ <b>تحديث رقم محفظة جيب (Jaib)</b>\n\nأرسل الآن رقم الهاتف أو كود نقطة/محفظة جيب المستلمة للدفعات:\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:jeeb_set_name":
+        setUserState(query.from.id, "ADMIN_JEEB_SET_NAME");
+        await safeTelegramCall("admin.jeebSetName", () =>
+          bot.sendMessage(
+            chatId,
+            "👤 <b>تحديث اسم المستلم في جيب</b>\n\nأرسل الاسم الذي يظهر للعملاء عند التحويل (أو <code>-</code> لمسحه، أو <code>Cancel</code> للإلغاء):",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:jeeb_set_rate":
+        setUserState(query.from.id, "ADMIN_JEEB_SET_RATE");
+        await safeTelegramCall("admin.jeebSetRate", () =>
+          bot.sendMessage(
+            chatId,
+            "💱 <b>تعديل سعر صرف الدولار مقابل الريال اليمني لمحفظة جيب</b>\n\nأرسل كم ريال يمني يساوي <code>$1.00</code> (مثال: <code>535</code>):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:jeeb_test_parse":
+        setUserState(query.from.id, "ADMIN_JEEB_TEST_PARSE");
+        await safeTelegramCall("admin.jeebTestParse", () =>
+          bot.sendMessage(
+            chatId,
+            "🧪 <b>اختبار قراءة إشعار جيب</b>\n\nانسخ وألصق نص رسالة/إشعار جيب الوارد كما وصلك على الجوال الآن لأتحقق لك فوراً من استخراج رقم العملية والمبلغ (بدون إضافة رصيد):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
 
       case "admin:search_user":
         setUserState(query.from.id, "ADMIN_AWAITING_USER_SEARCH");
@@ -2344,12 +2434,71 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           return true;
         }
 
-        if (query.data === "topup:auto:binance" || query.data === "topup:auto:jeeb" || query.data === "topup:auto:vodafone") {
+        if (query.data === "topup:auto:jeeb") {
+          clearUserState(user.userId);
+          await sendJeebTopupMenu(bot, chatId, {
+            messageId,
+            lang: getUserLang(user),
+            userId: user.userId,
+            appStore,
+          });
+          return true;
+        }
+
+        if (query.data === "topup:jeeb:submit") {
+          const lang = getUserLang(user);
+          const cfg = getGatewayMethodConfig("jeeb", appStore);
+          const acc = String(cfg?.account_id || "").trim();
+          if (!acc || acc === "123456789") {
+            await safeTelegramCall("topup.jeeb.unconfigured", () =>
+              bot.answerCallbackQuery(query.id, {
+                text: lang === "ar" ? "محفظة جيب غير مفعّلة حالياً من الإدارة." : "Jaib wallet is not configured yet.",
+                show_alert: true,
+              })
+            );
+            return true;
+          }
+          setUserState(user.userId, "AWAITING_JEEB_PAYMENT");
+          await safeTelegramCall("topup.jeeb.prompt", () =>
+            bot.sendMessage(
+              chatId,
+              lang === "ar"
+                ? [
+                    "🧾 <b>تأكيد حوالة محفظة جيب</b>",
+                    "━━━━━━━━━━━━━━━━━━━",
+                    "أرسل الآن <b>رقم العملية (المرجع)</b> الذي ظهر لك بعد التحويل في تطبيق جيب.",
+                    "• مثال: <code>12345678</code>",
+                    "• أو رقم العملية + المبلغ باليمني: <code>12345678 2000</code>",
+                    "",
+                    "💡 أرسل <code>Cancel</code> للإلغاء.",
+                  ].join("\n")
+                : [
+                    "🧾 <b>Confirm Jaib Transfer</b>",
+                    "━━━━━━━━━━━━━━━━━━━",
+                    "Send the <b>Transaction ID / Reference</b> shown after your Jaib transfer.",
+                    "• Example: <code>12345678</code>",
+                    "• Or ID + amount in YER: <code>12345678 2000</code>",
+                    "",
+                    "💡 Send <code>Cancel</code> to cancel.",
+                  ].join("\n"),
+              {
+                parse_mode: "HTML",
+                reply_markup: {
+                  inline_keyboard: [[{ text: lang === "ar" ? "↩️ رجوع لمحفظة جيب" : "↩️ Back to Jaib", callback_data: "topup:auto:jeeb" }]],
+                },
+              }
+            )
+          );
+          return true;
+        }
+
+        if (query.data === "topup:auto:binance" || query.data === "topup:auto:vodafone") {
           const method = query.data.split(":")[2];
           await sendGatewayWebAppLauncher(bot, chatId, method, {
             messageId,
             lang: getUserLang(user),
             userId: user.userId,
+            appStore,
           });
           return true;
         }

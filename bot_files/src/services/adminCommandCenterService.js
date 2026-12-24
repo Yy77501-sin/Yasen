@@ -449,6 +449,15 @@ async function buildDiagnosticsReport(appStore, bot = null) {
     }
   }
 
+  const smsTokenOk = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
+  if (!smsTokenOk) {
+    issues.push("📲 <b>محفظة جيب / MacroDroid:</b> مفتاح <code>SMS_WEBHOOK_TOKEN</code> غير مضبوط — الدفع التلقائي عبر MacroDroid متوقف حتى يتم إضافته في متغيرات Render!");
+  }
+  const jeebCfg = typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings() : {};
+  if (!jeebCfg.accountId || jeebCfg.accountId === "123456789") {
+    issues.push("📲 <b>محفظة جيب:</b> رقم محفظة جيب المستلم غير مضبوط — أضفه من «📲 محفظة جيب (MacroDroid)» أو عبر <code>JEEB_ACCOUNT_ID</code>.");
+  }
+
   const auditGroup = (groupLabel, serviceKey, items, isUsdDefault = false) => {
     const cfg = appStore.getServiceSetting(serviceKey);
     if (cfg.enabled === false) {
@@ -621,6 +630,136 @@ function buildUsersHubMenu(appStore) {
   };
 }
 
+function resolveWebhookBaseUrl() {
+  return String(
+    process.env.PUBLIC_BASE_URL ||
+      process.env.RENDER_EXTERNAL_URL ||
+      process.env.KEEP_ALIVE_URL ||
+      ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+}
+
+function buildJeebAdminHub(appStore) {
+  const settings = appStore.getJeebSettings();
+  const baseUrl = resolveWebhookBaseUrl();
+  const webhookUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
+  const tokenSet = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
+
+  const incoming = typeof appStore.getReceivedGatewayPayments === "function"
+    ? appStore.getReceivedGatewayPayments("jeeb")
+    : [];
+  const unclaimedCount = incoming.filter((r) => !r.claimed).length;
+  const claimedCount = incoming.filter((r) => r.claimed).length;
+  const pendingClaims = (appStore.transactions || []).filter(
+    (t) => t.type === "topup_gateway_pending" && t.status === "pending" && t.gatewayMethod === "jeeb"
+  ).length;
+
+  const accOk = Boolean(settings.accountId && settings.accountId !== "123456789");
+  const lines = [
+    "📲 <b>إدارة الدفع التلقائي — محفظة جيب (MacroDroid)</b>",
+    LINE,
+    `• <b>حساب جيب المستلم:</b> ${accOk ? `<code>${escapeHtml(settings.accountId)}</code> ✅` : "🔴 <i>غير مضبوط!</i>"}`,
+    `• <b>اسم المستلم:</b> ${settings.accountName ? escapeHtml(settings.accountName) : "<i>غير محدد (اختياري)</i>"}`,
+    `• <b>سعر الصرف:</b> كل <code>$1.00</code> = <code>${settings.yerPerUsd} ر.ي</code>`,
+    `• <b>الحد الأدنى:</b> <code>${settings.minYer} ر.ي</code>`,
+    LINE,
+    `• <b>رمز أمان MacroDroid:</b> ${tokenSet ? "🟢 مضبوط (<code>SMS_WEBHOOK_TOKEN</code>)" : "🔴 غير مضبوط في Render!"}`,
+    `• <b>رابط الاستقبال (Webhook):</b>\n<code>${escapeHtml(webhookUrl)}</code>`,
+    LINE,
+    `📥 <b>إشعارات جيب المستلمة:</b> <code>${incoming.length}</code> (بانتظار المطالبة: <code>${unclaimedCount}</code> | منفّذة: <code>${claimedCount}</code>)`,
+    `⏳ <b>طلبات عملاء معلقة:</b> <code>${pendingClaims}</code>`,
+  ];
+
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [
+          { text: "✏️ رقم محفظة جيب", callback_data: "admin:jeeb_set_account" },
+          { text: "👤 اسم المستلم", callback_data: "admin:jeeb_set_name" },
+        ],
+        [
+          { text: "💱 تعديل سعر الدولار (ر.ي)", callback_data: "admin:jeeb_set_rate" },
+          { text: "📥 سجل إشعارات MacroDroid", callback_data: "admin:jeeb_incoming" },
+        ],
+        [
+          { text: "📋 دليل ربط MacroDroid", callback_data: "admin:jeeb_guide" },
+          { text: "🧪 اختبار قراءة رسالة جيب", callback_data: "admin:jeeb_test_parse" },
+        ],
+        [{ text: "🔙 العودة للوحة المالك", callback_data: "admin:panel" }],
+      ],
+    },
+  };
+}
+
+function buildJeebIncomingLogMenu(appStore) {
+  const list = typeof appStore.getReceivedGatewayPayments === "function"
+    ? [...appStore.getReceivedGatewayPayments("jeeb")].slice(-8).reverse()
+    : [];
+
+  const lines = [
+    "📥 <b>آخر إشعارات محفظة جيب (من MacroDroid)</b>",
+    LINE,
+  ];
+
+  if (!list.length) {
+    lines.push("لم يصل أي إشعار تحويل من MacroDroid حتى الآن.");
+  } else {
+    list.forEach((rec, idx) => {
+      const st = rec.claimed ? `✅ نُفذت للعميل ${rec.claimedByUserId || ""}` : "🟡 بانتظار إرسال العميل للرقم";
+      lines.push(
+        `${idx + 1}. <code>${escapeHtml(rec.txId)}</code> — <b>${escapeHtml(rec.amountLocal)} ${escapeHtml(rec.currency)}</b>\n    ${st}`
+      );
+    });
+  }
+
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "🔄 تحديث السجل", callback_data: "admin:jeeb_incoming" }],
+        [{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }],
+      ],
+    },
+  };
+}
+
+function buildMacroDroidGuideText() {
+  const baseUrl = resolveWebhookBaseUrl();
+  const url = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
+  const text = [
+    "📋 <b>دليل ربط تطبيق MacroDroid بمحفظة جيب (100% تلقائي)</b>",
+    LINE,
+    "1️⃣ <b>في Render (متغيرات البيئة Environment):</b>",
+    "• أضف <code>SMS_WEBHOOK_TOKEN</code> وضع فيه كلمة سر قوية من اختيارك (مثال: حروف وأرقام طويلة).",
+    "• أضف <code>JEEB_ACCOUNT_ID</code> وضع فيه رقم/كود محفظتك في جيب.",
+    "",
+    "2️⃣ <b>في تطبيق MacroDroid (إنشاء ماكرو جديد):</b>",
+    "• <b>المشغّل (Trigger):</b>",
+    "   - <i>Notification Received</i> (اختر تطبيق <b>جيب / Jaib</b>)",
+    "   - أو <i>SMS Received</i> (لرسائل جيب النصية).",
+    "",
+    "• <b>الإجراء (Action ← HTTP Request):</b>",
+    `   - <b>Method:</b> <code>POST</code>`,
+    `   - <b>URL:</b> <code>${escapeHtml(url)}</code>`,
+    "   - <b>Content-Type:</b> <code>application/json</code>",
+    "   - <b>Headers:</b> أضف هيدر باسم <code>X-Webhook-Token</code> وقيمته نفس <code>SMS_WEBHOOK_TOKEN</code>",
+    "   - <b>Body (JSON):</b>",
+    "<code>{\n  \"method\": \"jeeb\",\n  \"sender\": \"{sms_number}\",\n  \"title\": \"{not_title}\",\n  \"text\": \"{notification} {sms_body}\"\n}</code>",
+    "",
+    "3️⃣ بعد الحفظ، اضغط زر <b>«🧪 اختبار قراءة رسالة جيب»</b> وأرسل نسخة من رسالة جيب للتأكد أن البوت يستخرج المبلغ ورقم العملية بدقة.",
+  ].join("\n");
+
+  return {
+    text,
+    keyboard: {
+      inline_keyboard: [[{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }]],
+    },
+  };
+}
+
 module.exports = {
   getHubMeta,
   maskKey,
@@ -632,4 +771,7 @@ module.exports = {
   buildDiagnosticsReport,
   buildOrdersLogMenu,
   buildUsersHubMenu,
+  buildJeebAdminHub,
+  buildJeebIncomingLogMenu,
+  buildMacroDroidGuideText,
 };

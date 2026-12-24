@@ -35,6 +35,12 @@ const { handleCloudServicesTextInput } = require("../services/cloudServicesFlowS
 const { handleDigitalServicesTextInput } = require("../services/digitalServicesFlowService");
 const { handleTemporaryEmailTextInput } = require("../services/tempEmailFlowService");
 const { fetchAndCacheSmmServices } = require("../services/smmCacheService");
+const {
+  submitGatewayTopupRequest,
+  parseGatewaySmsPayload,
+} = require("../services/topupVerificationService");
+const { getGatewayMethodConfig } = require("../services/topupService");
+const { buildJeebAdminHub } = require("../services/adminCommandCenterService");
 
 function normalizeApiUrl(raw) {
   let url = String(raw || "").trim();
@@ -601,6 +607,73 @@ async function handleAdminState(bot, msg, appStore) {
         )
       );
       await sendAdminPanel(bot, msg.chat.id, { lang: adminLang });
+      return true;
+    }
+
+    // --- Jaib Wallet & MacroDroid Admin States ---
+    if (state.name === "ADMIN_JEEB_SET_ACCOUNT") {
+      if (!textTrim) return true;
+      appStore.updateJeebSettings({ accountId: textTrim });
+      clearUserState(msg.from.id);
+      const menu = buildJeebAdminHub(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث حساب محفظة جيب إلى: <code>${escapeHtml(textTrim)}</code>\n\n${menu.text}`,
+        "✅ تم تحديث حساب محفظة جيب.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_JEEB_SET_NAME") {
+      const nextName = textTrim === "-" ? "" : textTrim;
+      appStore.updateJeebSettings({ accountName: nextName });
+      clearUserState(msg.from.id);
+      const menu = buildJeebAdminHub(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث اسم المستلم.\n\n${menu.text}`,
+        "✅ تم تحديث اسم المستلم.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_JEEB_SET_RATE") {
+      const rate = Number(textTrim.replace(/,/g, ""));
+      if (!Number.isFinite(rate) || rate < 1) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ أدخل رقماً صحيحاً أكبر من 1 (مثال: <code>535</code>):", "⚠️ أدخل رقماً صحيحاً.");
+        return true;
+      }
+      appStore.updateJeebSettings({ yerPerUsd: rate });
+      clearUserState(msg.from.id);
+      const menu = buildJeebAdminHub(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث سعر الصرف: <code>$1.00 = ${rate} ر.ي</code>\n\n${menu.text}`,
+        "✅ تم تحديث سعر الصرف.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_JEEB_TEST_PARSE") {
+      clearUserState(msg.from.id);
+      const parsed = parseGatewaySmsPayload({ method: "jeeb", text: textTrim });
+      const resultText = parsed.ignored
+        ? `🚫 <b>تم تجاهل هذه الرسالة تلقائياً (حماية من الحوالات الصادرة أو رموز التحقق):</b>\n• السبب: <code>${escapeHtml(parsed.reason)}</code>`
+        : [
+            "🧪 <b>نتيجة قراءة إشعار جيب:</b>",
+            `• الحالة: ${parsed.ok ? "✅ <b>ناجحة وجاهزة للدفع التلقائي</b>" : "⚠️ <b>ناقصة</b> (" + escapeHtml(parsed.reason) + ")"}`,
+            `• رقم العملية المستخرج: <code>${escapeHtml(parsed.txId || "غير موجود")}</code>`,
+            `• المبلغ المستخرج: <code>${parsed.amountLocal || 0} ${escapeHtml(parsed.currency || "YER")}</code>`,
+          ].join("\n");
+      await safeSendHtmlOrText(bot, msg.chat.id, resultText, "تم اختبار قراءة الرسالة.", {
+        reply_markup: { inline_keyboard: [[{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }]] },
+      });
       return true;
     }
 
@@ -1429,6 +1502,134 @@ async function handleTextMessage(bot, msg, appStore) {
 
     const transferHandled = await handleTransferInput(bot, msg, appStore);
     if (transferHandled) {
+      return;
+    }
+
+    const jeebState = getUserState(msg.from.id);
+    if (jeebState && jeebState.name === "AWAITING_JEEB_PAYMENT") {
+      const lang = getUserLang(user);
+      const rawInput = String(msg.text || "")
+        .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+        .trim();
+
+      if (/^(?:cancel|إلغاء|الغاء)$/i.test(rawInput)) {
+        clearUserState(msg.from.id);
+        await safeTelegramCall("jeeb.cancel", () =>
+          bot.sendMessage(msg.chat.id, lang === "ar" ? "تم إلغاء تأكيد الدفع." : "Payment submission cancelled.")
+        );
+        return;
+      }
+
+      const tokens = rawInput.split(/[\s|,]+/).filter(Boolean);
+      let txId = "";
+      let amountLocal = 0;
+
+      if (tokens.length === 1) {
+        txId = tokens[0];
+      } else if (tokens.length >= 2) {
+        const firstIsPureSmallNum = /^\d+(?:\.\d{1,2})?$/.test(tokens[0]) && Number(tokens[0]) > 0 && tokens[0].length <= 6;
+        const secondIsPureSmallNum = /^\d+(?:\.\d{1,2})?$/.test(tokens[1]) && Number(tokens[1]) > 0 && tokens[1].length <= 6;
+        if (tokens[0].length >= 6 && secondIsPureSmallNum) {
+          txId = tokens[0];
+          amountLocal = Number(tokens[1]);
+        } else if (firstIsPureSmallNum && tokens[1].length >= 4) {
+          amountLocal = Number(tokens[0]);
+          txId = tokens[1];
+        } else {
+          txId = tokens[0];
+          const numCandidate = Number(tokens[1]);
+          if (Number.isFinite(numCandidate) && numCandidate > 0) {
+            amountLocal = numCandidate;
+          }
+        }
+      }
+
+      if (!txId || txId.length < 4) {
+        await safeTelegramCall("jeeb.invalidTx", () =>
+          bot.sendMessage(
+            msg.chat.id,
+            lang === "ar"
+              ? "❌ أرسل <b>رقم العملية</b> بشكل صحيح (4 خانات فأكثر)، مثال: <code>12345678</code>"
+              : "❌ Send a valid <b>Transaction ID</b> (4+ chars), e.g. <code>12345678</code>",
+            { parse_mode: "HTML" }
+          )
+        );
+        return;
+      }
+
+      const cfg = getGatewayMethodConfig("jeeb", appStore);
+      const minYer = Number(cfg?.min_local || 200);
+      if (amountLocal > 0 && amountLocal < minYer) {
+        await safeTelegramCall("jeeb.minYer", () =>
+          bot.sendMessage(
+            msg.chat.id,
+            lang === "ar"
+              ? `⚠️ الحد الأدنى للإيداع عبر جيب هو <code>${minYer} ر.ي</code>.`
+              : `⚠️ Minimum Jaib deposit is <code>${minYer} YER</code>.`,
+            { parse_mode: "HTML" }
+          )
+        );
+        return;
+      }
+
+      const res = await submitGatewayTopupRequest(bot, appStore, {
+        userId: msg.from.id,
+        method: "jeeb",
+        txId,
+        amountLocal,
+        source: "chat_jeeb",
+      });
+
+      if (!res.ok) {
+        let errText = lang === "ar" ? "❌ تعذر تسجيل العملية." : "❌ Could not process payment.";
+        if (res.error === "already_paid") {
+          clearUserState(msg.from.id);
+          errText = lang === "ar" ? "⚠️ رقم العملية هذا تم استخدامه وشحن رصيده مسبقاً." : "⚠️ This Transaction ID was already used.";
+        } else if (res.error === "already_pending") {
+          clearUserState(msg.from.id);
+          errText = lang === "ar" ? "⏳ هذا الرقم مسجل بالفعل وقيد انتظار إشعار محفظة جيب." : "⏳ This Transaction ID is already pending confirmation.";
+        } else if (res.error === "amount_mismatch") {
+          errText = lang === "ar"
+            ? `⚠️ الإشعار المسجل لدينا لهذا الرقم بمبلغ <code>${res.receivedAmount} ${res.currency}</code>. أرسل رقم العملية فقط أو المبلغ المطابق.`
+            : `⚠️ Received transfer for this ID is <code>${res.receivedAmount} ${res.currency}</code>. Send the Transaction ID alone or matching amount.`;
+        }
+        await safeTelegramCall("jeeb.err", () => bot.sendMessage(msg.chat.id, errText, { parse_mode: "HTML" }));
+        return;
+      }
+
+      clearUserState(msg.from.id);
+      if (!res.instant) {
+        await safeTelegramCall("jeeb.pendingAck", () =>
+          bot.sendMessage(
+            msg.chat.id,
+            lang === "ar"
+              ? [
+                  "⏳ <b>تم استلام رقم العملية بنجاح!</b>",
+                  `🧾 رقم العملية: <code>${escapeHtml(txId)}</code>`,
+                  "",
+                  "✅ سيتم إضافة الرصيد لحسابك <b>تلقائياً</b> فور قراءة إشعار التحويل من محفظة جيب.",
+                ].join("\n")
+              : [
+                  "⏳ <b>Transaction ID Received!</b>",
+                  `🧾 Reference: <code>${escapeHtml(txId)}</code>`,
+                  "",
+                  "✅ Balance will be credited <b>automatically</b> as soon as the Jaib notification arrives.",
+                ].join("\n"),
+            { parse_mode: "HTML" }
+          )
+        );
+        await notifyAdmin(
+          bot,
+          [
+            "📲 <b>طلب شحن جيب بانتظار الإشعار</b>",
+            `👤 العميل: <code>${msg.from.id}</code>`,
+            `🧾 رقم العملية: <code>${escapeHtml(txId)}</code>`,
+            amountLocal > 0 ? `💵 المبلغ المصرح به: <code>${amountLocal} YER</code>` : null,
+          ]
+            .filter(Boolean)
+            .join("\n")
+        );
+      }
       return;
     }
 

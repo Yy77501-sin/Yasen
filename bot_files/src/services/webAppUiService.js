@@ -68,7 +68,7 @@ function renderVaultXWebAppPage(req, res, appStore) {
 
   const paymentMethods = ["binance", "jeeb", "vodafone"]
     .map((key) => {
-      const cfg = getGatewayMethodConfig(key) || {};
+      const cfg = getGatewayMethodConfig(key, appStore) || {};
       return {
         key,
         title_ar: cfg.title_ar || key,

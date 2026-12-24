@@ -251,10 +251,11 @@ function getAdminPanelKeyboard(lang = "ar") {
         { text: isAr ? "📢 إذاعة للعملاء" : "📢 Broadcast", callback_data: "admin:broadcast" },
       ],
       [
+        { text: isAr ? "📲 محفظة جيب (MacroDroid)" : "📲 Jaib & MacroDroid", callback_data: "admin:jeeb_hub" },
         { text: isAr ? "💳 شحن رصيدي (المالك)" : "💳 Topup Owner", callback_data: "admin:add_my_balance" },
-        { text: isAr ? "📦 النسخ الاحتياطي" : "📦 Backup", callback_data: "admin:upload_data" },
       ],
       [
+        { text: isAr ? "📦 النسخ الاحتياطي" : "📦 Backup", callback_data: "admin:upload_data" },
         { text: isAr ? "🔙 العودة للقائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" },
       ],
     ],

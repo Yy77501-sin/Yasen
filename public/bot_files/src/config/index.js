@@ -15,6 +15,10 @@ const USD_TO_RUB_RATE = Number(process.env.USD_TO_RUB_RATE || 30);
 const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || "").trim();
 const TELEGRAM_WEBAPP_URL = String(process.env.TELEGRAM_WEBAPP_URL || "").trim();
 const SMS_WEBHOOK_TOKEN = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
+const JEEB_ACCOUNT_ID = String(process.env.JEEB_ACCOUNT_ID || "").trim();
+const JEEB_ACCOUNT_NAME = String(process.env.JEEB_ACCOUNT_NAME || "").trim();
+const JEEB_YER_PER_USD = Number(process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 535);
+const JEEB_MIN_YER = Math.max(1, Number(process.env.JEEB_MIN_YER || 200));
 const GMAIL_IMAP_USER = String(process.env.GMAIL_IMAP_USER || "").trim();
 const GMAIL_IMAP_APP_PASSWORD = String(process.env.GMAIL_IMAP_APP_PASSWORD || "").trim();
 const BINANCE_EMAIL_FROM = String(process.env.BINANCE_EMAIL_FROM || "do-not-reply@directmail.binance.com").trim().toLowerCase();
@@ -68,6 +72,10 @@ module.exports = {
   PUBLIC_BASE_URL,
   TELEGRAM_WEBAPP_URL,
   SMS_WEBHOOK_TOKEN,
+  JEEB_ACCOUNT_ID,
+  JEEB_ACCOUNT_NAME,
+  JEEB_YER_PER_USD,
+  JEEB_MIN_YER,
   GMAIL_IMAP_USER,
   GMAIL_IMAP_APP_PASSWORD,
   BINANCE_EMAIL_FROM,

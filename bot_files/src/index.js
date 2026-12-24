@@ -414,7 +414,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       }
 
       if (req.method === "GET" && requestUrl.pathname === "/webapp/recharge") {
-        renderGatewayWebAppPage(req, res);
+        renderGatewayWebAppPage(req, res, appStore);
         return;
       }
       if (req.method === "GET" && requestUrl.pathname === "/webapp/app") {
@@ -1068,21 +1068,40 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         return;
       }
 
-      if (req.method === "POST" && requestUrl.pathname === "/webhook/sms") {
+      if (req.method === "POST" && (requestUrl.pathname === "/webhook/sms" || requestUrl.pathname === "/webhook/jeeb")) {
         let body = "";
+        let aborted = false;
         req.on("data", (chunk) => {
           body += chunk;
-          if (body.length > 2 * 1024 * 1024) {
+          if (body.length > 512 * 1024) {
+            aborted = true;
             req.destroy();
           }
         });
 
         req.on("end", async () => {
+          if (aborted) return;
           try {
-            const parsed = body ? JSON.parse(body) : {};
+            let parsed = {};
+            const trimmed = String(body || "").trim();
+            if (trimmed) {
+              const ct = String(req.headers?.["content-type"] || "").toLowerCase();
+              if (ct.includes("application/x-www-form-urlencoded") || (!trimmed.startsWith("{") && !trimmed.startsWith("["))) {
+                parsed = Object.fromEntries(new URLSearchParams(trimmed).entries());
+              } else {
+                parsed = JSON.parse(trimmed);
+              }
+            }
+            if (requestUrl.pathname === "/webhook/jeeb" && !parsed.method) {
+              parsed.method = "jeeb";
+            }
             if (!isSmsWebhookAuthorized(req, parsed)) {
-              res.writeHead(401, { "Content-Type": "application/json" });
-              res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
+              const hasTokenConfigured = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
+              res.writeHead(hasTokenConfigured ? 401 : 503, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({
+                ok: false,
+                error: hasTokenConfigured ? "unauthorized" : "sms_webhook_token_not_configured",
+              }));
               return;
             }
 
@@ -1090,7 +1109,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ ok: true, ...result }));
           } catch (error) {
-            logBotError("http.sms_webhook", error, { body });
+            logBotError("http.sms_webhook", error, { path: requestUrl.pathname });
             res.writeHead(400, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ ok: false, error: "invalid sms payload" }));
           }

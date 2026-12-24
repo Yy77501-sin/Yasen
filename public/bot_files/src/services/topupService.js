@@ -9,6 +9,10 @@ const {
   CRYPTOMUS_API_KEY,
   USD_TO_RUB_RATE,
   PUBLIC_BASE_URL,
+  JEEB_ACCOUNT_ID,
+  JEEB_ACCOUNT_NAME,
+  JEEB_YER_PER_USD,
+  JEEB_MIN_YER,
 } = require("../config");
 const {
   getTopupHomeKeyboard,
@@ -20,7 +24,15 @@ const {
 } = require("../keyboards/topupKeyboard");
 const { sendOrEditMessage } = require("./profileService");
 const { safeTelegramCall } = require("./telegramSafe");
-const { formatRuble } = require("../utils/formatters");
+const {
+  formatRuble,
+  escapeHtml,
+  RUB_PER_USD,
+  YER_PER_USD,
+  SAR_PER_USD,
+  getUserUsdBalance,
+  formatUserBalance,
+} = require("../utils/formatters");
 const { t } = require("../locales");
 
 const CRYPTO_PAY_BASE_URL = "https://pay.crypt.bot/api";
@@ -46,9 +58,33 @@ function loadBotTopupConfig() {
   }
 }
 
-function getGatewayMethodConfig(methodKey) {
+function getGatewayMethodConfig(methodKey, appStore = null) {
   const cfg = loadBotTopupConfig();
-  return cfg[String(methodKey || "").toLowerCase()] || null;
+  const key = String(methodKey || "").toLowerCase();
+  const base = cfg[key] || null;
+  if (key !== "jeeb") {
+    return base;
+  }
+
+  const runtime = appStore && typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings() : {};
+  const fileAcc = String(base?.account_id || "").trim();
+  const effectiveAcc = String(runtime.accountId || JEEB_ACCOUNT_ID || (fileAcc !== "123456789" ? fileAcc : "")).trim();
+  const yerPerUsd = Math.max(1, Number(runtime.yerPerUsd || JEEB_YER_PER_USD || base?.yer_per_usd || YER_PER_USD || 535));
+  const minLocal = Math.max(1, Number(runtime.minYer || JEEB_MIN_YER || base?.min_local || 200));
+  const localPerRub = Number((yerPerUsd / RUB_PER_USD).toFixed(4));
+
+  return {
+    ...(base || {}),
+    title_ar: base?.title_ar || "محفظة جيب",
+    title_en: base?.title_en || "Jaib Wallet",
+    account_id: effectiveAcc,
+    account_name: String(runtime.accountName || JEEB_ACCOUNT_NAME || base?.account_name || "").trim(),
+    local_currency: "YER",
+    yer_per_usd: yerPerUsd,
+    min_local: minLocal,
+    local_per_rub: localPerRub,
+    verification_channel: "sms",
+  };
 }
 
 function buildPublicUrl(pathname, params = {}) {
@@ -72,15 +108,29 @@ function usdToRub(amountUsd) {
   return Number((Number(amountUsd || 0) * Number(USD_TO_RUB_RATE || 30)).toFixed(2));
 }
 
-function localToRub(methodKey, amountLocal) {
+function localToRub(methodKey, amountLocal, options = {}) {
   const amount = Number(amountLocal || 0);
   const method = String(methodKey || "").toLowerCase();
-  const cfg = getGatewayMethodConfig(method);
+  const cfg = getGatewayMethodConfig(method, options.appStore || null);
   if (!cfg || !Number.isFinite(amount) || amount <= 0) return 0;
 
   if (method === "binance") {
-    const rubPerUsd = Number(cfg.rub_per_unit || USD_TO_RUB_RATE || 30);
+    const rubPerUsd = Number(cfg.rub_per_unit || RUB_PER_USD || 85);
     return Number((amount * rubPerUsd).toFixed(2));
+  }
+
+  if (method === "jeeb") {
+    const srcCurr = String(options.currency || "YER").trim().toUpperCase();
+    const yerPerUsd = Math.max(1, Number(cfg.yer_per_usd || YER_PER_USD || 535));
+    let usdAmount = 0;
+    if (srcCurr === "USD") {
+      usdAmount = amount;
+    } else if (srcCurr === "SAR") {
+      usdAmount = amount / Math.max(0.01, Number(SAR_PER_USD || 3.75));
+    } else {
+      usdAmount = amount / yerPerUsd;
+    }
+    return Number((usdAmount * RUB_PER_USD).toFixed(2));
   }
 
   const localPerRub = Number(cfg.local_per_rub || 0);
@@ -265,15 +315,16 @@ function verifyCryptomusWebhookSignature(rawBody, signatureHeader) {
 async function sendTopupHome(bot, chatId, options = {}) {
   const lang = options.lang || "ar";
   const balanceRub = Number(options.user?.balance || 0);
-  const balanceUsd = rubToUsd(balanceRub);
+  const balanceUsd = options.user ? getUserUsdBalance(options.user) : Number((balanceRub / RUB_PER_USD).toFixed(2));
+  const formattedBalance = options.user ? formatUserBalance(options.user) : `${balanceUsd.toFixed(2)}$`;
   const text = lang === "ar"
     ? [
       "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ الـمـحـفـظـــة والـرصـيـــد ❩ ♦️",
-      `💵 رصيد المستخدم بالدولار: ${balanceUsd.toFixed(2)}$`,
-      `💰 رصيد المستخدم بالروبل: ${formatRuble(balanceRub)}₽`,
-      "💡 يمكنك شحن حسابك عبر بوابات الدفع الآمنة.",
+      `💰 رصيدك الحالي: <b>${escapeHtml(formattedBalance)}</b>`,
+      `💵 يعادل بالدولار: <code>$${balanceUsd.toFixed(2)}</code>`,
+      "💡 يمكنك شحن حسابك عبر بوابات الدفع الآمنة والتلقائية.",
       "💡 الرصيد لا يمتلك تاريخ صلاحية وسيبقى محفوظاً.",
       "━━━━━━━━━━━━━━━━━━━",
       "⬇️ يرجى اختيار طريقة الدفع لإيداع الرصيد ⬇️",
@@ -282,9 +333,9 @@ async function sendTopupHome(bot, chatId, options = {}) {
       "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ W A L L E T   &   B A L A N C E ❩ ♦️",
-      `💵 User USD balance: ${balanceUsd.toFixed(2)}$`,
-      `💰 User RUB balance: ${formatRuble(balanceRub)}₽`,
-      "💡 Top up your account via secure payment gateways.",
+      `💰 Current Balance: <b>${escapeHtml(formattedBalance)}</b>`,
+      `💵 USD Equivalent: <code>$${balanceUsd.toFixed(2)}</code>`,
+      "💡 Top up your account via secure automated payment gateways.",
       "💡 Balance does not expire and stays in your wallet.",
       "━━━━━━━━━━━━━━━━━━━",
       "⬇️ Please choose a payment method to deposit ⬇️",
@@ -454,11 +505,110 @@ async function sendCryptomusInvoiceCard(bot, chatId, payload, options = {}) {
   );
 }
 
+async function sendJeebTopupMenu(bot, chatId, options = {}) {
+  const lang = options.lang || "ar";
+  const isAr = lang === "ar";
+  const userId = Number(options.userId || 0);
+  const cfg = getGatewayMethodConfig("jeeb", options.appStore || null);
+  const accountId = String(cfg?.account_id || "").trim();
+  const accountName = String(cfg?.account_name || "").trim();
+  const yerPerUsd = Math.max(1, Number(cfg?.yer_per_usd || YER_PER_USD || 535));
+  const minYer = Math.max(1, Number(cfg?.min_local || JEEB_MIN_YER || 200));
+
+  if (!accountId || accountId === "123456789") {
+    const unconfText = isAr
+      ? [
+          "📲 <b>محفظة جيب (Jaib) — الدفع التلقائي</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          "⚠️ عذراً، لم يقم مالك البوت بإضافة رقم محفظة جيب المستلم بعد.",
+          "يرجى التواصل مع الدعم الفني أو اختيار وسيلة دفع أخرى.",
+        ].join("\n")
+      : [
+          "📲 <b>Jaib Wallet — Auto Top-up</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          "⚠️ Receiver Jaib wallet number is not configured by the owner yet.",
+          "Please contact support or choose another payment method.",
+        ].join("\n");
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      unconfText,
+      { inline_keyboard: [[{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]] },
+      options.messageId,
+      "sendJeebTopupMenu.unconfigured"
+    );
+  }
+
+  const lines = isAr
+    ? [
+        "📲 <b>شحن الرصيد عبر محفظة جيب (تلقائي 24/7)</b>",
+        "━━━━━━━━━━━━━━━━━━━",
+        `🏦 <b>حساب / رقم محفظة جيب:</b> <code>${escapeHtml(accountId)}</code>`,
+        ...(accountName ? [`👤 <b>اسم المستلم:</b> ${escapeHtml(accountName)}`] : []),
+        `💱 <b>سعر الصرف:</b> كل <code>$1.00</code> = <code>${yerPerUsd} ر.ي</code>`,
+        `📉 <b>الحد الأدنى للإيداع:</b> <code>${minYer} ر.ي</code>`,
+        "━━━━━━━━━━━━━━━━━━━",
+        "1️⃣ حوّل المبلغ المطلوب من تطبيق <b>جيب (Jaib)</b> إلى الرقم/الحساب أعلاه (اضغط على الرقم للنسخ).",
+        "2️⃣ بعد التحويل، اضغط زر <b>«✅ تم التحويل — تأكيد العملية»</b> وأرسل <b>رقم العملية</b> ليتم شحن رصيدك تلقائياً.",
+      ]
+    : [
+        "📲 <b>Top Up via Jaib Wallet (Auto 24/7)</b>",
+        "━━━━━━━━━━━━━━━━━━━",
+        `🏦 <b>Jaib Account / Number:</b> <code>${escapeHtml(accountId)}</code>`,
+        ...(accountName ? [`👤 <b>Recipient:</b> ${escapeHtml(accountName)}`] : []),
+        `💱 <b>Exchange Rate:</b> <code>$1.00</code> = <code>${yerPerUsd} YER</code>`,
+        `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
+        "━━━━━━━━━━━━━━━━━━━",
+        "1️⃣ Transfer the desired amount in <b>Jaib</b> app to the account above (tap to copy).",
+        "2️⃣ After sending, tap <b>«✅ I Paid — Enter Transaction ID»</b> to receive instant automatic credit.",
+      ];
+
+  const inline_keyboard = [
+    [
+      {
+        text: isAr ? "✅ تم التحويل — تأكيد العملية" : "✅ I Paid — Enter Transaction ID",
+        callback_data: "topup:jeeb:submit",
+        style: "success",
+      },
+    ],
+  ];
+
+  const webAppUrl = buildPublicUrl("/webapp/app", {
+    method: "jeeb",
+    lang,
+    user_id: userId,
+    screen: "payment",
+    v: String(process.env.WEBAPP_VERSION || "2026-04-28-2"),
+  });
+  if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
+    inline_keyboard.push([
+      {
+        text: isAr ? "🌐 فتح نموذج الدفع السريع" : "🌐 Open Quick Payment Form",
+        web_app: { url: webAppUrl },
+      },
+    ]);
+  }
+
+  inline_keyboard.push([{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]);
+
+  return sendOrEditMessage(
+    bot,
+    chatId,
+    lines.join("\n"),
+    { inline_keyboard },
+    options.messageId,
+    "sendJeebTopupMenu"
+  );
+}
+
 async function sendGatewayWebAppLauncher(bot, chatId, methodKey, options = {}) {
   const lang = options.lang || "ar";
   const userId = Number(options.userId || 0);
   const method = String(methodKey || "").toLowerCase();
-  const methodCfg = getGatewayMethodConfig(method);
+  if (method === "jeeb") {
+    return sendJeebTopupMenu(bot, chatId, options);
+  }
+  const methodCfg = getGatewayMethodConfig(method, options.appStore || null);
   if (!methodCfg) {
     return sendPlaceholderTopupMethod(bot, chatId, method, options);
   }
@@ -627,6 +777,7 @@ module.exports = {
   sendCryptoAmountPrompt,
   sendCryptomusUsdPrompt,
   sendCryptomusInvoiceCard,
+  sendJeebTopupMenu,
   sendGatewayWebAppLauncher,
   sendCryptoInvoiceCheckout,
   sendStarsCheckout,
