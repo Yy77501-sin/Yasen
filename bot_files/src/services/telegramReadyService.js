@@ -1,4 +1,5 @@
 const { getServicePrices, requestNumber, getSmsStatus, setSmsStatus, getLastProviderError } = require("./grizzlyService");
+const stormService = require("./stormService");
 const { getSmsProvider } = require("../constants/smsProviders");
 const { getAllTgReadyProviders } = require("../constants/tgReadyProviders");
 const { isAdminUser } = require("../config");
@@ -173,6 +174,15 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
     const settled = await Promise.allSettled(
       candidates.map(async (provKey) => {
         const provObj = getSmsProvider(provKey) || {};
+        if (stormService.isStormProvider(provObj)) {
+          const stormRes = await stormService.getCountries(meta.code, provObj, {
+            forceRefresh: Boolean(options.forceRefresh),
+          });
+          if (!stormRes.ok || !Array.isArray(stormRes.countries) || stormRes.countries.length === 0) {
+            return null;
+          }
+          return { provKey, currency: "USD", isStorm: true, stormCountries: stormRes.countries };
+        }
         const currency = String(provObj.currency || "USD").trim().toUpperCase();
         const data = await getServicePrices(meta.code, provKey, {
           ttlMs: 60 * 1000,
@@ -181,7 +191,7 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
         if (!data || typeof data !== "object" || Object.keys(data).length === 0) {
           return null;
         }
-        return { provKey, currency, data };
+        return { provKey, currency, isStorm: false, data };
       })
     );
     for (const r of settled) {
@@ -195,74 +205,134 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
   const countries = [];
 
   if (hasLiveData) {
-    // Collect EVERY real country ID returned across all live providers
-    const catalogMap = new Map(READY_COUNTRIES.map((c) => [String(c.id), c]));
-    const liveIds = new Set();
-    for (const lr of liveResults) {
-      for (const cid of Object.keys(lr.data)) {
-        liveIds.add(String(cid));
-      }
-    }
+    // Handle STORM providers directly (preserve STORM's exact country_id, Arabic name, flag, dialCode, and price_usd!)
+    const stormResults = liveResults.filter((lr) => lr.isStorm);
+    const smsActivateResults = liveResults.filter((lr) => !lr.isStorm);
 
-    for (const cid of liveIds) {
-      let bestCostUsd = null;
-      let bestProviderKey = null;
-      let totalStock = 0;
-
-      for (const lr of liveResults) {
-        const entry = lr.data[cid];
-        const svcData = entry?.[meta.code] || entry;
-        if (!svcData || typeof svcData !== "object") continue;
-
-        const rawCost = Number(svcData.cost ?? svcData.price ?? 0);
-        const rawCount = Number(svcData.count ?? svcData.qty ?? svcData.stock ?? 0);
-        const count = Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 0;
-
-        if (!(rawCost > 0) || count <= 0) continue;
-
-        const costUsd = lr.currency === "RUB" ? rawCost / rateRub : rawCost;
-        totalStock += count;
-
-        if (bestCostUsd === null || costUsd < bestCostUsd) {
-          bestCostUsd = costUsd;
-          bestProviderKey = lr.provKey;
+    if (stormResults.length > 0) {
+      const stormById = new Map();
+      for (const lr of stormResults) {
+        for (const sc of lr.stormCountries) {
+          const existing = stormById.get(sc.id);
+          if (!existing) {
+            stormById.set(sc.id, {
+              ...sc,
+              bestCostUsd: sc.priceUsd,
+              bestProviderKey: lr.provKey,
+              totalStock: sc.available,
+              liveCount: 1,
+            });
+          } else {
+            existing.totalStock += sc.available;
+            existing.liveCount += 1;
+            if (sc.priceUsd < existing.bestCostUsd) {
+              existing.bestCostUsd = sc.priceUsd;
+              existing.bestProviderKey = lr.provKey;
+            }
+          }
         }
       }
 
-      // STRICT CAPITAL PROTECTION: skip any country without a REAL supplier price AND REAL stock > 0
-      if (bestCostUsd === null || totalStock <= 0) continue;
-
-      // Always round UP (with epsilon guard for JS float precision) so owner never loses even a fraction of a cent
-      const usdPrice = Math.ceil(bestCostUsd * marginMultiplier * 100 - 1e-9) / 100;
-      const rubPrice = Math.ceil(usdPrice * rateRub);
-      const known = catalogMap.get(cid);
-
-      countries.push({
-        id: cid,
-        code: known?.code || `#${cid}`,
-        dialCode: known?.dialCode || "",
-        name_ar: known?.name_ar || `دولة ${cid}`,
-        name_en: known?.name_en || `Country ${cid}`,
-        flag: known?.flag || "🌍",
-        supplierUsd: Number(bestCostUsd.toFixed(4)),
-        priceUsd: usdPrice,
-        priceRub: rubPrice,
-        stock: totalStock,
-        bestProviderKey,
-        isLive: true,
-        liveProvidersCount: liveResults.length,
-        marginPercent,
+      for (const sc of stormById.values()) {
+        if (!(sc.bestCostUsd > 0) || !(sc.totalStock > 0)) continue;
+        const usdPrice = Math.ceil(sc.bestCostUsd * marginMultiplier * 100 - 1e-9) / 100;
+        const rubPrice = Math.ceil(usdPrice * rateRub);
+        countries.push({
+          id: sc.id,
+          code: sc.iso || "",
+          dialCode: sc.dialCode || "",
+          name_ar: sc.name || `دولة ${sc.id}`,
+          name_en: sc.name || `Country ${sc.id}`,
+          flag: sc.flag || "🌍",
+          supplierUsd: Number(sc.bestCostUsd.toFixed(4)),
+          priceUsd: usdPrice,
+          priceRub: rubPrice,
+          stock: sc.totalStock,
+          bestProviderKey: sc.bestProviderKey,
+          isStorm: true,
+          isLive: true,
+          liveProvidersCount: stormResults.length,
+          marginPercent,
+        });
+      }
+      // Sort STORM countries by lowest price, then highest stock
+      countries.sort((a, b) => {
+        if (a.priceUsd !== b.priceUsd) return a.priceUsd - b.priceUsd;
+        return b.stock - a.stock;
       });
     }
 
-    // Sort known popular countries first (in catalog order), then by lowest price
-    const orderIndex = new Map(READY_COUNTRIES.map((c, idx) => [String(c.id), idx]));
-    countries.sort((a, b) => {
-      const ia = orderIndex.has(a.id) ? orderIndex.get(a.id) : 9999;
-      const ib = orderIndex.has(b.id) ? orderIndex.get(b.id) : 9999;
-      if (ia !== ib) return ia - ib;
-      return a.priceUsd - b.priceUsd;
-    });
+    if (smsActivateResults.length > 0) {
+      // Collect EVERY real country ID returned across all SMS-Activate providers
+      const catalogMap = new Map(READY_COUNTRIES.map((c) => [String(c.id), c]));
+      const liveIds = new Set();
+      for (const lr of smsActivateResults) {
+        for (const cid of Object.keys(lr.data)) {
+          liveIds.add(String(cid));
+        }
+      }
+
+      for (const cid of liveIds) {
+        let bestCostUsd = null;
+        let bestProviderKey = null;
+        let totalStock = 0;
+
+        for (const lr of smsActivateResults) {
+          const entry = lr.data[cid];
+          const svcData = entry?.[meta.code] || entry;
+          if (!svcData || typeof svcData !== "object") continue;
+
+          const rawCost = Number(svcData.cost ?? svcData.price ?? 0);
+          const rawCount = Number(svcData.count ?? svcData.qty ?? svcData.stock ?? 0);
+          const count = Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 0;
+
+          if (!(rawCost > 0) || count <= 0) continue;
+
+          const costUsd = lr.currency === "RUB" ? rawCost / rateRub : rawCost;
+          totalStock += count;
+
+          if (bestCostUsd === null || costUsd < bestCostUsd) {
+            bestCostUsd = costUsd;
+            bestProviderKey = lr.provKey;
+          }
+        }
+
+        // STRICT CAPITAL PROTECTION: skip any country without a REAL supplier price AND REAL stock > 0
+        if (bestCostUsd === null || totalStock <= 0) continue;
+
+        const usdPrice = Math.ceil(bestCostUsd * marginMultiplier * 100 - 1e-9) / 100;
+        const rubPrice = Math.ceil(usdPrice * rateRub);
+        const known = catalogMap.get(cid);
+
+        countries.push({
+          id: cid,
+          code: known?.code || `#${cid}`,
+          dialCode: known?.dialCode || "",
+          name_ar: known?.name_ar || `دولة ${cid}`,
+          name_en: known?.name_en || `Country ${cid}`,
+          flag: known?.flag || "🌍",
+          supplierUsd: Number(bestCostUsd.toFixed(4)),
+          priceUsd: usdPrice,
+          priceRub: rubPrice,
+          stock: totalStock,
+          bestProviderKey,
+          isStorm: false,
+          isLive: true,
+          liveProvidersCount: smsActivateResults.length,
+          marginPercent,
+        });
+      }
+
+      if (stormResults.length === 0) {
+        const orderIndex = new Map(READY_COUNTRIES.map((c, idx) => [String(c.id), idx]));
+        countries.sort((a, b) => {
+          const ia = orderIndex.has(a.id) ? orderIndex.get(a.id) : 9999;
+          const ib = orderIndex.has(b.id) ? orderIndex.get(b.id) : 9999;
+          if (ia !== ib) return ia - ib;
+          return a.priceUsd - b.priceUsd;
+        });
+      }
+    }
   }
 
   if (options.withMeta) {
@@ -288,22 +358,27 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
   const meta = getReadyServiceMeta(serviceCode);
   const keyboard = [];
 
+  const formatBtnLabel = (c) => {
+    const stockTag = c.isLive ? (c.stock > 0 ? ` (${c.stock})` : " (0)") : "";
+    const p = formatUsdInCurrency(c.priceUsd, displayCurrency);
+    if (c.isStorm || !c.dialCode) {
+      return `${c.flag} ${c.name_ar} ¦ ${p}${stockTag}`;
+    }
+    return `${c.flag}${c.code}+${c.dialCode} ¦ ${p}${stockTag}`;
+  };
+
   for (let i = 0; i < countriesList.length; i += 2) {
     const row = [];
     const c1 = countriesList[i];
-    const stockTag1 = c1.isLive ? (c1.stock > 0 ? ` (${c1.stock})` : " (0)") : "";
-    const p1 = formatUsdInCurrency(c1.priceUsd, displayCurrency);
     row.push({
-      text: `${c1.flag}${c1.code}+${c1.dialCode} ¦ ${p1}${stockTag1}`,
+      text: formatBtnLabel(c1),
       callback_data: `${meta.prefix}:country:${c1.id}:${page}`,
     });
 
     if (i + 1 < countriesList.length) {
       const c2 = countriesList[i + 1];
-      const stockTag2 = c2.isLive ? (c2.stock > 0 ? ` (${c2.stock})` : " (0)") : "";
-      const p2 = formatUsdInCurrency(c2.priceUsd, displayCurrency);
       row.push({
-        text: `${c2.flag}${c2.code}+${c2.dialCode} ¦ ${p2}${stockTag2}`,
+        text: formatBtnLabel(c2),
         callback_data: `${meta.prefix}:country:${c2.id}:${page}`,
       });
     }
@@ -375,7 +450,10 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
     if (isAdmin && catalog.configuredProvidersCount > 0) {
       const candidates = getReadyProviderCandidates(meta.code, options.appStore || null);
       for (const pk of candidates) {
-        const lastErr = getLastProviderError(pk);
+        const provObj = getSmsProvider(pk) || {};
+        const lastErr = stormService.isStormProvider(provObj)
+          ? stormService.getLastStormError(pk)
+          : getLastProviderError(pk);
         if (lastErr) {
           adminErrLines.push(`• <code>${escapeHtml(pk)}</code>: <code>${escapeHtml(lastErr.slice(0, 140))}</code>`);
         }
@@ -680,7 +758,13 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   );
 
   let chosenProvider = country.bestProviderKey || providerCandidates[0];
-  let responseText = null;
+  let activationId = "";
+  let phoneNumber = "";
+  let isStormOrder = false;
+  let stormOrderStatus = "";
+  let stormError = null;
+  let stormTwoFa = null;
+  let stormClientRef = "";
 
   const orderedProviders = [
     ...(country.bestProviderKey && providerCandidates.includes(country.bestProviderKey) ? [country.bestProviderKey] : []),
@@ -688,44 +772,82 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   ];
 
   for (const provKey of orderedProviders) {
+    const provObj = getSmsProvider(provKey) || {};
+    if (stormService.isStormProvider(provObj)) {
+      const ref = `topsim_${meta.code}_${user.userId}_${Date.now()}`;
+      const buyRes = await stormService.buyNumber(meta.code, provObj, {
+        countryId: country.id,
+        maxPriceUsd: country.supplierUsd,
+        clientRef: ref,
+      });
+      if (buyRes.ok && buyRes.orderId) {
+        chosenProvider = provKey;
+        activationId = buyRes.orderId;
+        phoneNumber = buyRes.phoneNumber;
+        isStormOrder = true;
+        stormOrderStatus = buyRes.status;
+        stormTwoFa = buyRes.twoFactorPassword || null;
+        stormClientRef = buyRes.clientRef || ref;
+        break;
+      }
+      stormError = buyRes;
+      // Stop immediately on non-stock business errors
+      if (["INSUFFICIENT_BALANCE", "PRICE_CHANGED", "SERVICE_DISABLED", "ORDERS_PAUSED", "RATE_LIMITED"].includes(buyRes.code)) {
+        break;
+      }
+      continue;
+    }
+
     try {
       const res = await requestNumber(meta.code, country.id, provKey);
       if (res && res.includes("ACCESS_NUMBER")) {
-        responseText = res;
+        const [, actId, rawNum] = res.split(":");
+        activationId = String(actId || "").trim();
+        phoneNumber = String(rawNum || "").replace(/[^0-9]/g, "");
         chosenProvider = provKey;
         break;
       }
     } catch (_) {}
   }
 
-  if (!responseText || !responseText.startsWith("ACCESS_NUMBER:")) {
+  if (!activationId) {
     if (waitMsg && waitMsg.message_id) {
       try {
         await bot.deleteMessage(chatId, waitMsg.message_id);
       } catch (_) {}
     }
 
+    let errMessage = `⚠️ <b>عذراً، نفد المخزون المؤقت لـ ${meta.itemAr} في دولة ${country.flag} ${country.name_ar}!</b>`;
+    if (stormError?.code === "INSUFFICIENT_BALANCE") {
+      errMessage = `⚠️ <b>عذراً، الخدمة غير متاحة مؤقتاً حالياً.</b>\n${isAdminUser(user.userId) ? `\n🔧 <i>للمالك فقط: رصيد حساب المزود (ستورم) غير كافٍ لشراء هذا الرقم.</i>` : "يرجى المحاولة لاحقاً أو التواصل مع الدعم."}`;
+    } else if (stormError?.code === "PRICE_CHANGED") {
+      errMessage = `⚠️ <b>تغيّر سعر الرقم لدى المزود للتو!</b>\nتم إيقاف الشراء تلقائياً لحمايتك ولم يتم خصم أي مبلغ. اضغط «تحديث القائمة» لعرض السعر الجديد.`;
+    } else if (stormError?.code === "ORDERS_PAUSED" || stormError?.code === "SERVICE_UNAVAILABLE") {
+      errMessage = `⏸️ <b>استقبال الطلبات متوقف مؤقتاً لدى المزود.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد قليل.`;
+    } else if (stormError?.code === "RATE_LIMITED") {
+      errMessage = `⏳ <b>ضغط طلبات مؤقت لدى المزود.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد دقيقة.`;
+    } else if (stormError?.code === "SERVICE_DISABLED") {
+      errMessage = `⚠️ <b>هذه الخدمة غير مفعّلة حالياً على مفتاح المزود.</b>\n${isAdminUser(user.userId) ? `🔧 <i>للمالك فقط: فعّل خدمة ${meta.appShortAr} في إعدادات API بوت ستورم.</i>` : ""}`;
+    }
+
     return await bot.sendMessage(
       chatId,
       [
-        `⚠️ <b>عذراً، نفد المخزون المؤقت لـ ${meta.itemAr} في دولة ${country.flag} ${country.name_ar}!</b>`,
+        errMessage,
         `━━━━━━━━━━━━━━━━━━━━`,
-        `يرجى اختيار دولة أخرى أو المحاولة مجدداً بعد قليل.`,
+        `لم يتم خصم أي مبلغ من رصيدك.`,
       ].join("\n"),
       {
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [{ text: "🔄 اختيار دولة أخرى", callback_data: `${meta.prefix}:page:${page}` }],
+            [{ text: "🔄 تحديث واختيار دولة أخرى", callback_data: `${meta.prefix}:refresh:${page}` }],
             [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
           ],
         },
       }
     );
   }
-
-  const [, activationId, rawNumber] = responseText.split(":");
-  const phoneNumber = String(rawNumber || "").replace(/[^0-9]/g, "");
 
   appStore.deductBalance(user.userId, country.priceRub);
   appStore.incrementTransactions(user.userId);
@@ -743,7 +865,7 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     number: phoneNumber,
     amount: country.priceRub,
     currency: "RUB",
-    status: "pending",
+    status: stormOrderStatus === "review" ? "review" : "pending",
     details: {
       activationId,
       number: phoneNumber,
@@ -757,6 +879,9 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
       profitRub,
       providerKey: chosenProvider,
       service: meta.code,
+      isStorm: isStormOrder,
+      clientRef: stormClientRef || undefined,
+      twoFactorPassword: stormTwoFa || undefined,
     },
   });
 
@@ -766,28 +891,44 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     } catch (_) {}
   }
 
+  const dialSuffix = country.dialCode ? ` (<code>+${country.dialCode}</code>)` : "";
+  const phoneDisplay = phoneNumber ? `<code>+${phoneNumber}</code>` : `⏳ قيد التجهيز (طلب <code>${escapeHtml(activationId)}</code>)`;
+  const isReview = stormOrderStatus === "review";
+
   const successText = [
     `💠  <b>${meta.bannerAr}</b>  💠`,
-    `✅ <b>تم استخراج ${meta.itemAr} جاهز بنجاح!</b>`,
+    isReview
+      ? `⏳ <b>طلبك قيد المراجعة والتجهيز لدى المزود</b>`
+      : `✅ <b>تم استخراج ${meta.itemAr} جاهز بنجاح!</b>`,
     `━━━━━━━━━━━━━━━━━━━━`,
-    `🌍 <b>الدولة:</b> ${country.flag} ${country.name_ar} (<code>+${country.dialCode}</code>)`,
-    `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
+    `🧾 <b>رقم الطلب:</b> <code>${escapeHtml(activationId)}</code>`,
+    `🌍 <b>الدولة:</b> ${country.flag} ${country.name_ar}${dialSuffix}`,
+    `📞 <b>الرقم:</b> ${phoneDisplay}`,
     `🔑 <b>كود التفعيل:</b> ⏳ <b>في انتظار وصول الكود...</b>`,
+    ...(stormTwoFa ? [`🔐 <b>كلمة مرور التحقق بخطوتين (2FA):</b> <code>${escapeHtml(stormTwoFa)}</code>`] : []),
     `💰 <b>السعر:</b> <code>${displayPrice}</code>`,
-    `⏱️ <b>الصلاحية:</b> 20 دقيقة`,
+    `⏱️ <b>الصلاحية:</b> ${isStormOrder && meta.code === "wa" ? "25 دقيقة" : "20 دقيقة"}`,
     `━━━━━━━━━━━━━━━━━━━━`,
-    `💡 <i>قم بنسخ الرقم وأدخله في تطبيق ${meta.appShortAr} لطلب كود الـ SMS. الكود سيصلك هنا تلقائياً!</i>`,
+    isReview
+      ? `💡 <i>الطلب قيد التحقق لدى المزود والمبلغ محجوز — لا تعِد الشراء واضغط «جلب الكود الآن» للمتابعة.</i>`
+      : `💡 <i>قم بنسخ الرقم وأدخله في تطبيق ${meta.appShortAr} لطلب كود الـ SMS. الكود سيصلك هنا تلقائياً!</i>`,
   ].join("\n");
+
+  const actionRow = phoneNumber
+    ? [
+      { text: "📋 نسخ الرقم", callback_data: `${meta.prefix}:copy:${phoneNumber}` },
+      { text: "🔄 جلب الكود الآن", callback_data: `${meta.prefix}:check:${chosenProvider}:${activationId}:${country.priceRub}` },
+    ]
+    : [{ text: "🔄 تحديث الحالة والكود", callback_data: `${meta.prefix}:check:${chosenProvider}:${activationId}:${country.priceRub}` }];
+
+  const secondaryRow = isStormOrder && meta.code === "tg"
+    ? [{ text: "🚪 إنهاء جلسة الرقم (Logout)", callback_data: `tg_ready:logout:${chosenProvider}:${activationId}` }]
+    : [{ text: "❌ إلغاء واسترجاع الرصيد", callback_data: `${meta.prefix}:cancel:${chosenProvider}:${activationId}:${country.priceRub}` }];
 
   const orderMarkup = {
     inline_keyboard: [
-      [
-        { text: "📋 نسخ الرقم", callback_data: `${meta.prefix}:copy:${phoneNumber}` },
-        { text: "🔄 جلب الكود الآن", callback_data: `${meta.prefix}:check:${chosenProvider}:${activationId}:${country.priceRub}` },
-      ],
-      [
-        { text: "❌ إلغاء واسترجاع الرصيد", callback_data: `${meta.prefix}:cancel:${chosenProvider}:${activationId}:${country.priceRub}` },
-      ],
+      actionRow,
+      secondaryRow,
       [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
     ],
   };
@@ -797,7 +938,7 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     reply_markup: orderMarkup,
   });
 
-  startSmsPoller(bot, chatId, user.userId, chosenProvider, activationId, phoneNumber, country, sentOrderMsg?.message_id, appStore, meta.code, purchaseTx?.id, appContext, displayPrice);
+  startSmsPoller(bot, chatId, user.userId, chosenProvider, activationId, phoneNumber, country, sentOrderMsg?.message_id, appStore, meta.code, purchaseTx?.id, appContext, displayPrice, isStormOrder);
 
   return true;
 }
@@ -807,128 +948,260 @@ async function executeReadyTelegramBuy(bot, chatId, user, countryId, page, appSt
 }
 
 /**
- * Background SMS Polling Loop for TG or WA Code
+ * Helper to finalize & notify when an activation code arrives
  */
-function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNumber, country, messageId, appStore, serviceCode = "tg", txId = null, appContext = null, priceLabel = null) {
+async function finalizeCodeReceived(bot, chatId, userId, providerKey, activationId, phoneNumber, country, messageId, appStore, meta, txId, appContext, priceLabel, code, createdAt, twoFactorPassword = null, isStormOrder = false) {
+  if (appStore) {
+    const updatePayload = {
+      status: "completed",
+      code,
+      ...(phoneNumber ? { number: phoneNumber } : {}),
+    };
+    if (txId && typeof appStore.updateTransactionById === "function") {
+      appStore.updateTransactionById(txId, updatePayload);
+    } else if (typeof appStore.getLatestTransactionByActivationId === "function" && typeof appStore.updateTransactionById === "function") {
+      const latest = appStore.getLatestTransactionByActivationId(activationId);
+      if (latest?.id) {
+        appStore.updateTransactionById(latest.id, updatePayload);
+      }
+    }
+  }
+
+  publishActivationSuccess(bot, {
+    activationId,
+    serviceCode: meta.code,
+    platformName: meta.code === "wa" ? "WhatsApp" : "Telegram",
+    serverLabel: meta.code === "wa" ? "عروض WhatsApp" : "عروض Telegram",
+    phoneNumber,
+    countryName: country?.name_ar || "غير محدد",
+    countryFlag: country?.flag || "🌍",
+    userId,
+    priceLabel: priceLabel || `${country?.priceRub || 0} ₽`,
+    code,
+    createdAt,
+    finishedAt: new Date(),
+    activationType: "تلقائي",
+  }, appContext).catch(() => {});
+
+  const afterButtons = [
+    ...(isStormOrder && meta.code === "tg"
+      ? [[{ text: "🚪 إنهاء جلسة الرقم (Logout)", callback_data: `tg_ready:logout:${providerKey}:${activationId}` }]]
+      : []),
+    [{ text: meta.buyMoreTextAr, callback_data: `${meta.prefix}:page:0` }],
+    [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
+  ];
+
+  await bot.sendMessage(
+    chatId,
+    [
+      `🎉 <b>وصل كود تفعيل ${meta.appShortAr} بنجاح!</b> ⚡`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
+      `🔑 <b>كود التفعيل:</b> <code>${escapeHtml(code)}</code>`,
+      ...(twoFactorPassword ? [`🔐 <b>كلمة مرور التحقق بخطوتين (2FA):</b> <code>${escapeHtml(twoFactorPassword)}</code>`] : []),
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `✅ <i>تم تفعيل الحساب بنجاح! شكراً لاستخدامك خدمات TopSIM.</i>`,
+    ].join("\n"),
+    {
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: afterButtons },
+    }
+  );
+
+  if (messageId) {
+    try {
+      await bot.editMessageText(
+        [
+          `💠  <b>${meta.bannerAr}</b>  💠`,
+          `✅ <b>تم استلام كود التفعيل بنجاح!</b>`,
+          `━━━━━━━━━━━━━━━━━━━━`,
+          `🌍 <b>الدولة:</b> ${country?.flag || "🌍"} ${country?.name_ar || ""}`,
+          `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
+          `🔑 <b>الكود:</b> <code>${escapeHtml(code)}</code> ✅`,
+          ...(twoFactorPassword ? [`🔐 <b>كلمة مرور 2FA:</b> <code>${escapeHtml(twoFactorPassword)}</code>`] : []),
+          `━━━━━━━━━━━━━━━━━━━━`,
+          `<i>الحساب مفعل وجاهز للاستخدام.</i>`,
+        ].join("\n"),
+        {
+          chat_id: chatId,
+          message_id: messageId,
+          parse_mode: "HTML",
+          reply_markup: { inline_keyboard: afterButtons },
+        }
+      );
+    } catch (_) {}
+  }
+}
+
+/**
+ * Background SMS Polling Loop for TG or WA Code (supports both STORM and SMS-Activate)
+ */
+function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNumber, country, messageId, appStore, serviceCode = "tg", txId = null, appContext = null, priceLabel = null, isStormOrder = false) {
   const meta = getReadyServiceMeta(serviceCode);
   const createdAt = new Date();
   let attempts = 0;
-  const maxAttempts = 120; // 120 * 5s = 10 minutes
+  const maxAttempts = isStormOrder && meta.code === "wa" ? 180 : 120;
+  let stopped = false;
+  let livePhone = phoneNumber;
 
-  const timer = setInterval(async () => {
+  const scheduleNext = (delayMs = 7000) => {
+    if (stopped) return;
+    setTimeout(pollOnce, delayMs);
+  };
+
+  const pollOnce = async () => {
+    if (stopped) return;
     attempts++;
     if (attempts > maxAttempts) {
-      clearInterval(timer);
+      stopped = true;
       return;
     }
 
     try {
+      if (isStormOrder) {
+        const provObj = getSmsProvider(providerKey) || {};
+        const st = await stormService.checkOrderStatus(meta.code, provObj, activationId);
+        if (!st.ok) {
+          scheduleNext(Math.max(8000, (st.retryAfter || 10) * 1000));
+          return;
+        }
+        if (st.phoneNumber && !livePhone) {
+          livePhone = st.phoneNumber;
+        }
+        if (st.code || st.orderStatus === "completed") {
+          stopped = true;
+          await finalizeCodeReceived(
+            bot, chatId, userId, providerKey, activationId, livePhone, country, messageId,
+            appStore, meta, txId, appContext, priceLabel, st.code || "", createdAt, st.twoFactorPassword, true
+          );
+          return;
+        }
+        if (["cancelled", "expired", "failed", "logged_out"].includes(st.orderStatus)) {
+          stopped = true;
+          if (txId && appStore?.updateTransactionById) {
+            appStore.updateTransactionById(txId, { status: st.refunded ? "refunded" : st.orderStatus });
+          }
+          if (st.refunded && country?.priceRub > 0 && appStore?.addBalance) {
+            appStore.addBalance(userId, country.priceRub);
+            await bot.sendMessage(
+              chatId,
+              `ℹ️ <b>انتهى الطلب (${escapeHtml(activationId)}) وأُعيد المبلغ (${country.priceRub} ₽) إلى رصيدك تلقائياً.</b>`,
+              { parse_mode: "HTML" }
+            );
+          }
+          return;
+        }
+        scheduleNext(Math.max(7000, (st.retryAfter || 7) * 1000));
+        return;
+      }
+
       const statusRes = await getSmsStatus(activationId, providerKey);
       const resText = String(statusRes || "").trim();
 
       if (resText.startsWith("STATUS_OK:")) {
-        clearInterval(timer);
+        stopped = true;
         const code = resText.split(":")[1]?.trim();
+        await finalizeCodeReceived(
+          bot, chatId, userId, providerKey, activationId, livePhone, country, messageId,
+          appStore, meta, txId, appContext, priceLabel, code, createdAt, null, false
+        );
+        return;
+      }
+      if (resText === "STATUS_CANCEL") {
+        stopped = true;
+        return;
+      }
+    } catch (err) {
+      logBotError("startSmsPoller", err, { activationId, serviceCode });
+    }
+    scheduleNext(6000);
+  };
 
-        if (appStore) {
-          if (txId && typeof appStore.updateTransactionById === "function") {
-            appStore.updateTransactionById(txId, { status: "completed", code });
-          } else if (typeof appStore.getLatestTransactionByActivationId === "function" && typeof appStore.updateTransactionById === "function") {
-            const latest = appStore.getLatestTransactionByActivationId(activationId);
-            if (latest?.id) {
-              appStore.updateTransactionById(latest.id, { status: "completed", code });
-            }
-          }
+  scheduleNext(6000);
+}
+
+/**
+ * Handle Manual SMS Check (supports both STORM and SMS-Activate)
+ */
+async function handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, serviceCode = "tg", appContext = null) {
+  const meta = getReadyServiceMeta(serviceCode);
+  try {
+    const provObj = getSmsProvider(providerKey) || {};
+    const tx = appStore && typeof appStore.getLatestTransactionByActivationId === "function"
+      ? appStore.getLatestTransactionByActivationId(activationId)
+      : null;
+
+    if (stormService.isStormProvider(provObj) || tx?.details?.isStorm) {
+      const st = await stormService.checkOrderStatus(meta.code, provObj, activationId);
+      if (!st.ok) {
+        await safeTelegramCall("handleCheckSms.stormErr", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: st.message ? `⏳ ${st.message.slice(0, 120)}` : "تعذر التحقق حالياً، جاري المحاولة تلقائياً.",
+            show_alert: false,
+          })
+        );
+        return true;
+      }
+
+      if (st.code || st.orderStatus === "completed") {
+        if (tx?.id && typeof appStore.updateTransactionById === "function") {
+          appStore.updateTransactionById(tx.id, { status: "completed", code: st.code || "", number: st.phoneNumber || tx.number });
         }
-
-        // Publish exact TopSIM activation success card to @TopSiMMM (deduped by activationId)
         publishActivationSuccess(bot, {
           activationId,
           serviceCode: meta.code,
           platformName: meta.code === "wa" ? "WhatsApp" : "Telegram",
           serverLabel: meta.code === "wa" ? "عروض WhatsApp" : "عروض Telegram",
-          phoneNumber,
-          countryName: country?.name_ar || "غير محدد",
-          countryFlag: country?.flag || "🌍",
-          userId,
-          priceLabel: priceLabel || `${country?.priceRub || 0} ₽`,
-          code,
-          createdAt,
+          phoneNumber: st.phoneNumber || tx?.number || tx?.details?.number || "",
+          countryName: tx?.details?.countryName || "غير محدد",
+          countryFlag: tx?.details?.flag || "🌍",
+          userId: tx?.userId || query.from?.id || 0,
+          priceLabel: `${Number(tx?.amount || priceRub || 0)} ₽`,
+          code: st.code || "",
+          createdAt: tx?.createdAt || new Date(),
           finishedAt: new Date(),
           activationType: "تلقائي",
         }, appContext).catch(() => {});
 
+        await safeTelegramCall("handleCheckSms.stormOk", () =>
+          bot.answerCallbackQuery(query.id, { text: `🎉 وصل الكود: ${st.code || "مكتمل"}`, show_alert: true })
+        );
         await bot.sendMessage(
           chatId,
           [
-            `🎉 <b>وصل كود تفعيل ${meta.appShortAr} بنجاح!</b> ⚡`,
-            `━━━━━━━━━━━━━━━━━━━━`,
-            `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
-            `🔑 <b>كود التفعيل:</b> <code>${code}</code>`,
-            `━━━━━━━━━━━━━━━━━━━━`,
-            `✅ <i>تم تفعيل الحساب بنجاح! شكراً لاستخدامك خدماتنا.</i>`,
+            `🔔 <b>كود التفعيل (${meta.appShortAr}):</b> <code>${escapeHtml(st.code || "")}</code>`,
+            ...(st.phoneNumber ? [`📞 <b>الرقم:</b> <code>+${st.phoneNumber}</code>`] : []),
+            ...(st.twoFactorPassword ? [`🔐 <b>كلمة مرور التحقق بخطوتين (2FA):</b> <code>${escapeHtml(st.twoFactorPassword)}</code>`] : []),
           ].join("\n"),
-          {
-            parse_mode: "HTML",
-            reply_markup: {
-              inline_keyboard: [
-                [{ text: meta.buyMoreTextAr, callback_data: `${meta.prefix}:page:0` }],
-                [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
-              ],
-            },
-          }
+          { parse_mode: "HTML" }
         );
-
-        if (messageId) {
-          try {
-            await bot.editMessageText(
-              [
-                `💠  <b>${meta.bannerAr}</b>  💠`,
-                `✅ <b>تم استلام كود التفعيل بنجاح!</b>`,
-                `━━━━━━━━━━━━━━━━━━━━`,
-                `🌍 <b>الدولة:</b> ${country.flag} ${country.name_ar}`,
-                `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
-                `🔑 <b>الكود:</b> <code>${code}</code> ✅`,
-                `━━━━━━━━━━━━━━━━━━━━`,
-                `<i>الحساب مفعل وجاهز للاستخدام.</i>`,
-              ].join("\n"),
-              {
-                chat_id: chatId,
-                message_id: messageId,
-                parse_mode: "HTML",
-                reply_markup: {
-                  inline_keyboard: [
-                    [{ text: meta.buyMoreTextAr, callback_data: `${meta.prefix}:page:0` }],
-                    [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
-                  ],
-                },
-              }
-            );
-          } catch (_) {}
-        }
-      } else if (resText === "STATUS_CANCEL") {
-        clearInterval(timer);
+        return true;
       }
-    } catch (err) {
-      logBotError("startSmsPoller", err, { activationId, serviceCode });
-    }
-  }, 5000);
-}
 
-/**
- * Handle Manual SMS Check
- */
-async function handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, serviceCode = "tg", appContext = null) {
-  const meta = getReadyServiceMeta(serviceCode);
-  try {
+      if (["waiting", "pending", "settling", "review"].includes(st.orderStatus)) {
+        const statusAr = st.orderStatus === "review"
+          ? "قيد التحقق لدى المزود (لا تعِد الشراء)"
+          : (st.orderStatus === "settling" ? "جارٍ التحقق النهائي" : "لم يصل الكود بعد");
+        await safeTelegramCall("handleCheckSms.stormWait", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: `⏳ ${statusAr}${st.secondsLeft ? ` — المتبقي: ${Math.ceil(st.secondsLeft / 60)} د` : ""}`,
+            show_alert: true,
+          })
+        );
+        return true;
+      }
+
+      await safeTelegramCall("handleCheckSms.stormOther", () =>
+        bot.answerCallbackQuery(query.id, { text: `الحالة: ${st.orderStatus}`, show_alert: false })
+      );
+      return true;
+    }
+
     const statusRes = await getSmsStatus(activationId, providerKey);
     const resText = String(statusRes || "").trim();
 
     if (resText.startsWith("STATUS_OK:")) {
       const code = resText.split(":")[1]?.trim();
-      const tx = appStore && typeof appStore.getLatestTransactionByActivationId === "function"
-        ? appStore.getLatestTransactionByActivationId(activationId)
-        : null;
       if (tx?.id && typeof appStore.updateTransactionById === "function") {
         appStore.updateTransactionById(tx.id, { status: "completed", code });
       }
@@ -990,7 +1263,7 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
 }
 
 /**
- * Handle Cancel and Refund
+ * Handle Cancel and Refund (STRICT anti-loss: verifies ownership & only refunds STORM WA after provider confirms!)
  */
 async function handleCancelSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, serviceCode = "tg") {
   const meta = getReadyServiceMeta(serviceCode);
@@ -998,6 +1271,13 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
     const existingTx = appStore && typeof appStore.getLatestTransactionByActivationId === "function"
       ? appStore.getLatestTransactionByActivationId(activationId)
       : null;
+
+    if (existingTx && Number(existingTx.userId) !== Number(query.from?.id)) {
+      await safeTelegramCall("handleCancelSms.unauth", () =>
+        bot.answerCallbackQuery(query.id, { text: "⛔ هذا الطلب لا يخص حسابك.", show_alert: true })
+      );
+      return true;
+    }
 
     if (existingTx && ["cancelled", "refunded", "completed"].includes(String(existingTx.status || "").toLowerCase())) {
       await safeTelegramCall("handleCancelSms.already", () =>
@@ -1011,11 +1291,75 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
       return true;
     }
 
-    const refundAmount = Number(existingTx?.amount || priceRub) || 0;
-    try {
-      await setSmsStatus(activationId, 8, providerKey); // 8 = cancel at provider
-    } catch (_) {}
+    const provObj = getSmsProvider(providerKey) || {};
+    const isStorm = stormService.isStormProvider(provObj) || Boolean(existingTx?.details?.isStorm);
 
+    if (isStorm && meta.code === "tg") {
+      await safeTelegramCall("handleCancelSms.stormTgNoCancel", () =>
+        bot.answerCallbackQuery(query.id, {
+          text: "ℹ️ أرقام تيليجرام الجاهزة لا تدعم الإلغاء أو الاسترجاع بعد استخراجها، استخدم زر تسجيل الخروج بعد الدخول.",
+          show_alert: true,
+        })
+      );
+      return true;
+    }
+
+    if (isStorm && meta.code === "wa") {
+      const cancelRes = await stormService.cancelWaOrder(provObj, activationId);
+      if (!cancelRes.ok) {
+        if (cancelRes.code === "CANCEL_NOT_ALLOWED_YET") {
+          const mins = Math.max(1, Math.ceil((cancelRes.secondsLeft || 60) / 60));
+          await safeTelegramCall("handleCancelSms.waitCancel", () =>
+            bot.answerCallbackQuery(query.id, {
+              text: `⏳ لا يمكن الإلغاء قبل انتهاء المهلة (متبقٍ حوالي ${mins} دقيقة).`,
+              show_alert: true,
+            })
+          );
+          return true;
+        }
+        await safeTelegramCall("handleCancelSms.stormCancelErr", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: `⚠️ تعذر الإلغاء الآن: ${(cancelRes.message || cancelRes.code || "").slice(0, 110)}`,
+            show_alert: true,
+          })
+        );
+        return true;
+      }
+
+      if (cancelRes.code || cancelRes.orderStatus === "completed") {
+        if (existingTx?.id && appStore?.updateTransactionById) {
+          appStore.updateTransactionById(existingTx.id, { status: "completed", code: cancelRes.code || "" });
+        }
+        await safeTelegramCall("handleCancelSms.lateCode", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: `🎉 وصل الكود في اللحظة الأخيرة: ${cancelRes.code}`,
+            show_alert: true,
+          })
+        );
+        await bot.sendMessage(
+          chatId,
+          `🔔 <b>وصل كود التفعيل في اللحظة الأخيرة ولم يُلغَ الطلب:</b> <code>${escapeHtml(cancelRes.code || "")}</code>`,
+          { parse_mode: "HTML" }
+        );
+        return true;
+      }
+
+      if (!cancelRes.refunded && !["cancelled", "expired", "failed"].includes(cancelRes.orderStatus)) {
+        await safeTelegramCall("handleCancelSms.notConfirmed", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: `ℹ️ حالة الطلب لدى المزود: ${cancelRes.orderStatus} — لم يتم الاسترجاع بعد.`,
+            show_alert: true,
+          })
+        );
+        return true;
+      }
+    } else {
+      try {
+        await setSmsStatus(activationId, 8, providerKey); // 8 = cancel at provider
+      } catch (_) {}
+    }
+
+    const refundAmount = Number(existingTx?.amount || priceRub) || 0;
     if (existingTx?.id && appStore && typeof appStore.updateTransactionById === "function") {
       appStore.updateTransactionById(existingTx.id, { status: "cancelled" });
     }
@@ -1051,6 +1395,47 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
   }
 }
 
+/**
+ * Handle STORM Telegram session logout (tg_logout)
+ */
+async function handleStormTgLogout(bot, chatId, query, providerKey, activationId, appStore) {
+  try {
+    const existingTx = appStore?.getLatestTransactionByActivationId?.(activationId) || null;
+    if (existingTx && Number(existingTx.userId) !== Number(query.from?.id)) {
+      await safeTelegramCall("tgLogout.unauth", () =>
+        bot.answerCallbackQuery(query.id, { text: "⛔ هذا الطلب لا يخص حسابك.", show_alert: true })
+      );
+      return true;
+    }
+    const provObj = getSmsProvider(providerKey) || {};
+    const res = await stormService.logoutTgOrder(provObj, activationId);
+    if (!res.ok) {
+      await safeTelegramCall("tgLogout.err", () =>
+        bot.answerCallbackQuery(query.id, {
+          text: `⚠️ تعذر تسجيل الخروج: ${(res.message || res.code || "").slice(0, 120)}`,
+          show_alert: true,
+        })
+      );
+      return true;
+    }
+    if (existingTx?.id && appStore?.updateTransactionById) {
+      appStore.updateTransactionById(existingTx.id, { status: "logged_out" });
+    }
+    await safeTelegramCall("tgLogout.ok", () =>
+      bot.answerCallbackQuery(query.id, { text: "✅ تم إنهاء جلسة الرقم بنجاح!", show_alert: true })
+    );
+    await bot.sendMessage(
+      chatId,
+      `✅ <b>تم إنهاء جلسة رقم تيليجرام (طلب <code>${escapeHtml(activationId)}</code>) بنجاح.</b>`,
+      { parse_mode: "HTML" }
+    );
+    return true;
+  } catch (err) {
+    logBotError("handleStormTgLogout", err, { activationId });
+    return false;
+  }
+}
+
 module.exports = {
   READY_SERVICES,
   getReadyCountries,
@@ -1066,4 +1451,5 @@ module.exports = {
   handleReadySearch,
   handleCheckSms,
   handleCancelSms,
+  handleStormTgLogout,
 };

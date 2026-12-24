@@ -90,6 +90,69 @@ async function checkSmsProviderBalance(providerKey, appStore) {
     }
   }
 
+  const stormService = require("./stormService");
+  if (stormService.isStormProvider(provider)) {
+    const info = await stormService.getNumbersInfo(provider);
+    if (!info.ok) {
+      return {
+        success: false,
+        key: providerKey,
+        name,
+        balance: "0.00",
+        currency: providerCurrency,
+        formatted: info.formattedError || info.message || "تعذر الاتصال بستورم",
+        statusText: info.status === 429 ? "انتظر قليلاً (429) ⏳" : "تعذر الاتصال ❌",
+        raw: info.raw || null,
+        error: info.formattedError || info.message || info.code || "storm_error",
+      };
+    }
+
+    const d = info.data || {};
+    const bal = d.balance_usd !== undefined ? String(d.balance_usd) : String(d.balance ?? "0");
+    const curr = String(d.currency || "USD").toUpperCase();
+    const isWa = keyStr.startsWith("wa_");
+    const isTg = keyStr.startsWith("tg_");
+    const enabledServices = d.services || {};
+    if (isWa && enabledServices && enabledServices.whatsapp === undefined && Object.keys(enabledServices).length > 0) {
+      return {
+        success: false,
+        key: providerKey,
+        name,
+        balance: bal,
+        currency: curr,
+        formatted: `متصل (${bal} ${curr}) لكن خدمة WhatsApp غير مفعّلة على مفتاحك`,
+        statusText: "واتساب غير مفعّل ⚠️",
+        raw: d,
+        error: "whatsapp_not_enabled_on_key",
+      };
+    }
+    if (isTg && enabledServices && enabledServices.telegram === undefined && Object.keys(enabledServices).length > 0) {
+      return {
+        success: false,
+        key: providerKey,
+        name,
+        balance: bal,
+        currency: curr,
+        formatted: `متصل (${bal} ${curr}) لكن خدمة Telegram غير مفعّلة على مفتاحك`,
+        statusText: "تيليجرام غير مفعّل ⚠️",
+        raw: d,
+        error: "telegram_not_enabled_on_key",
+      };
+    }
+
+    const sym = curr === "USD" ? "$" : (curr === "RUB" ? "₽" : curr);
+    return {
+      success: true,
+      key: providerKey,
+      name,
+      balance: bal,
+      currency: curr,
+      formatted: `${bal} ${sym}`,
+      statusText: "متصل بنجاح ✅",
+      raw: d,
+    };
+  }
+
   const crypto = require("crypto");
   const {
     buildSmsEndpointCandidates,
