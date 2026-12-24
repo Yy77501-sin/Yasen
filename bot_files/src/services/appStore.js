@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const {
   ADMIN_ID,
   USERS_DB_PATH,
@@ -18,16 +19,18 @@ class AppStore {
   getDefaultConfig() {
     return {
       services: {
-        virtual_numbers: { price: 1, enabled: true },
+        telegram_ready: { price: 1, enabled: true },
+        whatsapp_ready: { price: 1, enabled: true },
         social_boost: { price: 2, enabled: true },
-        game_topup: { price: 3, enabled: true },
-        social_accounts: { price: 2.5, enabled: true },
-        pro_accounts: { price: 4, enabled: true },
-        cloud_services: { price: 5, enabled: true },
-        virtual_visa: { price: 6, enabled: true },
-        temporary_emails: { price: 0.5, enabled: true },
-        other_services: { price: 1.5, enabled: true },
         balance_topup: { price: 0, enabled: true },
+        virtual_numbers: { price: 1, enabled: false },
+        game_topup: { price: 3, enabled: false },
+        social_accounts: { price: 2.5, enabled: false },
+        pro_accounts: { price: 4, enabled: false },
+        cloud_services: { price: 5, enabled: false },
+        virtual_visa: { price: 6, enabled: false },
+        temporary_emails: { price: 0.5, enabled: false },
+        other_services: { price: 1.5, enabled: false },
       },
       botStats: {
         totalRequests: 0,
@@ -178,6 +181,7 @@ class AppStore {
       referralCommissionCount: Number(user.referralCommissionCount || 0),
       notifyPromotions: user.notifyPromotions !== false,
       redeemedGiftCodes: Array.isArray(user.redeemedGiftCodes) ? user.redeemedGiftCodes : [],
+      apiKey: typeof user.apiKey === "string" ? user.apiKey : "",
       lastSeenAt: user.lastSeenAt || new Date().toISOString(),
       createdAt: user.createdAt || new Date().toISOString(),
     };
@@ -233,6 +237,29 @@ class AppStore {
     });
     this.persistAll();
     return this.users[index];
+  }
+
+  ensureUserApiKey(userId, regenerate = false) {
+    const user = this.findUserById(userId);
+    if (!user) {
+      return null;
+    }
+
+    if (user.apiKey && !regenerate) {
+      return user.apiKey;
+    }
+
+    const newKey = `vx_${crypto.randomBytes(20).toString("hex")}`;
+    user.apiKey = newKey;
+    user.lastSeenAt = new Date().toISOString();
+    this.persistAll();
+    return newKey;
+  }
+
+  findUserByApiKey(apiKey) {
+    const target = String(apiKey || "").trim();
+    if (!target) return null;
+    return this.users.find((user) => user.apiKey && user.apiKey === target) || null;
   }
 
   addBalance(userId, amount) {

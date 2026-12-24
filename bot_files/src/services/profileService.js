@@ -1,5 +1,9 @@
 const {
   getMainMenuKeyboard,
+  getPersistentHomeReplyKeyboard,
+  getApiKeyMenuKeyboard,
+  getPolicyMenuKeyboard,
+  getMoreMenuKeyboard,
   getBackToMainMenuKeyboard,
   getAccountMenuKeyboard,
   getBackToAccountKeyboard,
@@ -12,7 +16,7 @@ const {
   getAdminPanelKeyboard,
   getServicesManagementKeyboard,
 } = require("../keyboards/mainMenuKeyboard");
-const { escapeHtml, formatRuble, getDisplayName } = require("../utils/formatters");
+const { escapeHtml, formatRuble, formatUsd, getUserUsdBalance, getDisplayName } = require("../utils/formatters");
 const { safeTelegramCall } = require("./telegramSafe");
 const { getUserLang, t } = require("../locales");
 const { getVipTier } = require("../utils/vip");
@@ -55,21 +59,119 @@ async function sendOrEditMessage(bot, chatId, text, replyMarkup, messageId, scop
 
 function buildMainMenuText(user) {
   const lang = getUserLang(user);
-  const header = lang === "ar" ? "القائمة الرئيسية" : "Main Menu";
+  const name = escapeHtml(getDisplayName(user));
+  const usdBalance = formatUsd(getUserUsdBalance(user));
+
+  if (lang === "en") {
+    return [
+      "• Main Menu 🏠",
+      `Welcome 💧 ${name} 💧`,
+      "",
+      `• <code>${user.userId}</code> : 👤`,
+      `• <u>$${usdBalance}</u> : 💰`,
+      "",
+      "♠ VaultX Pro | API ♠",
+    ].join("\n");
+  }
 
   return [
-    `<b>${header}</b>`,
+    "• القائمة الرئيسية 🏠",
+    `أهلاً بك 💧 ${name} 💧`,
     "",
-    `👤 ${escapeHtml(getDisplayName(user))}`,
-    `🆔 <code>${user.userId}</code>`,
-    `💰 ${formatRuble(user.balance)}`,
-    `🏅 ${escapeHtml(getVipTier(user.totalDeposits))}`,
+    `• <code>${user.userId}</code> : 👤`,
+    `• <u>$${usdBalance}</u> : 💰`,
+    "",
+    "♠ VaultX Pro | API ♠",
   ].join("\n");
+}
+
+function buildApiKeyText(user) {
+  const lang = getUserLang(user);
+  const apiKey = String(user?.apiKey || "").trim();
+
+  if (lang === "en") {
+    return vaultCard(
+      "🔑 API KEY",
+      [
+        apiKey
+          ? `Your personal API Key:\n<code>${escapeHtml(apiKey)}</code>`
+          : "You have not generated an API Key yet.",
+        "",
+        "⚠️ Keep this key private and never share it publicly.",
+      ],
+      apiKey
+        ? "Tap Regenerate if you need to revoke and replace this key."
+        : "Tap Generate below to create your API Key."
+    );
+  }
+
+  return vaultCard(
+    "🔑 مفتاح الربط (API KEY)",
+    [
+      apiKey
+        ? `مفتاحك الخاص للربط:\n<code>${escapeHtml(apiKey)}</code>`
+        : "لم تقم بإنشاء مفتاح API KEY بعد.",
+      "",
+      "⚠️ احتفظ بهذا المفتاح سرياً ولا تشاركه مع أي شخص.",
+    ],
+    apiKey
+      ? "يمكنك تجديد المفتاح في أي وقت لإلغاء المفتاح القديم."
+      : "اضغط على زر إنشاء المفتاح بالأسفل لإصدار مفتاحك الخاص."
+  );
+}
+
+function buildPolicyText(lang) {
+  if (lang === "en") {
+    return vaultCard(
+      "📋 Usage Policy",
+      [
+        "1. Available services: Ready Telegram Numbers, Ready WhatsApp Numbers, and Social Boost.",
+        "2. Ready number codes are delivered automatically; cancel before code arrives for instant refund.",
+        "3. Double-check links before placing Social Boost orders — wrong or private links are non-refundable.",
+        "4. Balance transfers between users are instant and irreversible.",
+        "5. Any abuse or fraudulent activity may result in permanent account suspension.",
+      ],
+      "For assistance, contact Support anytime."
+    );
+  }
+
+  return vaultCard(
+    "📋 سياسة الاستخدام",
+    [
+      "1. الخدمات المتاحة حالياً: أرقام تيليجرام جاهزة، أرقام واتساب جاهزة، وخدمة الرشق.",
+      "2. عند شراء رقم جاهز يمكنك إلغاء الطلب قبل وصول الكود واسترجاع كامل الرصيد فوراً.",
+      "3. يرجى التأكد من صحة الرابط وأنه عام قبل تأكيد أي طلب رشق (لا يمكن الاسترجاع بعد البدء).",
+      "4. تحويل الرصيد بين الحسابات فوري ولا يمكن التراجع عنه بعد التأكيد.",
+      "5. يمنع استخدام البوت في أي نشاط مخالف، وقد يؤدي ذلك لإيقاف الحساب.",
+    ],
+    "لأي استفسار أو مساعدة يمكنك التواصل مع الدعم الفني."
+  );
+}
+
+function buildMoreText(lang) {
+  if (lang === "en") {
+    return vaultCard(
+      "🎛 More Options",
+      [
+        "Access referral earnings, settings, language selection, official channels, and bot statistics.",
+      ],
+      "Choose an option below."
+    );
+  }
+
+  return vaultCard(
+    "🎛 المزيد من الخيارات",
+    [
+      "يمكنك من هنا الوصول إلى نظام الإحالة والربح، الإعدادات، تغيير اللغة، القنوات الرسمية وإحصائيات البوت.",
+    ],
+    "⬇️ اختر القسم المطلوب من الأزرار أدناه ⬇️"
+  );
 }
 
 function buildAccountText(user) {
   const lang = getUserLang(user);
   const username = user.username ? `@${escapeHtml(user.username)}` : (lang === "ar" ? "غير متوفر" : "Not set");
+  const usdBalance = formatUsd(getUserUsdBalance(user));
 
   if (lang === "ar") {
     return vaultCard(
@@ -78,7 +180,8 @@ function buildAccountText(user) {
         `👤 الاسم: ${escapeHtml(getDisplayName(user))}`,
         `🔖 المعرف: ${username}`,
         `🆔 الآيدي: <code>${user.userId}</code>`,
-        `💰 الرصيد الحالي: ${formatRuble(user.balance)} روبل`,
+        `💵 الرصيد بالدولار: <code>$${usdBalance}</code>`,
+        `💰 الرصيد بالروبل: <code>${formatRuble(user.balance)}</code> روبل`,
       ],
       "⬇️ يرجى تحديد الخيار لإدارة حسابك ⬇️"
     );
@@ -90,7 +193,8 @@ function buildAccountText(user) {
       `👤 Name: ${escapeHtml(getDisplayName(user))}`,
       `🔖 Username: ${username}`,
       `🆔 ID: <code>${user.userId}</code>`,
-      `💰 Current Balance: ${formatRuble(user.balance)} RUB`,
+      `💵 USD Balance: <code>$${usdBalance}</code>`,
+      `💰 RUB Balance: <code>${formatRuble(user.balance)}</code> RUB`,
     ],
     "⬇️ Please choose an option to manage your account ⬇️"
   );
@@ -365,8 +469,29 @@ function buildAdminPanelText(lang) {
 
 module.exports = {
   sendOrEditMessage,
+  sendPersistentHomeBar: (bot, chatId, lang = "ar") =>
+    safeTelegramCall("sendPersistentHomeBar", () =>
+      bot.sendMessage(
+        chatId,
+        lang === "ar" ? "♠ VaultX Pro | API ♠" : "♠ VaultX Pro | API ♠",
+        { reply_markup: getPersistentHomeReplyKeyboard(lang) }
+      )
+    ),
   sendMainMenu: (bot, chatId, user, options = {}) =>
     sendOrEditMessage(bot, chatId, buildMainMenuText(user), getMainMenuKeyboard(getUserLang(user)), options.messageId, "sendMainMenu"),
+  sendApiKeyMenu: (bot, chatId, user, options = {}) => {
+    const lang = getUserLang(user);
+    const hasKey = Boolean(user?.apiKey && String(user.apiKey).trim());
+    return sendOrEditMessage(bot, chatId, buildApiKeyText(user), getApiKeyMenuKeyboard(lang, hasKey), options.messageId, "sendApiKeyMenu");
+  },
+  sendPolicyMenu: (bot, chatId, user, options = {}) => {
+    const lang = getUserLang(user);
+    return sendOrEditMessage(bot, chatId, buildPolicyText(lang), getPolicyMenuKeyboard(lang), options.messageId, "sendPolicyMenu");
+  },
+  sendMoreMenu: (bot, chatId, user, options = {}) => {
+    const lang = getUserLang(user);
+    return sendOrEditMessage(bot, chatId, buildMoreText(lang), getMoreMenuKeyboard(lang), options.messageId, "sendMoreMenu");
+  },
   sendAccountMenu: (bot, chatId, user, options = {}) =>
     sendOrEditMessage(bot, chatId, buildAccountText(user), getAccountMenuKeyboard(getUserLang(user)), options.messageId, "sendAccountMenu"),
   sendAccountProfile: (bot, chatId, user, options = {}) =>

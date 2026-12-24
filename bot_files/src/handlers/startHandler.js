@@ -1,6 +1,6 @@
 const { ADMIN_ID, LOG_CHANNEL_ID } = require("../config");
 const { getLanguageKeyboard } = require("../keyboards/languageKeyboard");
-const { sendMainMenu } = require("../services/profileService");
+const { sendMainMenu, sendPersistentHomeBar } = require("../services/profileService");
 const { setUserState, getUserState, clearUserState } = require("../services/stateStore");
 const { safeTelegramCall } = require("../services/telegramSafe");
 const { logBotError } = require("../services/errorLogger");
@@ -173,6 +173,7 @@ async function handleStart(bot, msg, appStore) {
     }
 
     clearUserState(user.userId);
+    await sendPersistentHomeBar(bot, msg.chat.id, getUserLang(user));
     await sendMainMenu(bot, msg.chat.id, user);
   } catch (error) {
     logBotError("handleStart", error, { userId: msg.from?.id });
@@ -203,6 +204,7 @@ async function handleLanguageSelection(bot, query, appStore) {
     }
 
     clearUserState(user.userId);
+    await sendPersistentHomeBar(bot, chatId, selectedLanguage);
     await sendMainMenu(bot, chatId, updatedUser, { messageId });
   } catch (error) {
     logBotError("handleLanguageSelection", error, { userId: query.from?.id });
@@ -238,6 +240,7 @@ async function handleCaptchaInput(bot, msg, appStore) {
       updatedUser = await applyReferralReward(bot, updatedUser, appStore);
     }
 
+    await sendPersistentHomeBar(bot, msg.chat.id, lang);
     await sendMainMenu(bot, msg.chat.id, updatedUser);
     return true;
   } catch (error) {

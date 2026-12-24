@@ -1,4 +1,4 @@
-﻿const { t } = require("../locales");
+const { t } = require("../locales");
 const { PUBLIC_BASE_URL, TELEGRAM_WEBAPP_URL } = require("../config");
 
 function getVaultXWebAppUrl() {
@@ -15,56 +15,96 @@ function getVaultXWebAppUrl() {
 
 
 function getMainMenuKeyboard(lang = "ar") {
+  const isAr = lang === "ar";
   const L = {
-    virtual_numbers: lang === "ar" ? "📱 الأرقام الوهمية" : "📱 Virtual Numbers",
-    social_boost: lang === "ar" ? "🚀 رشق الحسابات" : "🚀 Social Boost",
-    game_topup: lang === "ar" ? "🎮 شحن الألعاب" : "🎮 Game Top-up",
-    social_accounts: lang === "ar" ? "👥 حسابات سوشيال" : "👥 Social Accounts",
-    pro_accounts: lang === "ar" ? "💎 حسابات Pro" : "💎 Pro Accounts",
-    cloud_services: lang === "ar" ? "☁️ خدمات سحابية" : "☁️ Cloud Services",
-    virtual_visa: lang === "ar" ? "💳 فيزا افتراضية" : "💳 Virtual Visa",
-    temporary_emails: lang === "ar" ? "📧 إيميلات مؤقتة" : "📧 Temporary Emails",
-    other_services: lang === "ar" ? "🧩 خدمات أخرى" : "🧩 Other Services",
-    recharge: lang === "ar" ? "💰 شحن حسابي" : "💰 Recharge",
-    transfer: lang === "ar" ? "🔁 تحويل الرصيد" : "🔁 Transfer",
-    account: lang === "ar" ? "👤 حسابي" : "👤 My Account",
-    referral: lang === "ar" ? "🎁 الإحالة" : "🎁 Referral",
-    settings: lang === "ar" ? "⚙️ الإعدادات" : "⚙️ Settings",
-    support: lang === "ar" ? "🛟 الدعم" : "🛟 Support",
+    whatsapp_ready: isAr ? "🟢 جاهز WhatsApp" : "🟢 Ready WhatsApp",
+    telegram_ready: isAr ? "✈️ جاهز Telegram" : "✈️ Ready Telegram",
+    recharge: isAr ? "💰 شحن الرصيد" : "💰 Add Funds",
+    transfer: isAr ? "🔁 تحويل الرصيد" : "🔁 Transfer Balance",
+    account: isAr ? "👤 حسابي" : "👤 My Account",
+    social_boost: isAr ? "🚀 خدمة الرشق" : "🚀 Social Boost",
+    support: isAr ? "🛡 الدعم والمساعدة" : "🛡 Support & Help",
+    api_key: "🔑 API KEY",
+    more: isAr ? "🎛 المزيد ..." : "🎛 More ...",
+    policy: isAr ? "📋 سياسة الاستخدام" : "📋 Usage Policy",
   };
-  const webAppUrl = getVaultXWebAppUrl();
-  const webAppRow = webAppUrl
-    ? [[{ text: "🚀 VaultX Pro App", web_app: { url: webAppUrl } }]]
-    : [];
 
   return {
     inline_keyboard: [
-      [{ text: L.virtual_numbers, callback_data: "service:virtual_numbers" }],
       [
-        { text: L.social_boost, callback_data: "service:social_boost" },
-        { text: L.game_topup, callback_data: "service:game_topup" },
+        { text: L.whatsapp_ready, callback_data: "service:whatsapp_ready" },
+        { text: L.telegram_ready, callback_data: "service:telegram_ready" },
       ],
       [
-        { text: L.social_accounts, callback_data: "service:social_accounts" },
-        { text: L.pro_accounts, callback_data: "service:pro_accounts" },
-      ],
-      [{ text: L.cloud_services, callback_data: "service:cloud_services" }],
-      [
-        { text: L.virtual_visa, callback_data: "service:virtual_visa" },
-        { text: L.temporary_emails, callback_data: "service:temporary_emails" },
-      ],
-      [{ text: L.other_services, callback_data: "service:other_services" }],
-      [
-        { text: L.recharge, callback_data: "service:balance_topup" },
+        { text: L.recharge, callback_data: "service:balance_topup", style: "success" },
         { text: L.transfer, callback_data: "action:transfer_balance" },
       ],
-      [{ text: L.account, callback_data: "menu:account" }],
       [
-        { text: L.referral, callback_data: "menu:referral" },
-        { text: L.support, url: "https://t.me/Engineeer000" },
+        { text: L.account, callback_data: "menu:account" },
+        { text: L.social_boost, callback_data: "service:social_boost" },
       ],
-      ...webAppRow,
-      [{ text: L.settings, callback_data: "menu:settings" }],
+      [
+        { text: L.support, url: "https://t.me/Engineeer000" },
+        { text: L.api_key, callback_data: "menu:api_key" },
+      ],
+      [
+        { text: L.more, callback_data: "menu:more" },
+        { text: L.policy, callback_data: "menu:policy" },
+      ],
+    ],
+  };
+}
+
+function getPersistentHomeReplyKeyboard(lang = "ar") {
+  return {
+    keyboard: [[{ text: lang === "ar" ? "الرئيسية 🏠" : "Home 🏠" }]],
+    resize_keyboard: true,
+    is_persistent: true,
+  };
+}
+
+function getApiKeyMenuKeyboard(lang = "ar", hasKey = false) {
+  const isAr = lang === "ar";
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: hasKey
+            ? (isAr ? "🔄 تجديد المفتاح (API KEY)" : "🔄 Regenerate API KEY")
+            : (isAr ? "✨ إنشاء مفتاح (API KEY)" : "✨ Generate API KEY"),
+          callback_data: hasKey ? "api_key:regenerate" : "api_key:generate",
+        },
+      ],
+      [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
+    ],
+  };
+}
+
+function getPolicyMenuKeyboard(lang = "ar") {
+  return {
+    inline_keyboard: [
+      [{ text: lang === "ar" ? "🛡 الدعم والمساعدة" : "🛡 Support & Help", url: "https://t.me/Engineeer000" }],
+      [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
+    ],
+  };
+}
+
+function getMoreMenuKeyboard(lang = "ar") {
+  const isAr = lang === "ar";
+  return {
+    inline_keyboard: [
+      [
+        { text: isAr ? "🎁 الإحالة والربح" : "🎁 Referral", callback_data: "menu:referral" },
+        { text: isAr ? "⚙️ الإعدادات" : "⚙️ Settings", callback_data: "menu:settings" },
+      ],
+      [
+        { text: isAr ? "🌐 تغيير اللغة" : "🌐 Language", callback_data: "menu:change_language" },
+        { text: isAr ? "📢 القنوات الرسمية" : "📢 Channels", callback_data: "menu:channels" },
+      ],
+      [
+        { text: isAr ? "📊 إحصائيات البوت" : "📊 Bot Stats", callback_data: "menu:public_stats" },
+      ],
+      [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
     ],
   };
 }
@@ -156,16 +196,30 @@ function getAdminPanelKeyboard(lang = "ar") {
   return {
     inline_keyboard: [
       [
+        { text: lang === "ar" ? "💳 شحن رصيدي (المدير)" : "💳 Topup My Balance", callback_data: "admin:add_my_balance" },
+        { text: t(lang, "admin_btn_add_balance"), callback_data: "admin:add_balance" },
+      ],
+      [
+        { text: lang === "ar" ? "📡 فحص المزودين والأرصدة" : "📡 Check Providers & Balances", callback_data: "admin:check_providers" },
+      ],
+      [
+        { text: lang === "ar" ? "📱 مزودو الأرقام (SMS)" : "📱 SMS Providers", callback_data: "admin:providers" },
+        { text: lang === "ar" ? "🚀 مزودو الرشق (SMM)" : "🚀 SMM Providers", callback_data: "admin:smm_providers" },
+      ],
+      [
+        { text: lang === "ar" ? "⚡ إدارة مزودين أرقام جاهزة" : "⚡ Ready TG Providers", callback_data: "admin:tg_ready_providers" },
+      ],
+      [
         { text: t(lang, "admin_btn_view_users"), callback_data: "admin:view_users" },
         { text: t(lang, "admin_btn_export_users"), callback_data: "admin:export_users" },
       ],
       [
-        { text: t(lang, "admin_btn_add_balance"), callback_data: "admin:add_balance" },
         { text: t(lang, "admin_btn_deduct_balance"), callback_data: "admin:deduct_balance" },
+        { text: t(lang, "admin_btn_earnings"), callback_data: "admin:earnings" },
       ],
       [
         { text: t(lang, "admin_btn_broadcast"), callback_data: "admin:broadcast" },
-        { text: t(lang, "admin_btn_earnings"), callback_data: "admin:earnings" },
+        { text: t(lang, "admin_btn_detailed_stats"), callback_data: "admin:detailed_stats" },
       ],
       [
         { text: t(lang, "admin_btn_edit_prices"), callback_data: "admin:edit_prices" },
@@ -175,7 +229,9 @@ function getAdminPanelKeyboard(lang = "ar") {
         { text: t(lang, "admin_btn_upload_data"), callback_data: "admin:upload_data" },
         { text: t(lang, "admin_btn_bot_errors"), callback_data: "admin:bot_errors" },
       ],
-      [{ text: t(lang, "admin_btn_detailed_stats"), callback_data: "admin:detailed_stats" }],
+      [
+        { text: lang === "ar" ? "🔙 العودة للقائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" },
+      ],
     ],
   };
 }
@@ -197,6 +253,10 @@ function getServicesManagementKeyboard(services, mode = "toggle", lang = "ar") {
 
 module.exports = {
   getMainMenuKeyboard,
+  getPersistentHomeReplyKeyboard,
+  getApiKeyMenuKeyboard,
+  getPolicyMenuKeyboard,
+  getMoreMenuKeyboard,
   getBackToMainMenuKeyboard,
   getAccountMenuKeyboard,
   getBackToAccountKeyboard,

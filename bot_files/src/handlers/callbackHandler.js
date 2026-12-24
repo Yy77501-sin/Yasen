@@ -5,6 +5,9 @@ const { escapeHtml } = require("../utils/formatters");
 const { sendPlaceholderReply } = require("../services/menuService");
 const {
   sendMainMenu,
+  sendApiKeyMenu,
+  sendPolicyMenu,
+  sendMoreMenu,
   sendAccountMenu,
   sendAccountProfile,
   sendTransactionHistory,
@@ -96,7 +99,10 @@ const {
 const { fetchAndCacheSmmServices } = require("../services/smmCacheService");
 const {
   sendReadyTelegramMenu,
+  sendReadyWhatsAppMenu,
+  sendReadyCountryDetails,
   sendCountryDetails,
+  executeReadyBuy,
   executeReadyTelegramBuy,
   handleCheckSms,
   handleCancelSms,
@@ -1030,10 +1036,48 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
     switch (query.data) {
       case "menu:main":
         clearUserState(user.userId);
-        if (String(query.message?.text || "").includes(t(getUserLang(user), "mainMenu_header"))) {
-          return true;
-        }
         await sendMainMenu(bot, chatId, user, { messageId });
+        return true;
+
+      case "menu:api_key":
+        clearUserState(user.userId);
+        await sendApiKeyMenu(bot, chatId, user, { messageId });
+        return true;
+
+      case "api_key:generate": {
+        appStore.ensureUserApiKey(user.userId, false);
+        const refreshed = appStore.findUserById(user.userId) || user;
+        await safeTelegramCall("api_key.generate", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: getUserLang(refreshed) === "ar" ? "✅ تم إنشاء مفتاح API KEY بنجاح" : "✅ API KEY generated",
+            show_alert: false,
+          })
+        );
+        await sendApiKeyMenu(bot, chatId, refreshed, { messageId });
+        return true;
+      }
+
+      case "api_key:regenerate": {
+        appStore.ensureUserApiKey(user.userId, true);
+        const refreshed = appStore.findUserById(user.userId) || user;
+        await safeTelegramCall("api_key.regenerate", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: getUserLang(refreshed) === "ar" ? "🔄 تم تجديد مفتاح API KEY وإلغاء القديم" : "🔄 API KEY regenerated",
+            show_alert: true,
+          })
+        );
+        await sendApiKeyMenu(bot, chatId, refreshed, { messageId });
+        return true;
+      }
+
+      case "menu:policy":
+        clearUserState(user.userId);
+        await sendPolicyMenu(bot, chatId, user, { messageId });
+        return true;
+
+      case "menu:more":
+        clearUserState(user.userId);
+        await sendMoreMenu(bot, chatId, user, { messageId });
         return true;
 
       case "menu:account":
@@ -1437,27 +1481,26 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         // Ready Telegram Numbers Flow
         if (query.data === "service:telegram_ready" || query.data === "service:social_accounts") {
           clearUserState(user.userId);
-          await sendReadyTelegramMenu(bot, chatId, user, 0, { messageId });
+          await sendReadyTelegramMenu(bot, chatId, user, 0, { messageId, appStore });
           return true;
         }
 
         if (query.data.startsWith("tg_ready:page:")) {
           const page = parseInt(query.data.split(":")[2], 10) || 0;
-          await sendReadyTelegramMenu(bot, chatId, user, page, { messageId });
+          await sendReadyTelegramMenu(bot, chatId, user, page, { messageId, appStore });
           return true;
         }
 
         if (query.data.startsWith("tg_ready:country:")) {
           const [, , countryId, pageStr] = query.data.split(":");
           const page = parseInt(pageStr, 10) || 0;
-          await sendCountryDetails(bot, chatId, user, countryId, page, { messageId });
+          await sendCountryDetails(bot, chatId, user, countryId, page, { messageId, appStore });
           return true;
         }
 
         if (query.data.startsWith("tg_ready:buy:")) {
           const [, , countryId, pageStr] = query.data.split(":");
           const page = parseInt(pageStr, 10) || 0;
-          const { appStore } = require("../models/appStore");
           await executeReadyTelegramBuy(bot, chatId, user, countryId, page, appStore);
           return true;
         }
@@ -1479,21 +1522,84 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
         if (query.data.startsWith("tg_ready:check:")) {
           const [, , providerKey, activationId, priceRub] = query.data.split(":");
-          const { appStore } = require("../models/appStore");
-          await handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore);
+          await handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, "tg");
           return true;
         }
 
         if (query.data.startsWith("tg_ready:cancel:")) {
           const [, , providerKey, activationId, priceRub] = query.data.split(":");
-          const { appStore } = require("../models/appStore");
-          await handleCancelSms(bot, chatId, query, providerKey, activationId, priceRub, appStore);
+          await handleCancelSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, "tg");
           return true;
         }
 
         if (query.data.startsWith("tg_ready:copy:")) {
           const number = query.data.split(":")[2];
           await safeTelegramCall("tg_ready.copy", () =>
+            bot.answerCallbackQuery(query.id, {
+              text: `تم نسخ الرقم: +${number}`,
+              show_alert: false,
+            })
+          );
+          return true;
+        }
+
+        // Ready WhatsApp Numbers Flow
+        if (query.data === "service:whatsapp_ready") {
+          clearUserState(user.userId);
+          await sendReadyWhatsAppMenu(bot, chatId, user, 0, { messageId, appStore });
+          return true;
+        }
+
+        if (query.data.startsWith("wa_ready:page:")) {
+          const page = parseInt(query.data.split(":")[2], 10) || 0;
+          await sendReadyWhatsAppMenu(bot, chatId, user, page, { messageId, appStore });
+          return true;
+        }
+
+        if (query.data.startsWith("wa_ready:country:")) {
+          const [, , countryId, pageStr] = query.data.split(":");
+          const page = parseInt(pageStr, 10) || 0;
+          await sendReadyCountryDetails(bot, chatId, user, countryId, page, { messageId, appStore }, "wa");
+          return true;
+        }
+
+        if (query.data.startsWith("wa_ready:buy:")) {
+          const [, , countryId, pageStr] = query.data.split(":");
+          const page = parseInt(pageStr, 10) || 0;
+          await executeReadyBuy(bot, chatId, user, countryId, page, appStore, "wa");
+          return true;
+        }
+
+        if (query.data === "wa_ready:search") {
+          setUserState(user.userId, "WA_READY_SEARCH");
+          await bot.sendMessage(
+            chatId,
+            "🔍 <b>بحث عن رقم واتساب لدولة معينة:</b>\n\nأرسل الآن اسم الدولة (مثال: <code>السعودية</code> أو <code>اليمن</code> أو <code>مصر</code>) أو كود الدولة (مثال: <code>966</code> أو <code>967</code> أو <code>1</code>):",
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [[{ text: "🔙 إلغاء والعودة", callback_data: "wa_ready:page:0" }]],
+              },
+            }
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("wa_ready:check:")) {
+          const [, , providerKey, activationId, priceRub] = query.data.split(":");
+          await handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, "wa");
+          return true;
+        }
+
+        if (query.data.startsWith("wa_ready:cancel:")) {
+          const [, , providerKey, activationId, priceRub] = query.data.split(":");
+          await handleCancelSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, "wa");
+          return true;
+        }
+
+        if (query.data.startsWith("wa_ready:copy:")) {
+          const number = query.data.split(":")[2];
+          await safeTelegramCall("wa_ready.copy", () =>
             bot.answerCallbackQuery(query.id, {
               text: `تم نسخ الرقم: +${number}`,
               show_alert: false,

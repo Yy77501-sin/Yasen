@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const {
   ADMIN_ID,
   USERS_DB_PATH,
@@ -18,16 +19,18 @@ class AppStore {
   getDefaultConfig() {
     return {
       services: {
-        virtual_numbers: { price: 1, enabled: true },
+        telegram_ready: { price: 1, enabled: true },
+        whatsapp_ready: { price: 1, enabled: true },
         social_boost: { price: 2, enabled: true },
-        game_topup: { price: 3, enabled: true },
-        social_accounts: { price: 2.5, enabled: true },
-        pro_accounts: { price: 4, enabled: true },
-        cloud_services: { price: 5, enabled: true },
-        virtual_visa: { price: 6, enabled: true },
-        temporary_emails: { price: 0.5, enabled: true },
-        other_services: { price: 1.5, enabled: true },
         balance_topup: { price: 0, enabled: true },
+        virtual_numbers: { price: 1, enabled: false },
+        game_topup: { price: 3, enabled: false },
+        social_accounts: { price: 2.5, enabled: false },
+        pro_accounts: { price: 4, enabled: false },
+        cloud_services: { price: 5, enabled: false },
+        virtual_visa: { price: 6, enabled: false },
+        temporary_emails: { price: 0.5, enabled: false },
+        other_services: { price: 1.5, enabled: false },
       },
       botStats: {
         totalRequests: 0,
@@ -37,6 +40,79 @@ class AppStore {
       },
       giftCodes: {},
       temporaryEmailInventory: {},
+      smsProviders: {
+        server1: {
+          key: "server1",
+          name: "السيرفر 1 (HeroSMS)",
+          baseUrl: process.env.HERO_BASE_URL || "https://hero-sms.com/stubs/handler_api.php",
+          apiKey: process.env.HERO_SMS_API_KEY || process.env.HERO_API_KEY || "",
+          enabled: true,
+        },
+        server2: {
+          key: "server2",
+          name: "السيرفر 2 (Grizzly)",
+          baseUrl: process.env.GRIZZLY_BASE_URL || "https://api.grizzlysms.com/stubs/handler_api.php",
+          apiKey: process.env.GRIZZLY_API_KEY || "",
+          enabled: true,
+        },
+        server3: {
+          key: "server3",
+          name: "السيرفر 3 (SMS-Activate)",
+          baseUrl: process.env.SMS3_BASE_URL || "https://api.sms-activate.org/stubs/handler_api.php",
+          apiKey: process.env.SMS3_API_KEY || "",
+          enabled: false,
+        },
+        server4: {
+          key: "server4",
+          name: "السيرفر 4 (5SIM)",
+          baseUrl: process.env.SMS4_BASE_URL || "https://api1.5sim.net/stubs/handler_api.php",
+          apiKey: process.env.SMS4_API_KEY || "",
+          enabled: false,
+        },
+      },
+      smmProviders: [
+        ...(process.env.SMM_API_URL
+          ? [
+              {
+                id: "default_smm",
+                name: "SMM Main Provider",
+                url: process.env.SMM_API_URL,
+                key: process.env.SMM_API_KEY || "",
+                enabled: true,
+              },
+            ]
+          : []),
+      ],
+      tgReadyProviders: {
+        tg_server1: {
+          key: "tg_server1",
+          name: "موقع أرقام تيليجرام 1 (Grizzly)",
+          baseUrl: process.env.GRIZZLY_BASE_URL || "https://api.grizzlysms.com/stubs/handler_api.php",
+          apiKey: process.env.GRIZZLY_API_KEY || "",
+          enabled: true,
+        },
+        tg_server2: {
+          key: "tg_server2",
+          name: "موقع أرقام تيليجرام 2 (HeroSMS)",
+          baseUrl: process.env.HERO_BASE_URL || "https://hero-sms.com/stubs/handler_api.php",
+          apiKey: process.env.HERO_SMS_API_KEY || process.env.HERO_API_KEY || "",
+          enabled: true,
+        },
+        tg_server3: {
+          key: "tg_server3",
+          name: "موقع أرقام تيليجرام 3 (SMS-Activate)",
+          baseUrl: process.env.SMS3_BASE_URL || "https://api.sms-activate.org/stubs/handler_api.php",
+          apiKey: process.env.SMS3_API_KEY || "",
+          enabled: false,
+        },
+        tg_server4: {
+          key: "tg_server4",
+          name: "موقع أرقام تيليجرام 4 (5SIM)",
+          baseUrl: process.env.SMS4_BASE_URL || "https://api1.5sim.net/stubs/handler_api.php",
+          apiKey: process.env.SMS4_API_KEY || "",
+          enabled: false,
+        },
+      },
     };
   }
 
@@ -63,6 +139,17 @@ class AppStore {
       temporaryEmailInventory: {
         ...(loaded.temporaryEmailInventory || {}),
       },
+      smsProviders: {
+        ...defaults.smsProviders,
+        ...(loaded.smsProviders || {}),
+      },
+      tgReadyProviders: {
+        ...defaults.tgReadyProviders,
+        ...(loaded.tgReadyProviders || {}),
+      },
+      smmProviders: Array.isArray(loaded.smmProviders) && loaded.smmProviders.length > 0
+        ? loaded.smmProviders
+        : defaults.smmProviders,
     };
     this.transactions = loadData(TRANSACTIONS_DB_PATH, legacyStore?.transactions || []);
     this.persistAll();
@@ -94,6 +181,7 @@ class AppStore {
       referralCommissionCount: Number(user.referralCommissionCount || 0),
       notifyPromotions: user.notifyPromotions !== false,
       redeemedGiftCodes: Array.isArray(user.redeemedGiftCodes) ? user.redeemedGiftCodes : [],
+      apiKey: typeof user.apiKey === "string" ? user.apiKey : "",
       lastSeenAt: user.lastSeenAt || new Date().toISOString(),
       createdAt: user.createdAt || new Date().toISOString(),
     };
@@ -149,6 +237,29 @@ class AppStore {
     });
     this.persistAll();
     return this.users[index];
+  }
+
+  ensureUserApiKey(userId, regenerate = false) {
+    const user = this.findUserById(userId);
+    if (!user) {
+      return null;
+    }
+
+    if (user.apiKey && !regenerate) {
+      return user.apiKey;
+    }
+
+    const newKey = `vx_${crypto.randomBytes(20).toString("hex")}`;
+    user.apiKey = newKey;
+    user.lastSeenAt = new Date().toISOString();
+    this.persistAll();
+    return newKey;
+  }
+
+  findUserByApiKey(apiKey) {
+    const target = String(apiKey || "").trim();
+    if (!target) return null;
+    return this.users.find((user) => user.apiKey && user.apiKey === target) || null;
   }
 
   addBalance(userId, amount) {
@@ -442,6 +553,183 @@ class AppStore {
     };
     this.persistAll();
     return selected;
+  }
+
+  // --- SMS Providers (Server 1 & Server 2) ---
+  getSmsProviders() {
+    return this.config.smsProviders || {};
+  }
+
+  getSmsProvider(providerKey = "server2") {
+    const providers = this.getSmsProviders();
+    return providers[providerKey] || providers.server2 || null;
+  }
+
+  updateSmsProvider(providerKey, updates = {}) {
+    const providers = this.getSmsProviders();
+    if (!providers[providerKey]) {
+      providers[providerKey] = { key: providerKey, name: providerKey, baseUrl: "", apiKey: "", enabled: true };
+    }
+    providers[providerKey] = {
+      ...providers[providerKey],
+      ...updates,
+    };
+    this.config.smsProviders = providers;
+    this.persistAll();
+    return providers[providerKey];
+  }
+
+  toggleSmsProvider(providerKey) {
+    const providers = this.getSmsProviders();
+    if (!providers[providerKey]) return null;
+    providers[providerKey].enabled = providers[providerKey].enabled === false ? true : false;
+    this.config.smsProviders = providers;
+    this.persistAll();
+    return providers[providerKey];
+  }
+
+  addSmsProvider({ key = null, name, baseUrl, apiKey }) {
+    const providers = this.getSmsProviders();
+    const providerKey = key || `sms_${Date.now()}`;
+    providers[providerKey] = {
+      key: providerKey,
+      name: String(name || providerKey).trim(),
+      baseUrl: String(baseUrl || "").trim(),
+      apiKey: String(apiKey || "").trim(),
+      enabled: true,
+      createdAt: new Date().toISOString(),
+    };
+    this.config.smsProviders = providers;
+    this.persistAll();
+    return providers[providerKey];
+  }
+
+  deleteSmsProvider(providerKey) {
+    const providers = this.getSmsProviders();
+    if (providers[providerKey]) {
+      delete providers[providerKey];
+      this.config.smsProviders = providers;
+      this.persistAll();
+      return true;
+    }
+    return false;
+  }
+
+  // --- SMM Providers (Dynamic CRUD) ---
+  getSmmProviders() {
+    return Array.isArray(this.config.smmProviders) ? this.config.smmProviders : [];
+  }
+
+  getSmmProviderById(id) {
+    return this.getSmmProviders().find((p) => String(p.id) === String(id)) || null;
+  }
+
+  addSmmProvider({ name, url, key }) {
+    const providers = this.getSmmProviders();
+    const newProvider = {
+      id: `smm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: String(name || "SMM Provider").trim(),
+      url: String(url || "").trim(),
+      key: String(key || "").trim(),
+      enabled: true,
+      createdAt: new Date().toISOString(),
+    };
+    this.config.smmProviders = [...providers, newProvider];
+    this.persistAll();
+    return newProvider;
+  }
+
+  updateSmmProvider(id, updates = {}) {
+    const providers = this.getSmmProviders();
+    const index = providers.findIndex((p) => String(p.id) === String(id));
+    if (index === -1) return null;
+    providers[index] = {
+      ...providers[index],
+      ...updates,
+      updatedAt: new Date().toISOString(),
+    };
+    this.config.smmProviders = providers;
+    this.persistAll();
+    return providers[index];
+  }
+
+  deleteSmmProvider(id) {
+    const providers = this.getSmmProviders();
+    const filtered = providers.filter((p) => String(p.id) !== String(id));
+    this.config.smmProviders = filtered;
+    this.persistAll();
+    return filtered;
+  }
+
+  toggleSmmProvider(id) {
+    const providers = this.getSmmProviders();
+    const target = providers.find((p) => String(p.id) === String(id));
+    if (!target) return null;
+    target.enabled = !target.enabled;
+    this.config.smmProviders = providers;
+    this.persistAll();
+    return target;
+  }
+
+  // --- Ready Telegram Providers (Dynamic CRUD) ---
+  getTgReadyProviders() {
+    return this.config.tgReadyProviders || {};
+  }
+
+  getTgReadyProvider(providerKey) {
+    return this.getTgReadyProviders()[providerKey] || null;
+  }
+
+  updateTgReadyProvider(providerKey, updates = {}) {
+    const providers = { ...this.getTgReadyProviders() };
+    if (!providers[providerKey]) {
+      providers[providerKey] = { key: providerKey, name: providerKey, enabled: true };
+    }
+    providers[providerKey] = {
+      ...providers[providerKey],
+      ...updates,
+    };
+    this.config.tgReadyProviders = providers;
+    this.persistAll();
+    return providers[providerKey];
+  }
+
+  addTgReadyProvider({ name, baseUrl, apiKey }) {
+    const providers = { ...this.getTgReadyProviders() };
+    const key = `tg_custom_${Date.now()}`;
+    const newProvider = {
+      key,
+      name: String(name || "موقع أرقام جاهزة").trim(),
+      baseUrl: String(baseUrl || "https://api.grizzlysms.com/stubs/handler_api.php").trim(),
+      apiKey: String(apiKey || "").trim(),
+      enabled: true,
+    };
+    providers[key] = newProvider;
+    this.config.tgReadyProviders = providers;
+    this.persistAll();
+    return newProvider;
+  }
+
+  deleteTgReadyProvider(providerKey) {
+    const providers = { ...this.getTgReadyProviders() };
+    if (providers[providerKey]) {
+      delete providers[providerKey];
+      this.config.tgReadyProviders = providers;
+      this.persistAll();
+      return true;
+    }
+    return false;
+  }
+
+  toggleTgReadyProvider(providerKey) {
+    const providers = { ...this.getTgReadyProviders() };
+    if (providers[providerKey]) {
+      providers[providerKey].enabled = !providers[providerKey].enabled;
+      this.config.tgReadyProviders = providers;
+      this.persistAll();
+      return providers[providerKey];
+    }
+    return null;
   }
 }
 

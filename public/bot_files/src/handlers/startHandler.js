@@ -1,6 +1,6 @@
 const { ADMIN_ID, LOG_CHANNEL_ID } = require("../config");
 const { getLanguageKeyboard } = require("../keyboards/languageKeyboard");
-const { sendMainMenu } = require("../services/profileService");
+const { sendMainMenu, sendPersistentHomeBar } = require("../services/profileService");
 const { setUserState, getUserState, clearUserState } = require("../services/stateStore");
 const { safeTelegramCall } = require("../services/telegramSafe");
 const { logBotError } = require("../services/errorLogger");
@@ -77,19 +77,21 @@ async function logRegistration(bot, user) {
       `🔗 ${escapeHtml(getDisplayUsername(user))}`,
     ].join("\n");
 
-    await safeTelegramCall("logRegistration.channel", () =>
-      bot.sendMessage(LOG_CHANNEL_ID, text, {
-        parse_mode: "HTML",
-        disable_notification: true,
-      })
-    );
+    if (LOG_CHANNEL_ID && Number.isFinite(LOG_CHANNEL_ID)) {
+      await safeTelegramCall("logRegistration.channel", () =>
+        bot.sendMessage(LOG_CHANNEL_ID, text, {
+          parse_mode: "HTML",
+          disable_notification: true,
+        })
+      );
+    }
 
     await notifyAdmin(
       bot,
       ["<b>New Registration</b>", `User: ${escapeHtml(getDisplayName(user))}`, `ID: <code>${user.userId}</code>`].join("\n")
     );
   } catch (error) {
-    logBotError("logRegistration", error, { userId: user.userId });
+    console.warn("[logRegistration] Non-fatal notification error:", error.message);
   }
 }
 
@@ -134,9 +136,13 @@ async function handleStart(bot, msg, appStore) {
     const invitedBy = payload && /^\d+$/.test(payload) && Number(payload) !== msg.from.id ? payload : null;
     const user = appStore.getOrCreateUser(msg.from, { invitedBy });
 
-    if (!user.language || !user.isVerified) {
+    if (!user.language) {
       await sendLanguageMenu(bot, msg.chat.id);
       return;
+    }
+
+    if (!user.isVerified) {
+      appStore.updateUser(user.userId, { isVerified: true });
     }
 
     if (payload && payload.startsWith("vn_buy_")) {
@@ -167,6 +173,7 @@ async function handleStart(bot, msg, appStore) {
     }
 
     clearUserState(user.userId);
+    await sendPersistentHomeBar(bot, msg.chat.id, getUserLang(user));
     await sendMainMenu(bot, msg.chat.id, user);
   } catch (error) {
     logBotError("handleStart", error, { userId: msg.from?.id });
@@ -176,25 +183,29 @@ async function handleStart(bot, msg, appStore) {
 async function handleLanguageSelection(bot, query, appStore) {
   try {
     const selectedLanguage = query.data === "setlang_en" ? "en" : "ar";
-    const user = appStore.getOrCreateUser(query.from);
-    const updatedUser = appStore.updateUser(user.userId, { language: selectedLanguage });
+    const userId = query.from?.id;
+    const chatId = query.message?.chat?.id || userId;
+    const messageId = query.message?.message_id;
 
-    await safeTelegramCall("handleLanguageSelection.answer", () =>
-      bot.answerCallbackQuery(query.id, {
-        text: t(selectedLanguage, selectedLanguage === "ar" ? "start_lang_saved_ar" : "start_lang_saved_en"),
-      })
-    );
+    try {
+      await bot.answerCallbackQuery(query.id, {
+        text: selectedLanguage === "ar" ? "تم اختيار اللغة العربية 🇸🇦" : "English language selected 🇬🇧",
+      });
+    } catch (_) {}
+
+    const user = appStore.getOrCreateUser(query.from);
+    const updatedUser = appStore.updateUser(user.userId, {
+      language: selectedLanguage,
+      isVerified: true,
+    });
 
     if (!updatedUser) {
       return;
     }
 
-    if (!updatedUser.isVerified) {
-      await sendCaptchaChallenge(bot, query.message.chat.id, updatedUser.userId, selectedLanguage);
-      return;
-    }
-
-    await sendMainMenu(bot, query.message.chat.id, updatedUser, { messageId: query.message.message_id });
+    clearUserState(user.userId);
+    await sendPersistentHomeBar(bot, chatId, selectedLanguage);
+    await sendMainMenu(bot, chatId, updatedUser, { messageId });
   } catch (error) {
     logBotError("handleLanguageSelection", error, { userId: query.from?.id });
   }
@@ -229,6 +240,7 @@ async function handleCaptchaInput(bot, msg, appStore) {
       updatedUser = await applyReferralReward(bot, updatedUser, appStore);
     }
 
+    await sendPersistentHomeBar(bot, msg.chat.id, lang);
     await sendMainMenu(bot, msg.chat.id, updatedUser);
     return true;
   } catch (error) {

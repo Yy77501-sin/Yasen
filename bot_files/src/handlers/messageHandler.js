@@ -92,21 +92,22 @@ async function exportUsersList(bot, chatId, appStore) {
 async function handleReadyTelegramSearchInput(bot, msg, appStore) {
   try {
     const state = getUserState(msg.from.id);
-    if (!state || state.name !== "TG_READY_SEARCH") {
+    if (!state || (state.name !== "TG_READY_SEARCH" && state.name !== "WA_READY_SEARCH")) {
       return false;
     }
+    const serviceCode = state.name === "WA_READY_SEARCH" ? "wa" : "tg";
     const text = String(msg.text || "").trim();
     if (text.toLowerCase() === "cancel") {
       clearUserState(msg.from.id);
       const user = appStore.findUserById(msg.from.id) || appStore.getOrCreateUser(msg.from);
-      const { sendReadyTelegramMenu } = require("../services/telegramReadyService");
-      await sendReadyTelegramMenu(bot, msg.chat.id, user, 0);
+      const { sendReadyMenu } = require("../services/telegramReadyService");
+      await sendReadyMenu(bot, msg.chat.id, user, 0, { appStore }, serviceCode);
       return true;
     }
     clearUserState(msg.from.id);
     const user = appStore.findUserById(msg.from.id) || appStore.getOrCreateUser(msg.from);
-    const { handleReadySearch } = require("../services/telegramReadyService");
-    await handleReadySearch(bot, msg.chat.id, user, text);
+    const { handleReadyServiceSearch } = require("../services/telegramReadyService");
+    await handleReadyServiceSearch(bot, msg.chat.id, user, text, serviceCode, appStore);
     return true;
   } catch (error) {
     logBotError("handleReadyTelegramSearchInput", error, { userId: msg.from?.id });
@@ -1200,6 +1201,21 @@ async function handleAdminState(bot, msg, appStore) {
 
 async function handleTextMessage(bot, msg, appStore) {
   try {
+    const rawText = String(msg.text || "").trim();
+    if (
+      rawText === "الرئيسية 🏠" ||
+      rawText === "🏠 الرئيسية" ||
+      rawText === "الرئيسية" ||
+      rawText === "Home 🏠" ||
+      rawText === "🏠 Home" ||
+      rawText === "Home"
+    ) {
+      clearUserState(msg.from.id);
+      const user = appStore.getOrCreateUser(msg.from);
+      await sendMainMenu(bot, msg.chat.id, user);
+      return;
+    }
+
     const adminHandled = await handleAdminState(bot, msg, appStore);
     if (adminHandled) {
       return;
