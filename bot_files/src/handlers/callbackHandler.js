@@ -131,6 +131,10 @@ const {
   buildDiagnosticsReport,
   buildOrdersLogMenu,
   buildUsersHubMenu,
+  buildUsersGridMenu,
+  buildUserManageCard,
+  buildUserTransactionsCard,
+  buildChannelStatusReport,
   buildJeebAdminHub,
   buildJeebIncomingLogMenu,
   buildMacroDroidGuideText,
@@ -262,6 +266,20 @@ async function handleAdminCallbacks(bot, query, appStore) {
         return true;
       }
 
+      case "admin:check_channels": {
+        const report = await buildChannelStatusReport(bot);
+        await safeTelegramCall("admin.checkChannels", () =>
+          bot.editMessageText(report.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            reply_markup: report.keyboard,
+          })
+        );
+        return true;
+      }
+
       case "admin:users_hub": {
         const menu = buildUsersHubMenu(appStore);
         await safeTelegramCall("admin.usersHub", () =>
@@ -372,34 +390,20 @@ async function handleAdminCallbacks(bot, query, appStore) {
         return true;
 
       case "admin:view_users": {
-        const users = appStore.getUsers();
-        const lastTen = users.slice(-10).reverse();
-        const text = [
-          "<b>=== المستخدمون ===</b>",
-          "",
-          `الإجمالي: ${users.length}`,
-          "",
-          ...lastTen.map((user) => `• <code>${user.userId}</code> | ${user.firstName || user.username || "-"}`),
-        ].join("\n");
-
+        const menu = buildUsersGridMenu(appStore, "all", 0);
         await safeTelegramCall("handleAdminCallbacks.viewUsers", () =>
-          bot.editMessageText(text, {
+          bot.editMessageText(menu.text, {
             chat_id: chatId,
             message_id: messageId,
             parse_mode: "HTML",
-            reply_markup: {
-              inline_keyboard: [
-                [{ text: "📄 Export Users", callback_data: "admin:export_users" }],
-                [{ text: "رجوع", callback_data: "admin:panel" }],
-              ],
-            },
+            reply_markup: menu.keyboard,
           })
         );
         return true;
       }
 
       case "admin:add_my_balance":
-        setUserState(ADMIN_ID, "ADMIN_AWAITING_MY_BALANCE_AMOUNT");
+        setUserState(query.from.id, "ADMIN_AWAITING_MY_BALANCE_AMOUNT");
         await safeTelegramCall("handleAdminCallbacks.addMyBalance", () =>
           bot.sendMessage(
             chatId,
@@ -451,23 +455,23 @@ async function handleAdminCallbacks(bot, query, appStore) {
         return true;
 
       case "admin:add_balance":
-        setUserState(ADMIN_ID, "AWAITING_ADD_BALANCE_ID");
+        setUserState(query.from.id, "AWAITING_ADD_BALANCE_ID");
         await safeTelegramCall("handleAdminCallbacks.addBalance", () =>
-          bot.sendMessage(chatId, "أرسل User ID أولًا. للإلغاء: Cancel")
+          bot.sendMessage(chatId, "➕ أرسل آيدي العميل (User ID) الآن. للإلغاء: Cancel")
         );
         return true;
 
       case "admin:deduct_balance":
-        setUserState(ADMIN_ID, "ADMIN_AWAITING_DEDUCT_BALANCE_USER");
+        setUserState(query.from.id, "ADMIN_AWAITING_DEDUCT_BALANCE_USER");
         await safeTelegramCall("handleAdminCallbacks.deductBalance", () =>
-          bot.sendMessage(chatId, "أرسل User ID أولًا. للإلغاء: Cancel")
+          bot.sendMessage(chatId, "➖ أرسل آيدي العميل (User ID) الآن. للإلغاء: Cancel")
         );
         return true;
 
       case "admin:broadcast":
-        setUserState(ADMIN_ID, "ADMIN_AWAITING_BROADCAST");
+        setUserState(query.from.id, "ADMIN_AWAITING_BROADCAST");
         await safeTelegramCall("handleAdminCallbacks.broadcast", () =>
-          bot.sendMessage(chatId, "أرسل نص البرودكاست الآن. للإلغاء: Cancel")
+          bot.sendMessage(chatId, "📢 أرسل نص البرودكاست (الإذاعة) الآن. للإلغاء: Cancel")
         );
         return true;
 
@@ -1427,6 +1431,243 @@ async function handleAdminCallbacks(bot, query, appStore) {
           return true;
         }
 
+        if (query.data.startsWith("admin:users_list:")) {
+          const parts = query.data.split(":");
+          const filter = parts[2] || "all";
+          const page = Number(parts[3] || 0);
+          const menu = buildUsersGridMenu(appStore, filter, page);
+          await safeTelegramCall("admin.usersList", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:user_card:")) {
+          const parts = query.data.split(":");
+          const targetId = Number(parts[2]);
+          const filter = parts[3] || "all";
+          const page = Number(parts[4] || 0);
+          clearUserState(query.from.id);
+          const card = buildUserManageCard(appStore, targetId, filter, page);
+          await safeTelegramCall("admin.userCard", () =>
+            bot.editMessageText(card.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: card.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:u_txs:")) {
+          const parts = query.data.split(":");
+          const targetId = Number(parts[2]);
+          const filter = parts[3] || "all";
+          const page = Number(parts[4] || 0);
+          const txsCard = buildUserTransactionsCard(appStore, targetId, filter, page);
+          await safeTelegramCall("admin.userTxs", () =>
+            bot.editMessageText(txsCard.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: txsCard.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:u_add:")) {
+          const parts = query.data.split(":");
+          const targetId = Number(parts[2]);
+          const filter = parts[3] || "all";
+          const page = Number(parts[4] || 0);
+          const target = appStore.findUserById(targetId);
+          if (!target) {
+            await safeTelegramCall("admin.uAdd.missing", () =>
+              bot.answerCallbackQuery(query.id, { text: "❌ العميل غير موجود.", show_alert: true })
+            );
+            return true;
+          }
+          setUserState(query.from.id, "AWAITING_ADD_BALANCE_AMOUNT", {
+            targetUserId: targetId,
+            returnToCard: true,
+            filter,
+            page,
+          });
+          await safeTelegramCall("admin.uAdd.prompt", () =>
+            bot.sendMessage(
+              chatId,
+              `➕ <b>إضافة رصيد للعميل:</b> ${escapeHtml(target.firstName || target.username || String(targetId))} (<code>${targetId}</code>)\n\nأرسل الآن المبلغ بالروبل (مثال: <code>100</code>):\nأو اكتب <code>Cancel</code> للإلغاء.`,
+              { parse_mode: "HTML" }
+            )
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:u_deduct:")) {
+          const parts = query.data.split(":");
+          const targetId = Number(parts[2]);
+          const filter = parts[3] || "all";
+          const page = Number(parts[4] || 0);
+          const target = appStore.findUserById(targetId);
+          if (!target) {
+            await safeTelegramCall("admin.uDeduct.missing", () =>
+              bot.answerCallbackQuery(query.id, { text: "❌ العميل غير موجود.", show_alert: true })
+            );
+            return true;
+          }
+          setUserState(query.from.id, "ADMIN_AWAITING_DEDUCT_BALANCE_AMOUNT", {
+            targetUserId: targetId,
+            returnToCard: true,
+            filter,
+            page,
+          });
+          await safeTelegramCall("admin.uDeduct.prompt", () =>
+            bot.sendMessage(
+              chatId,
+              `➖ <b>خصم رصيد من العميل:</b> ${escapeHtml(target.firstName || target.username || String(targetId))} (<code>${targetId}</code>)\nرصيده الحالي: <code>${target.balance || 0} ₽</code>\n\nأرسل الآن المبلغ بالروبل للخصم:\nأو اكتب <code>Cancel</code> للإلغاء.`,
+              { parse_mode: "HTML" }
+            )
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:u_chat:")) {
+          const parts = query.data.split(":");
+          const targetId = Number(parts[2]);
+          const filter = parts[3] || "all";
+          const page = Number(parts[4] || 0);
+          const target = appStore.findUserById(targetId);
+          if (!target) {
+            await safeTelegramCall("admin.uChat.missing", () =>
+              bot.answerCallbackQuery(query.id, { text: "❌ العميل غير موجود.", show_alert: true })
+            );
+            return true;
+          }
+          setUserState(query.from.id, "ADMIN_AWAITING_USER_CHAT", {
+            targetUserId: targetId,
+            filter,
+            page,
+          });
+          await safeTelegramCall("admin.uChat.prompt", () =>
+            bot.sendMessage(
+              chatId,
+              `💬 <b>بدء دردشة مع العميل:</b> ${escapeHtml(target.firstName || target.username || String(targetId))} (<code>${targetId}</code>)\n\nاكتب رسالتك الآن وسيتم إرسالها مباشرة للعميل مع زر للرد عليك.\nأو اكتب <code>Cancel</code> للإلغاء.`,
+              {
+                parse_mode: "HTML",
+                reply_markup: {
+                  inline_keyboard: [[{ text: "🔙 رجوع لبطاقة العميل", callback_data: `admin:user_card:${targetId}:${filter}:${page}` }]],
+                },
+              }
+            )
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:u_ban:")) {
+          const parts = query.data.split(":");
+          const targetId = Number(parts[2]);
+          const filter = parts[3] || "all";
+          const page = Number(parts[4] || 0);
+          if (isAdminUser(targetId)) {
+            await safeTelegramCall("admin.uBan.adminProtect", () =>
+              bot.answerCallbackQuery(query.id, { text: "❌ لا يمكن حظر حساب المالك/المدير.", show_alert: true })
+            );
+            return true;
+          }
+          appStore.banUser(targetId, "حظر إداري من لوحة العملاء");
+          clearUserState(targetId);
+          await safeTelegramCall("admin.uBan.toast", () =>
+            bot.answerCallbackQuery(query.id, { text: "🚫 تم حظر المستخدم بنجاح.", show_alert: true })
+          );
+          await safeTelegramCall("admin.uBan.notify", () =>
+            bot.sendMessage(targetId, "⛔ <b>تم حظر حسابك من استخدام البوت من قبل الإدارة.</b>", { parse_mode: "HTML" })
+          );
+          const card = buildUserManageCard(appStore, targetId, filter, page);
+          await safeTelegramCall("admin.uBan.card", () =>
+            bot.editMessageText(card.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: card.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:u_unban:")) {
+          const parts = query.data.split(":");
+          const targetId = Number(parts[2]);
+          const filter = parts[3] || "all";
+          const page = Number(parts[4] || 0);
+          appStore.unbanUser(targetId);
+          await safeTelegramCall("admin.uUnban.toast", () =>
+            bot.answerCallbackQuery(query.id, { text: "✅ تم فك الحظر عن العميل بنجاح.", show_alert: true })
+          );
+          await safeTelegramCall("admin.uUnban.notify", () =>
+            bot.sendMessage(targetId, "✅ <b>تم فك الحظر عن حسابك!</b> يمكنك الآن استخدام البوت بشكل طبيعي.", { parse_mode: "HTML" })
+          );
+          const card = buildUserManageCard(appStore, targetId, filter, page);
+          await safeTelegramCall("admin.uUnban.card", () =>
+            bot.editMessageText(card.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: card.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:u_verify:")) {
+          const parts = query.data.split(":");
+          const targetId = Number(parts[2]);
+          const filter = parts[3] || "all";
+          const page = Number(parts[4] || 0);
+          appStore.updateUser(targetId, { isVerified: true, languageSelected: true });
+          await safeTelegramCall("admin.uVerify.toast", () =>
+            bot.answerCallbackQuery(query.id, { text: "✔️ تم تفعيل حساب العميل وتوثيقه.", show_alert: false })
+          );
+          const card = buildUserManageCard(appStore, targetId, filter, page);
+          await safeTelegramCall("admin.uVerify.card", () =>
+            bot.editMessageText(card.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: card.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:u_reset:")) {
+          const parts = query.data.split(":");
+          const targetId = Number(parts[2]);
+          const filter = parts[3] || "all";
+          const page = Number(parts[4] || 0);
+          appStore.updateUser(targetId, { isVerified: false });
+          clearUserState(targetId);
+          await safeTelegramCall("admin.uReset.toast", () =>
+            bot.answerCallbackQuery(query.id, { text: "🔄 سيُطلب من العميل حل الكابتشا من جديد.", show_alert: false })
+          );
+          const card = buildUserManageCard(appStore, targetId, filter, page);
+          await safeTelegramCall("admin.uReset.card", () =>
+            bot.editMessageText(card.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: card.keyboard,
+            })
+          );
+          return true;
+        }
+
         return false;
     }
   } catch (error) {
@@ -1494,9 +1735,21 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
       return true;
     }
 
-    // Fast onboarding + forced-join gate (admins bypass)
+    // Fast onboarding + forced-join + ban gate (admins bypass)
     const gateUser = appStore.getOrCreateUser(query.from);
     const gateChatId = query.message?.chat?.id || query.from?.id;
+    if (!isAdminUser(query.from?.id) && gateUser?.isBanned) {
+      await safeTelegramCall("callback.bannedNotice", () =>
+        bot.sendMessage(
+          gateChatId,
+          getUserLang(gateUser) === "ar"
+            ? "⛔ <b>تم حظر حسابك من استخدام البوت.</b>\nإذا كنت تعتقد أن هذا عن طريق الخطأ تواصل مع الإدارة."
+            : "⛔ <b>Your account has been banned from using this bot.</b>",
+          { parse_mode: "HTML" }
+        )
+      );
+      return true;
+    }
     if (!isAdminUser(query.from?.id)) {
       if (!gateUser.languageSelected) {
         await sendLanguageMenu(bot, gateChatId);
@@ -2615,6 +2868,43 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
                   inline_keyboard: [[{ text: lang === "ar" ? "↩️ رجوع لمحفظة جيب" : "↩️ Back to Jaib", callback_data: "topup:auto:jeeb" }]],
                 },
               }
+            )
+          );
+          return true;
+        }
+
+        if (query.data === "topup:jeeb:cancel_pending") {
+          const lang = getUserLang(user);
+          const cancelled = typeof appStore.cancelPendingGatewayRequestsForUser === "function"
+            ? appStore.cancelPendingGatewayRequestsForUser(user.userId, "jeeb")
+            : 0;
+          await safeTelegramCall("topup.jeeb.cancelPending", () =>
+            bot.answerCallbackQuery(query.id, {
+              text: lang === "ar"
+                ? (cancelled > 0 ? "🗑 تم إلغاء الطلب المعلق بنجاح." : "لا يوجد طلب معلق لإلغائه.")
+                : (cancelled > 0 ? "🗑 Pending request cancelled." : "No pending request found."),
+              show_alert: true,
+            })
+          );
+          await sendJeebTopupMenu(bot, chatId, {
+            messageId,
+            lang,
+            userId: user.userId,
+            appStore,
+          });
+          return true;
+        }
+
+        if (query.data === "support:reply_admin") {
+          const lang = getUserLang(user);
+          setUserState(user.userId, "USER_AWAITING_ADMIN_REPLY");
+          await safeTelegramCall("support.replyAdmin.prompt", () =>
+            bot.sendMessage(
+              chatId,
+              lang === "ar"
+                ? "💬 <b>إرسال رد إلى الإدارة</b>\n\nاكتب رسالتك الآن وسيتم إيصالها للمالك مباشرة:\n(أو اكتب <code>Cancel</code> للإلغاء)"
+                : "💬 <b>Reply to Administration</b>\n\nWrite your message now and it will be sent directly to support:\n(Or send <code>Cancel</code> to cancel)",
+              { parse_mode: "HTML" }
             )
           );
           return true;

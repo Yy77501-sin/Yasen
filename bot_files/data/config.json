@@ -57,6 +57,13 @@
   },
   "giftCodes": {},
   "temporaryEmailInventory": {},
+  "receivedGatewayPayments": [],
+  "jeebSettings": {
+    "accountId": "777000111",
+    "accountName": "",
+    "yerPerUsd": 535,
+    "minYer": 200
+  },
   "smsProviders": {},
   "smmProviders": [],
   "tgReadyProviders": {},
@@ -80,5 +87,6 @@
       "exchangeRateRubPerUsd": 30,
       "maintenanceMessage": ""
     }
-  }
+  },
+  "webhookAttempts": []
 }

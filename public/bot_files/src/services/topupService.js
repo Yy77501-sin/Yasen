@@ -9,6 +9,7 @@ const {
   CRYPTOMUS_API_KEY,
   USD_TO_RUB_RATE,
   PUBLIC_BASE_URL,
+  getRuntimePublicBaseUrl,
   JEEB_ACCOUNT_ID,
   JEEB_ACCOUNT_NAME,
   JEEB_YER_PER_USD,
@@ -88,7 +89,9 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
 }
 
 function buildPublicUrl(pathname, params = {}) {
-  const base = String(PUBLIC_BASE_URL || "").replace(/\/+$/, "");
+  const base = String(
+    (typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "") || PUBLIC_BASE_URL || ""
+  ).replace(/\/+$/, "");
   if (!base) return "";
   const query = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -563,6 +566,18 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
         "2️⃣ After sending, open <b>«🌐 Open Quick Payment Form»</b> or tap <b>«✅ I Paid — Confirm Payment»</b> and enter <b>Amount + Sender Phone (or Alternative Number)</b> for instant automatic credit.",
       ];
 
+  const hasPendingJeeb = Boolean(
+    options.appStore &&
+      Array.isArray(options.appStore.transactions) &&
+      options.appStore.transactions.some(
+        (tx) =>
+          tx.type === "topup_gateway_pending" &&
+          tx.status === "pending" &&
+          String(tx.gatewayMethod || "").toLowerCase() === "jeeb" &&
+          Number(tx.userId) === userId
+      )
+  );
+
   const inline_keyboard = [
     [
       {
@@ -573,18 +588,27 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
     ],
   ];
 
-  const webAppUrl = buildPublicUrl("/webapp/app", {
+  const webAppUrl = buildPublicUrl("/webapp/recharge", {
     method: "jeeb",
     lang,
     user_id: userId,
-    screen: "payment",
-    v: String(process.env.WEBAPP_VERSION || "2026-04-28-2"),
+    v: String(process.env.WEBAPP_VERSION || "2026-04-29-1"),
   });
   if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
     inline_keyboard.push([
       {
         text: isAr ? "🌐 فتح نموذج الدفع السريع" : "🌐 Open Quick Payment Form",
         web_app: { url: webAppUrl },
+      },
+    ]);
+  }
+
+  if (hasPendingJeeb) {
+    inline_keyboard.push([
+      {
+        text: isAr ? "🗑 إلغاء طلبي المعلق وإعادة الإرسال" : "🗑 Cancel Pending & Retry",
+        callback_data: "topup:jeeb:cancel_pending",
+        style: "danger",
       },
     ]);
   }

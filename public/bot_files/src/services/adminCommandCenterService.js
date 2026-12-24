@@ -1,7 +1,8 @@
 const { checkSmsProviderBalance, checkSmmProviderBalance } = require("./providerManagementService");
 const { getRecentErrors } = require("./errorLogger");
 const { checkChannelsBotAdminStatus } = require("./channelService");
-const { escapeHtml, formatRuble, formatUsd, RUB_PER_USD } = require("../utils/formatters");
+const { escapeHtml, formatRuble, formatUsd, getUserUsdBalance, RUB_PER_USD } = require("../utils/formatters");
+const { isAdminUser } = require("../config");
 const fs = require("fs");
 const path = require("path");
 
@@ -520,6 +521,7 @@ async function buildDiagnosticsReport(appStore, bot = null) {
 
   const rows = [
     [{ text: "🔄 إعادة الفحص والتشخيص الآن", callback_data: "admin:diagnostics" }],
+    [{ text: "📢 فحص حالة القنوات الإجبارية (3 قنوات)", callback_data: "admin:check_channels" }],
   ];
   if (errors.length) {
     rows.push([{ text: "🗑 مسح سجل الأخطاء التقنية", callback_data: "admin:clear_errors" }]);
@@ -588,13 +590,13 @@ function buildOrdersLogMenu(appStore, filter = "all") {
  */
 function buildUsersHubMenu(appStore) {
   const fin = appStore.getCustomerFinancialSummary();
+  const bannedCount = (appStore.getUsers() || []).filter((u) => u.isBanned).length;
 
   const lines = [
     "👥 <b>إدارة العملاء والمحافظ المالية</b>",
     LINE,
-    `• <b>إجمالي العملاء:</b> <code>${fin.totalUsers}</code>`,
-    `• <b>عملاء نشطون (اشتروا):</b> <code>${fin.activeUsersCount}</code>`,
-    `• <b>عملاء لديهم رصيد:</b> <code>${fin.usersWithBalanceCount}</code>`,
+    `• <b>إجمالي العملاء:</b> <code>${fin.totalUsers}</code> | 🚫 <b>المحظورون:</b> <code>${bannedCount}</code>`,
+    `• <b>عملاء نشطون (اشتروا):</b> <code>${fin.activeUsersCount}</code> | 💰 <b>لديهم رصيد:</b> <code>${fin.usersWithBalanceCount}</code>`,
     `• <b>إجمالي محافظهم:</b> <code>${formatRuble(fin.totalRub)} ₽</code> (≈ <code>$${formatUsd(fin.totalLiabilityUsd)}</code>)`,
     LINE,
   ];
@@ -607,24 +609,311 @@ function buildUsersHubMenu(appStore) {
     lines.push(LINE);
   }
 
+  lines.push("💡 اضغط <b>«📋 قائمة العملاء (مربعات)»</b> لتصفح الحسابات والضغط على أي اسم لإدارته.");
+
   return {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
         [
-          { text: "➕ إضافة رصيد لعميل", callback_data: "admin:add_balance" },
-          { text: "➖ خصم رصيد من عميل", callback_data: "admin:deduct_balance" },
+          { text: "📋 قائمة العملاء (مربعات)", callback_data: "admin:users_list:all:0", style: "primary" },
         ],
         [
-          { text: "🔍 بحث عن عميل بالآيدي أو المعرف", callback_data: "admin:search_user" },
+          { text: "💰 أصحاب الرصيد", callback_data: "admin:users_list:funded:0" },
+          { text: `🚫 المحظورون (${bannedCount})`, callback_data: "admin:users_list:banned:0" },
         ],
         [
-          { text: "👤 عرض آخر العملاء", callback_data: "admin:view_users" },
-          { text: "📄 تصدير قائمة العملاء", callback_data: "admin:export_users" },
+          { text: "🔍 بحث بالاسم أو المعرف أو الآيدي", callback_data: "admin:search_user" },
+        ],
+        [
+          { text: "➕ إضافة رصيد سريع", callback_data: "admin:add_balance", style: "success" },
+          { text: "➖ خصم رصيد سريع", callback_data: "admin:deduct_balance", style: "danger" },
+        ],
+        [
+          { text: "📢 إذاعة للعملاء", callback_data: "admin:broadcast" },
+          { text: "📄 تصدير القائمة", callback_data: "admin:export_users" },
         ],
         [
           { text: "🔙 العودة للوحة المالك", callback_data: "admin:panel" },
         ],
+      ],
+    },
+  };
+}
+
+function formatShortCustomerBoxLabel(user) {
+  const usd = Number(getUserUsdBalance(user) || 0);
+  const statusIcon = user.isBanned ? "🚫" : (usd > 0 ? "🟢" : "👤");
+  const rawName = String(user.firstName || user.username || user.userId || "").replace(/\s+/g, " ").trim();
+  const clipped = rawName.length > 13 ? `${rawName.slice(0, 12)}…` : (rawName || String(user.userId));
+  return `${statusIcon} ${clipped} ($${usd.toFixed(2)})`;
+}
+
+function buildUsersGridMenu(appStore, filter = "all", page = 0) {
+  const safeFilter = ["all", "funded", "banned"].includes(filter) ? filter : "all";
+  const allUsers = [...(appStore.getUsers() || [])];
+
+  let list = allUsers;
+  if (safeFilter === "funded") {
+    list = allUsers.filter((u) => Number(getUserUsdBalance(u) || 0) > 0);
+  } else if (safeFilter === "banned") {
+    list = allUsers.filter((u) => Boolean(u.isBanned));
+  }
+
+  // Sort: banned/funded priority inside respective filters, else higher balance & latest active first
+  list.sort((a, b) => {
+    const aUsd = Number(getUserUsdBalance(a) || 0);
+    const bUsd = Number(getUserUsdBalance(b) || 0);
+    if (safeFilter === "funded" && bUsd !== aUsd) return bUsd - aUsd;
+    const aTime = Date.parse(a.lastSeenAt || a.createdAt || 0) || 0;
+    const bTime = Date.parse(b.lastSeenAt || b.createdAt || 0) || 0;
+    return bTime - aTime;
+  });
+
+  const pageSize = 10;
+  const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+  const safePage = Math.max(0, Math.min(Number(page) || 0, totalPages - 1));
+  const slice = list.slice(safePage * pageSize, safePage * pageSize + pageSize);
+
+  const filterTitleMap = {
+    all: "جميع العملاء",
+    funded: "العملاء أصحاب الرصيد",
+    banned: "العملاء المحظورون",
+  };
+
+  const lines = [
+    `👥 <b>قائمة العملاء — ${filterTitleMap[safeFilter]}</b>`,
+    LINE,
+    `• <b>العدد في هذا التصنيف:</b> <code>${list.length}</code> | <b>الصفحة:</b> <code>${safePage + 1}/${totalPages}</code>`,
+    "• <i>اضغط على مربع أي عميل لإدارة رصيده أو حظره أو محادثته:</i>",
+  ];
+
+  if (!slice.length) {
+    lines.push("", "ℹ️ لا يوجد عملاء في هذا التصنيف حالياً.");
+  }
+
+  const rows = [];
+  for (let i = 0; i < slice.length; i += 2) {
+    const pair = [];
+    const u1 = slice[i];
+    pair.push({
+      text: formatShortCustomerBoxLabel(u1),
+      callback_data: `admin:user_card:${u1.userId}:${safeFilter}:${safePage}`,
+    });
+    if (slice[i + 1]) {
+      const u2 = slice[i + 1];
+      pair.push({
+        text: formatShortCustomerBoxLabel(u2),
+        callback_data: `admin:user_card:${u2.userId}:${safeFilter}:${safePage}`,
+      });
+    }
+    rows.push(pair);
+  }
+
+  rows.push([
+    { text: safeFilter === "all" ? "• الكل •" : "الكل", callback_data: "admin:users_list:all:0" },
+    { text: safeFilter === "funded" ? "• برصيد •" : "برصيد", callback_data: "admin:users_list:funded:0" },
+    { text: safeFilter === "banned" ? "• محظورون •" : "محظورون", callback_data: "admin:users_list:banned:0" },
+  ]);
+
+  if (totalPages > 1) {
+    const nav = [];
+    if (safePage > 0) {
+      nav.push({ text: "◀️ السابق", callback_data: `admin:users_list:${safeFilter}:${safePage - 1}` });
+    }
+    nav.push({ text: `📄 ${safePage + 1}/${totalPages}`, callback_data: "noop" });
+    if (safePage < totalPages - 1) {
+      nav.push({ text: "التالي ▶️", callback_data: `admin:users_list:${safeFilter}:${safePage + 1}` });
+    }
+    rows.push(nav);
+  }
+
+  rows.push([
+    { text: "🔍 بحث عن عميل", callback_data: "admin:search_user" },
+    { text: "🔙 إدارة العملاء", callback_data: "admin:users_hub" },
+  ]);
+
+  return { text: lines.join("\n"), keyboard: { inline_keyboard: rows } };
+}
+
+function buildUserSearchResultsMenu(matches = [], queryText = "") {
+  const limited = matches.slice(0, 14);
+  const lines = [
+    `🔍 <b>نتائج البحث عن:</b> <code>${escapeHtml(queryText)}</code>`,
+    LINE,
+    `• تم العثور على <code>${matches.length}</code> عميل${matches.length > 14 ? " (عرض أول 14)" : ""}.`,
+    "• <i>اضغط على العميل المطلوب لفتح بطاقته وإدارته:</i>",
+  ];
+
+  const rows = [];
+  for (let i = 0; i < limited.length; i += 2) {
+    const pair = [
+      {
+        text: formatShortCustomerBoxLabel(limited[i]),
+        callback_data: `admin:user_card:${limited[i].userId}:all:0`,
+      },
+    ];
+    if (limited[i + 1]) {
+      pair.push({
+        text: formatShortCustomerBoxLabel(limited[i + 1]),
+        callback_data: `admin:user_card:${limited[i + 1].userId}:all:0`,
+      });
+    }
+    rows.push(pair);
+  }
+
+  rows.push([
+    { text: "🔍 بحث جديد", callback_data: "admin:search_user" },
+    { text: "📋 قائمة العملاء", callback_data: "admin:users_list:all:0" },
+  ]);
+  rows.push([{ text: "🔙 إدارة العملاء", callback_data: "admin:users_hub" }]);
+
+  return { text: lines.join("\n"), keyboard: { inline_keyboard: rows } };
+}
+
+function buildUserManageCard(appStore, targetUserId, filter = "all", page = 0) {
+  const target = appStore.findUserById(targetUserId);
+  const safeFilter = ["all", "funded", "banned"].includes(filter) ? filter : "all";
+  const safePage = Math.max(0, Number(page) || 0);
+
+  if (!target) {
+    return {
+      text: "❌ لم يتم العثور على هذا العميل.",
+      keyboard: {
+        inline_keyboard: [[{ text: "🔙 العودة لقائمة العملاء", callback_data: `admin:users_list:${safeFilter}:${safePage}` }]],
+      },
+    };
+  }
+
+  const usdBal = Number(getUserUsdBalance(target) || 0);
+  const txs = appStore.getRecentTransactionsForUser(target.userId, 3);
+  const statusBadge = target.isBanned
+    ? `🚫 <b>محظور</b>${target.banReason ? ` (${escapeHtml(target.banReason)})` : ""}`
+    : "✅ <b>نشط</b>";
+  const verifyBadge = target.isVerified ? "✔️ موثّق (كابتشا)" : "⏳ غير موثّق";
+
+  const lines = [
+    `👤 <b>بطاقة إدارة العميل</b>`,
+    LINE,
+    `• <b>الاسم:</b> ${escapeHtml(target.firstName || "بدون اسم")}`,
+    `• <b>المعرف:</b> ${target.username ? `@${escapeHtml(target.username)}` : "<i>غير متوفر</i>"}`,
+    `• <b>الآيدي:</b> <code>${target.userId}</code>`,
+    `• <b>الحالة:</b> ${statusBadge} | ${verifyBadge}`,
+    LINE,
+    `💵 <b>الرصيد بالدولار:</b> <code>$${formatUsd(usdBal)}</code>`,
+    `💰 <b>الرصيد بالروبل:</b> <code>${formatRuble(target.balance)} ₽</code>`,
+    `📥 <b>إجمالي الإيداعات:</b> <code>${formatRuble(target.totalDeposits)} ₽</code>`,
+    `🧾 <b>عدد العمليات:</b> <code>${target.transactionsCount || 0}</code>`,
+    `🗓 <b>تاريخ الانضمام:</b> <code>${escapeHtml(String(target.createdAt || "").slice(0, 10) || "-")}</code>`,
+    LINE,
+  ];
+
+  if (txs.length) {
+    lines.push("📑 <b>آخر 3 عمليات:</b>");
+    txs.forEach((tx, idx) => {
+      lines.push(`${idx + 1}. <code>${escapeHtml(tx.type || "-")}</code> — ${formatRuble(tx.amount || 0)} ₽ (<i>${escapeHtml(tx.status || "ok")}</i>)`);
+    });
+  } else {
+    lines.push("📑 لا توجد معاملات مسجلة لهذا العميل بعد.");
+  }
+
+  const uid = target.userId;
+  const rows = [
+    [
+      { text: "➕ إضافة رصيد", callback_data: `admin:u_add:${uid}:${safeFilter}:${safePage}`, style: "success" },
+      { text: "➖ خصم رصيد", callback_data: `admin:u_deduct:${uid}:${safeFilter}:${safePage}`, style: "danger" },
+    ],
+    [
+      { text: "💬 دردشة مع المستخدم", callback_data: `admin:u_chat:${uid}:${safeFilter}:${safePage}`, style: "primary" },
+      { text: "📜 سجل المعاملات", callback_data: `admin:u_txs:${uid}:${safeFilter}:${safePage}` },
+    ],
+  ];
+
+  if (!isAdminUser(uid)) {
+    rows.push([
+      target.isBanned
+        ? { text: "✅ فك الحظر عن العميل", callback_data: `admin:u_unban:${uid}:${safeFilter}:${safePage}`, style: "success" }
+        : { text: "🚫 حظر المستخدم", callback_data: `admin:u_ban:${uid}:${safeFilter}:${safePage}`, style: "danger" },
+    ]);
+  }
+
+  rows.push([
+    target.isVerified
+      ? { text: "🔄 إعادة طلب الكابتشا", callback_data: `admin:u_reset:${uid}:${safeFilter}:${safePage}` }
+      : { text: "✔️ تفعيل الحساب بدون كابتشا", callback_data: `admin:u_verify:${uid}:${safeFilter}:${safePage}` },
+  ]);
+
+  rows.push([
+    { text: "🔙 العودة لقائمة العملاء", callback_data: `admin:users_list:${safeFilter}:${safePage}` },
+    { text: "👥 إدارة العملاء", callback_data: "admin:users_hub" },
+  ]);
+
+  return { text: lines.join("\n"), keyboard: { inline_keyboard: rows } };
+}
+
+function buildUserTransactionsCard(appStore, targetUserId, filter = "all", page = 0) {
+  const target = appStore.findUserById(targetUserId);
+  const safeFilter = ["all", "funded", "banned"].includes(filter) ? filter : "all";
+  const safePage = Math.max(0, Number(page) || 0);
+  const txs = appStore.getRecentTransactionsForUser(targetUserId, 12);
+
+  const lines = [
+    `📜 <b>سجل معاملات العميل:</b> ${escapeHtml(target?.firstName || target?.username || String(targetUserId))}`,
+    `🆔 الآيدي: <code>${targetUserId}</code>`,
+    LINE,
+  ];
+
+  if (!txs.length) {
+    lines.push("لا توجد معاملات مسجلة لهذا العميل حتى الآن.");
+  } else {
+    txs.forEach((tx, idx) => {
+      const date = String(tx.createdAt || "").replace("T", " ").slice(0, 16);
+      const localPart = tx.amountLocal ? ` (${tx.amountLocal} YER)` : "";
+      lines.push(
+        `${idx + 1}. <b>${escapeHtml(tx.type || "-")}</b> | <code>${formatRuble(tx.amount || 0)} ₽</code>${escapeHtml(localPart)}\n    الحالة: <i>${escapeHtml(tx.status || "completed")}</i> • <code>${escapeHtml(date)}</code>`
+      );
+    });
+  }
+
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "🔙 العودة لبطاقة العميل", callback_data: `admin:user_card:${targetUserId}:${safeFilter}:${safePage}` }],
+        [{ text: "📋 قائمة العملاء", callback_data: `admin:users_list:${safeFilter}:${safePage}` }],
+      ],
+    },
+  };
+}
+
+async function buildChannelStatusReport(bot) {
+  const checks = await checkChannelsBotAdminStatus(bot);
+  const lines = [
+    "📢 <b>حالة قنوات الاشتراك الإجباري (3 قنوات)</b>",
+    LINE,
+  ];
+
+  checks.forEach((ch, idx) => {
+    const icon = ch.ok ? "✅" : "🔴";
+    const title = ch.channel.titleAr || ch.channel.label || ch.channel.chatId;
+    const statusDesc = ch.ok
+      ? `البوت مشرف (${escapeHtml(ch.status)}) — الاشتراك الإجباري مفعل`
+      : `البوت غير مشرف أو متعذر (${escapeHtml(ch.error || ch.status)}) — يجب رفع البوت مشرفاً!`;
+    lines.push(`${idx + 1}. ${icon} <b>${escapeHtml(title)}</b> (<code>${escapeHtml(ch.channel.chatId)}</code>)\n   ${statusDesc}`);
+  });
+
+  lines.push(
+    LINE,
+    "💡 <b>هام:</b> يجب إضافة البوت كـ <b>مشرف (Admin)</b> في القنوات الثلاث جميعها لكي يتحقق من اشتراك العملاء فيها بنجاح."
+  );
+
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        ...checks.map((c) => [{ text: `🔗 فتح ${c.channel.chatId}`, url: c.channel.url }]),
+        [{ text: "🔄 إعادة فحص القنوات", callback_data: "admin:check_channels" }],
+        [{ text: "🔙 العودة للتشخيص", callback_data: "admin:diagnostics" }],
       ],
     },
   };
@@ -696,7 +985,10 @@ function buildJeebAdminHub(appStore) {
 
 function buildJeebIncomingLogMenu(appStore) {
   const list = typeof appStore.getReceivedGatewayPayments === "function"
-    ? [...appStore.getReceivedGatewayPayments("jeeb")].slice(-8).reverse()
+    ? [...appStore.getReceivedGatewayPayments("jeeb")].slice(-6).reverse()
+    : [];
+  const attempts = typeof appStore.getWebhookAttempts === "function"
+    ? appStore.getWebhookAttempts(5)
     : [];
 
   const lines = [
@@ -705,7 +997,7 @@ function buildJeebIncomingLogMenu(appStore) {
   ];
 
   if (!list.length) {
-    lines.push("لم يصل أي إشعار تحويل من MacroDroid حتى الآن.");
+    lines.push("لم يُسجّل أي إشعار تحويل صالح من MacroDroid حتى الآن.");
   } else {
     list.forEach((rec, idx) => {
       const phoneLabel = rec.senderPhoneNormalized || rec.senderPhone || rec.claimedTxId || "";
@@ -720,6 +1012,17 @@ function buildJeebIncomingLogMenu(appStore) {
       lines.push(
         `${idx + 1}. <b>${escapeHtml(rec.amountLocal)} ${escapeHtml(rec.currency)}</b> (${refLabel})\n    ${st}`
       );
+    });
+  }
+
+  lines.push("", LINE, "📡 <b>آخر محاولات اتصال MacroDroid بالسيرفر:</b>");
+  if (!attempts.length) {
+    lines.push("<i>لا توجد أي طلبات HTTP واصلة إلى /webhook/jeeb أو /webhook/sms حتى الآن (تأكد من إعداد رابط HTTP Request في MacroDroid).</i>");
+  } else {
+    attempts.forEach((a, idx) => {
+      const atTime = String(a.at || "").replace("T", " ").slice(11, 19);
+      const icon = a.status === 200 ? "🟢" : "🔴";
+      lines.push(`${idx + 1}. ${icon} HTTP <code>${a.status}</code> • <code>${escapeHtml(a.outcome)}</code> (${escapeHtml(atTime)})`);
     });
   }
 
@@ -780,6 +1083,11 @@ module.exports = {
   buildDiagnosticsReport,
   buildOrdersLogMenu,
   buildUsersHubMenu,
+  buildUsersGridMenu,
+  buildUserSearchResultsMenu,
+  buildUserManageCard,
+  buildUserTransactionsCard,
+  buildChannelStatusReport,
   buildJeebAdminHub,
   buildJeebIncomingLogMenu,
   buildMacroDroidGuideText,

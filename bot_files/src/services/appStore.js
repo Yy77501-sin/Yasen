@@ -243,6 +243,9 @@ class AppStore {
       receivedGatewayPayments: Array.isArray(loaded.receivedGatewayPayments)
         ? loaded.receivedGatewayPayments.slice(-1000)
         : [],
+      webhookAttempts: Array.isArray(loaded.webhookAttempts)
+        ? loaded.webhookAttempts.slice(-25)
+        : [],
       jeebSettings: {
         ...defaults.jeebSettings,
         ...(loaded.jeebSettings || {}),
@@ -298,6 +301,10 @@ class AppStore {
       role: user.role || (Number(user.userId) === ADMIN_ID ? "admin" : "user"),
       isActive: user.isActive !== false,
       isVerified: Boolean(user.isVerified),
+      isBanned: Boolean(user.isBanned),
+      bannedAt: user.bannedAt || null,
+      banReason: typeof user.banReason === "string" ? user.banReason : "",
+      adminNote: typeof user.adminNote === "string" ? user.adminNote : "",
       transactionsCount: Number(user.transactionsCount || 0),
       invitedBy: user.invitedBy || null,
       referralRewarded: Boolean(user.referralRewarded),
@@ -724,6 +731,30 @@ class AppStore {
     target.claimedAt = new Date().toISOString();
     this.persistAll();
     return target;
+  }
+
+  cancelPendingGatewayRequestsForUser(userId, method = "") {
+    const uid = Number(userId || 0);
+    const m = String(method || "").trim().toLowerCase();
+    if (!uid) return 0;
+    let count = 0;
+    for (const tx of this.transactions || []) {
+      if (
+        tx &&
+        tx.type === "topup_gateway_pending" &&
+        tx.status === "pending" &&
+        Number(tx.userId) === uid &&
+        (!m || String(tx.gatewayMethod || "").toLowerCase() === m)
+      ) {
+        tx.status = "cancelled";
+        tx.cancelledAt = new Date().toISOString();
+        count += 1;
+      }
+    }
+    if (count > 0) {
+      this.persistAll();
+    }
+    return count;
   }
 
   getServices() {
@@ -1257,13 +1288,67 @@ class AppStore {
     };
   }
 
+  banUser(userId, reason = "") {
+    return this.updateUser(userId, {
+      isBanned: true,
+      bannedAt: new Date().toISOString(),
+      banReason: String(reason || "").trim(),
+    });
+  }
+
+  unbanUser(userId) {
+    return this.updateUser(userId, {
+      isBanned: false,
+      bannedAt: null,
+      banReason: "",
+    });
+  }
+
+  recordWebhookAttempt(entry = {}) {
+    if (!Array.isArray(this.config.webhookAttempts)) {
+      this.config.webhookAttempts = [];
+    }
+    this.config.webhookAttempts.push({
+      at: new Date().toISOString(),
+      path: String(entry.path || "/webhook/jeeb"),
+      status: Number(entry.status || 200),
+      outcome: String(entry.outcome || "unknown"),
+      detail: String(entry.detail || "").slice(0, 220),
+      preview: String(entry.preview || "").slice(0, 220),
+    });
+    if (this.config.webhookAttempts.length > 25) {
+      this.config.webhookAttempts = this.config.webhookAttempts.slice(-25);
+    }
+    this.persistAll();
+  }
+
+  getWebhookAttempts(limit = 10) {
+    const list = Array.isArray(this.config?.webhookAttempts) ? this.config.webhookAttempts : [];
+    return list.slice(-limit).reverse();
+  }
+
+  searchUsers(query) {
+    const q = String(query || "").trim().replace(/^@/, "").toLowerCase();
+    if (!q) return [];
+    return this.users.filter((u) => {
+      const idStr = String(u.userId || "");
+      const uname = String(u.username || "").toLowerCase();
+      const fname = String(u.firstName || "").toLowerCase();
+      return idStr === q || idStr.includes(q) || uname.includes(q) || fname.includes(q);
+    });
+  }
+
   findUserByQuery(query) {
     const q = String(query || "").trim().replace(/^@/, "").toLowerCase();
     if (!q) return null;
     if (/^\d+$/.test(q)) {
       return this.findUserById(Number(q)) || null;
     }
-    return this.users.find((u) => String(u.username || "").toLowerCase() === q) || null;
+    return (
+      this.users.find((u) => String(u.username || "").toLowerCase() === q) ||
+      this.users.find((u) => String(u.username || "").toLowerCase().includes(q) || String(u.firstName || "").toLowerCase().includes(q)) ||
+      null
+    );
   }
 }
 

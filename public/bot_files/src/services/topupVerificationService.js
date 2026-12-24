@@ -166,7 +166,7 @@ function isNonIncomingPaymentMessage(rawText) {
   }
 
   const hasIncoming =
-    /\bاضيف\b|\bأضيف\b|تم\s*(?:استلام|إيداع|ايداع|تحصيل|اضافة|إضافة)|تحويل\s*مشترك|استلمت|حوالة\s*واردة|اشعار\s*ايداع|إشعار\s*إيداع|أضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك)|اضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك)|رصيد\s*مضاف|received|credited|deposit|incoming/.test(text);
+    /\bاضيف\b|\bأضيف\b|تم\s*(?:استلام|إيداع|ايداع|تحصيل|اضافة|إضافة)|تحويل\s*مشترك|حوالة\s*(?:واردة|مشترك)|اشعار\s*ايداع|إشعار\s*إيداع|أضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك)|اضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك)|رصيد\s*مضاف|received|credited|deposit|incoming/.test(text);
   const hasOutgoing =
     /تم\s*(?:خصم|ارسال|إرسال|الدفع\s*ل|سحب|شراء)|حوالة\s*صادرة|سحب\s*نقدي|دفع\s*فاتورة|تسديد|مبلغ\s*مخصوم|deducted|debited|sent\s*to|paid\s*to|withdrawn/.test(text);
 
@@ -391,6 +391,58 @@ function extractRequestToken(req, payload = {}) {
   const queryToken = String(req?.query?.token || "").trim();
   const bodyToken = String(payload?.token || "").trim();
   return [bearerToken, headerToken, queryToken, bodyToken].filter(Boolean);
+}
+
+function parseResilientWebhookBody(rawBody, contentType = "") {
+  const trimmed = String(rawBody || "").trim();
+  if (!trimmed) return {};
+  const ct = String(contentType || "").toLowerCase();
+
+  if (ct.includes("application/x-www-form-urlencoded") && !trimmed.startsWith("{")) {
+    return Object.fromEntries(new URLSearchParams(trimmed).entries());
+  }
+
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      return parsed && typeof parsed === "object" ? parsed : { text: trimmed };
+    } catch (_) {
+      // MacroDroid often inserts unescaped raw newlines/tabs when interpolating {notification} or {sms_body}
+      const sanitized = trimmed
+        .replace(/\r\n/g, "\\n")
+        .replace(/[\r\n]/g, "\\n")
+        .replace(/\t/g, "\\t");
+      try {
+        const reparsed = JSON.parse(sanitized);
+        return reparsed && typeof reparsed === "object" ? reparsed : { text: trimmed };
+      } catch (_2) {
+        // Key-by-key tolerant extraction for malformed JSON with inner unescaped quotes
+        const extractField = (field) => {
+          const re = new RegExp(`"${field}"\\s*:\\s*"([\\s\\S]*?)"\\s*(?:,|\\})`, "i");
+          const m = trimmed.match(re);
+          return m ? m[1] : "";
+        };
+        const obj = {
+          method: extractField("method"),
+          token: extractField("token"),
+          sender: extractField("sender"),
+          title: extractField("title"),
+          text: extractField("text") || extractField("notification") || extractField("sms") || extractField("message") || trimmed,
+          notification: extractField("notification"),
+          sms: extractField("sms"),
+          amount: extractField("amount") || extractField("amount_local"),
+          sender_phone: extractField("sender_phone") || extractField("phone"),
+        };
+        return obj;
+      }
+    }
+  }
+
+  if (trimmed.includes("=") && !/\s/.test(trimmed.split("=")[0])) {
+    return Object.fromEntries(new URLSearchParams(trimmed).entries());
+  }
+
+  return { text: trimmed };
 }
 
 function isSmsWebhookAuthorized(req, payload = {}) {
@@ -1181,6 +1233,7 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
       <input id="txid" ${isJeeb ? 'inputmode="tel"' : ""} autocomplete="off" placeholder="${escapeHtml(i18n.txPlaceholder)}" />
 
       <div class="meta" id="rubValue">${escapeHtml(i18n.converted)}: $0.00</div>
+      <div id="statusBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:12px;font-size:13px;line-height:1.5;"></div>
 
       <button class="ghost" id="confirmBtn" type="button">
         <span class="spin" id="spinner"></span>
@@ -1200,9 +1253,19 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
     const amountInput = document.getElementById("amount");
     const txInput = document.getElementById("txid");
     const rubValue = document.getElementById("rubValue");
+    const statusBox = document.getElementById("statusBox");
     const copyBtn = document.getElementById("copyBtn");
     const confirmBtn = document.getElementById("confirmBtn");
     const confirmLabel = document.getElementById("confirmLabel");
+
+    function showStatus(msg, isOk) {
+      if (!statusBox) return;
+      statusBox.style.display = "block";
+      statusBox.style.background = isOk ? "rgba(16,185,129,.16)" : "rgba(244,63,94,.16)";
+      statusBox.style.border = isOk ? "1px solid rgba(110,231,183,.45)" : "1px solid rgba(251,113,133,.45)";
+      statusBox.style.color = isOk ? "#a7f3d0" : "#fecdd3";
+      statusBox.textContent = msg;
+    }
 
     const labels = {
       copied: ${JSON.stringify(i18n.copied)},
@@ -1244,6 +1307,7 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
       const amount = parseAmount(amountInput.value);
       const txid = String(txInput.value || "").trim();
       if (!amount || !txid) {
+        showStatus(labels.invalid, false);
         if (tg && tg.showAlert) tg.showAlert(labels.invalid);
         return;
       }
@@ -1257,6 +1321,7 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
         amount_local: Number(amount.toFixed(2)),
         amount_rub: Number(toRub(amount).toFixed(2)),
         tx_id: txid,
+        sender_phone: txid,
         local_currency: ${JSON.stringify(currency)},
         user_id: userId || null,
       };
@@ -1269,12 +1334,17 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
           });
           const data = await resp.json().catch(() => ({}));
           if (data?.ok) {
-            if (tg.showAlert) tg.showAlert(data.message || (lang === "ar" ? "✅ تم استلام الطلب" : "✅ Payment submitted"));
-            setTimeout(() => tg.close && tg.close(), 700);
+            const okText = data.message || (lang === "ar" ? "✅ تم استلام الطلب بنجاح" : "✅ Payment submitted");
+            showStatus(okText, true);
+            if (tg.showAlert) tg.showAlert(okText);
+            setTimeout(() => tg.close && tg.close(), 1200);
             return;
           }
-          if (tg.showAlert) tg.showAlert(data?.message || labels.invalid);
+          const errText = data?.message || labels.invalid;
+          showStatus(errText, false);
+          if (tg.showAlert) tg.showAlert(errText);
         } catch (_) {
+          showStatus(labels.invalid, false);
           if (tg.showAlert) tg.showAlert(labels.invalid);
         } finally {
           confirmBtn.classList.remove("loading");
@@ -1286,6 +1356,11 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
       if (tg && tg.sendData) {
         tg.sendData(JSON.stringify(payload));
         setTimeout(() => tg.close && tg.close(), 400);
+      } else {
+        showStatus(lang === "ar" ? "يرجى فتح هذا النموذج من داخل بوت تيليجرام لإتمام الإيداع." : "Please open this form from inside the Telegram bot.", false);
+        confirmBtn.classList.remove("loading");
+        confirmBtn.disabled = false;
+        confirmLabel.textContent = ${JSON.stringify(i18n.submit)};
       }
     });
   </script>
@@ -1363,6 +1438,7 @@ module.exports = {
   submitGatewayTopupRequest,
   handleGatewayWebAppData,
   processSmsWebhook,
+  parseResilientWebhookBody,
   isSmsWebhookAuthorized,
   validateTelegramWebAppInitData,
   renderGatewayWebAppPage,

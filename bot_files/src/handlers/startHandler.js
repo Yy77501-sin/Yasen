@@ -195,6 +195,19 @@ async function ensureOnboardingComplete(bot, chatId, user, options = {}) {
 
   const lang = getUserLang(user);
 
+  if (user.isBanned) {
+    await safeTelegramCall("ensureOnboardingComplete.banned", () =>
+      bot.sendMessage(
+        chatId,
+        lang === "ar"
+          ? "⛔ <b>تم حظر حسابك من استخدام البوت.</b>\nإذا كنت تعتقد أن هذا عن طريق الخطأ تواصل مع الإدارة."
+          : "⛔ <b>Your account has been banned from using this bot.</b>",
+        { parse_mode: "HTML" }
+      )
+    );
+    return false;
+  }
+
   if (!user.languageSelected) {
     await sendLanguageMenu(bot, chatId, options.messageId);
     return false;
@@ -288,6 +301,18 @@ async function handleStart(bot, msg, appStore) {
     const payload = rawText.split(/\s+/)[1] || null;
     const invitedBy = payload && /^\d+$/.test(payload) && Number(payload) !== msg.from.id ? payload : null;
     const user = appStore.getOrCreateUser(msg.from, { invitedBy });
+    if (!isAdminUser(user.userId) && user?.isBanned) {
+      await safeTelegramCall("handleStart.banned", () =>
+        bot.sendMessage(
+          msg.chat.id,
+          getUserLang(user) === "ar"
+            ? "⛔ <b>تم حظر حسابك من استخدام البوت.</b>\nإذا كنت تعتقد أن هذا عن طريق الخطأ تواصل مع الإدارة."
+            : "⛔ <b>Your account has been banned from using this bot.</b>",
+          { parse_mode: "HTML" }
+        )
+      );
+      return;
+    }
     const pendingPayload = payload && payload.startsWith("vn_buy_") ? payload : null;
 
     const ready = await ensureOnboardingComplete(bot, msg.chat.id, user, {

@@ -23,9 +23,11 @@ process.on("SIGHUP", () => {
 const http = require("http");
 const TelegramBot = require("node-telegram-bot-api");
 const {
+  ADMIN_ID,
   BOT_TOKEN,
   ADMIN_CHANNEL_ID,
   PUBLIC_BASE_URL,
+  getRuntimePublicBaseUrl,
   TELEGRAM_WEBAPP_URL,
 } = require("./config");
 const { AppStore } = require("./services/appStore");
@@ -83,6 +85,7 @@ const {
   submitGatewayTopupRequest,
   handleGatewayWebAppData,
   processSmsWebhook,
+  parseResilientWebhookBody,
   isSmsWebhookAuthorized,
   validateTelegramWebAppInitData,
   renderGatewayWebAppPage,
@@ -130,13 +133,13 @@ let pollingRestartTimer = null;
 let pollingRestartDelayMs = 5000;
 
 function resolveVaultXWebAppUrl() {
-  const version = String(process.env.WEBAPP_VERSION || "2026-04-28-2");
+  const version = String(process.env.WEBAPP_VERSION || "2026-04-29-1");
   const explicit = String(TELEGRAM_WEBAPP_URL || "").trim();
   if (explicit) {
     const hasQuery = explicit.includes("?");
     return `${explicit}${hasQuery ? "&" : "?"}v=${encodeURIComponent(version)}`;
   }
-  const base = String(PUBLIC_BASE_URL || "").trim();
+  const base = String((typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "") || PUBLIC_BASE_URL || "").trim();
   if (!base) return "";
   return `${base.replace(/\/+$/, "")}/webapp/app?lang=ar&v=${encodeURIComponent(version)}`;
 }
@@ -233,8 +236,8 @@ async function handleCryptoWebhookEvent(event) {
     bot.sendMessage(
       userId,
       lang === "ar"
-        ? `âœ… طھظ… ط´ط­ظ† ط±طµظٹط¯ظƒ ط¨ظ†ط¬ط§ط­ ط¹ط¨ط± Crypto Pay\nًں’° ط§ظ„ظ…ط¨ظ„ط؛: ${creditedRub} RUB`
-        : `âœ… Your balance has been topped up via Crypto Pay\nًں’° Amount: ${creditedRub} RUB`
+        ? `✅ تم شحن رصيدك بنجاح عبر Crypto Pay\n💰 المبلغ: ${creditedRub} RUB`
+        : `✅ Your balance has been topped up via Crypto Pay\n💰 Amount: ${creditedRub} RUB`
     )
   );
 
@@ -386,8 +389,27 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
     req.on("error", reject);
   });
 
+  let lastWebhookWarnAt = 0;
+  const notifyWebhookOwner = (text) => {
+    if (!ADMIN_ID) return;
+    const now = Date.now();
+    if (now - lastWebhookWarnAt < 30 * 1000) return;
+    lastWebhookWarnAt = now;
+    safeTelegramCall("http.webhook.ownerAlert", () =>
+      bot.sendMessage(ADMIN_ID, text, { parse_mode: "HTML", disable_notification: true })
+    ).catch(() => {});
+  };
+
   http.createServer(async (req, res) => {
     try {
+      const fwdProto = String(req.headers?.["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+      const rawHost = String(req.headers?.["x-forwarded-host"] || req.headers?.host || "").split(",")[0].trim();
+      if (rawHost && !rawHost.startsWith("localhost") && !rawHost.startsWith("127.0.0.1")) {
+        if (fwdProto === "https" || rawHost.endsWith(".onrender.com")) {
+          global.__TOPSIM_PUBLIC_BASE_URL = `https://${rawHost}`;
+        }
+      }
+
       const requestUrl = new URL(req.url || "/", "http://localhost");
       req.query = Object.fromEntries(requestUrl.searchParams.entries());
 
@@ -440,7 +462,12 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           }
 
           const verifiedUserId = Number(initCheck.user.id);
-          appStore.getOrCreateUser(initCheck.user);
+          const verifiedUser = appStore.getOrCreateUser(initCheck.user);
+          if (verifiedUser?.isBanned) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
+            return;
+          }
           const method = normalizeMethod(payload?.method);
           const isJeeb = method === "jeeb";
           const txId = String(payload?.sender_phone || payload?.phone || payload?.tx_id || payload?.txId || "").trim();
@@ -582,6 +609,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             res.end(JSON.stringify({ ok: false, error: "invalid_transfer_data" }));
             return;
           }
+          if (sender.isBanned) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
+            return;
+          }
 
           if (currency === "USD") {
             const senderUsd = Number(sender.usdBalance || Number((Number(sender.balance || 0) / 30).toFixed(2)));
@@ -648,6 +680,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           if (!user || !Number.isFinite(amount) || amount <= 0 || from === to) {
             res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({ ok: false, error: "invalid_convert_data" }));
+            return;
+          }
+          if (user.isBanned) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
             return;
           }
 
@@ -797,6 +834,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           if (!user) {
             res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({ ok: false, error: "user_not_found" }));
+            return;
+          }
+          if (user.isBanned) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
             return;
           }
 
@@ -962,6 +1004,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             res.end(JSON.stringify({ ok: false, error: "invalid_payload" }));
             return;
           }
+          if (user.isBanned) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
+            return;
+          }
           const min = Number(cached.min || 1);
           const max = Number(cached.max || 100000);
           if (quantity < min || quantity > max) {
@@ -1061,6 +1108,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           if (!user || !game || !playerId) {
             res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({ ok: false, error: "invalid_payload" }));
+            return;
+          }
+          if (user.isBanned) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
             return;
           }
 
@@ -1201,35 +1253,90 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
         req.on("end", async () => {
           if (aborted) return;
+          const esc = (v) => String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
           try {
-            let parsed = {};
             const trimmed = String(body || "").trim();
-            if (trimmed) {
-              const ct = String(req.headers?.["content-type"] || "").toLowerCase();
-              if (ct.includes("application/x-www-form-urlencoded") || (!trimmed.startsWith("{") && !trimmed.startsWith("["))) {
-                parsed = Object.fromEntries(new URLSearchParams(trimmed).entries());
-              } else {
-                parsed = JSON.parse(trimmed);
-              }
-            }
+            const ct = String(req.headers?.["content-type"] || "").toLowerCase();
+            const parsed = parseResilientWebhookBody(trimmed, ct);
             if (requestUrl.pathname === "/webhook/jeeb" && !parsed.method) {
               parsed.method = "jeeb";
             }
+            const rawPreview = String(parsed.text || parsed.notification || parsed.sms || trimmed || "").slice(0, 180);
+
             if (!isSmsWebhookAuthorized(req, parsed)) {
               const hasTokenConfigured = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
-              res.writeHead(hasTokenConfigured ? 401 : 503, { "Content-Type": "application/json" });
-              res.end(JSON.stringify({
-                ok: false,
-                error: hasTokenConfigured ? "unauthorized" : "sms_webhook_token_not_configured",
-              }));
+              const errCode = hasTokenConfigured ? "unauthorized" : "sms_webhook_token_not_configured";
+              const status = hasTokenConfigured ? 401 : 503;
+              if (typeof appStore.recordWebhookAttempt === "function") {
+                appStore.recordWebhookAttempt({ path: requestUrl.pathname, status, outcome: errCode, preview: rawPreview });
+              }
+              notifyWebhookOwner(
+                hasTokenConfigured
+                  ? [
+                      "⚠️ <b>محاولة اتصال فاشلة من MacroDroid (401 رمز أمان خاطئ)</b>",
+                      "تأكد أن Header <code>X-Webhook-Token</code> في MacroDroid يطابق تماماً قيمة <code>SMS_WEBHOOK_TOKEN</code> في Render.",
+                    ].join("\n")
+                  : [
+                      "🔴 <b>وصل إشعار من MacroDroid لكن مفتاح الأمان غير مضبوط في Render!</b>",
+                      "أضف المتغير <code>SMS_WEBHOOK_TOKEN</code> في إعدادات Environment على Render وضع نفس الكلمة في MacroDroid.",
+                    ].join("\n")
+              );
+              res.writeHead(status, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ ok: false, error: errCode }));
               return;
             }
 
             const result = await processSmsWebhook(bot, appStore, parsed);
+            if (typeof appStore.recordWebhookAttempt === "function") {
+              appStore.recordWebhookAttempt({
+                path: requestUrl.pathname,
+                status: 200,
+                outcome: result.matched ? "matched_paid" : (result.storedUnclaimed ? "stored_unclaimed" : (result.reason || "ok")),
+                detail: `amt=${result.amountLocal || 0} phone=${result.senderPhone || result.txId || ""}`,
+                preview: rawPreview,
+              });
+            }
+
+            if (result.storedUnclaimed && !result.matched && ADMIN_ID) {
+              safeTelegramCall("http.webhook.unclaimedNotice", () =>
+                bot.sendMessage(
+                  ADMIN_ID,
+                  [
+                    "📥 <b>وصل إشعار جيب من MacroDroid (محفوظ وجاهز للمطابقة التلقائية)</b>",
+                    `💵 <b>المبلغ المستخرج:</b> <code>${esc(result.amountLocal)} ${esc(result.currency || "YER")}</code>`,
+                    `📱 <b>رقم المرسل المستخرج:</b> ${result.senderPhone ? `<code>${esc(result.senderPhone)}</code>` : "⚠️ <i>لم يتم العثور على رقم المرسل في نص الإشعار!</i>"}`,
+                    "",
+                    result.senderPhone
+                      ? "✅ فور إرسال العميل لنفس المبلغ ورقم الجوال في النموذج أو البوت سيتم الشحن له تلقائياً."
+                      : "⚠️ تأكد أن إشعار MacroDroid يرسل كامل نص رسالة جيب بما فيها اسم ورقم المرسل.",
+                  ].join("\n"),
+                  { parse_mode: "HTML", disable_notification: true }
+                )
+              ).catch(() => {});
+            } else if (result.ignored && !result.duplicate) {
+              notifyWebhookOwner(
+                [
+                  "⚠️ <b>وصل إشعار لـ MacroDroid لكن لم يُقرأ كدفع جيب:</b>",
+                  `• <b>السبب:</b> <code>${esc(result.reason || "ignored")}</code>`,
+                  `• <b>النص الوارد:</b> <code>${esc(rawPreview || "(فارغ)")}</code>`,
+                ].join("\n")
+              );
+            }
+
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ ok: true, ...result }));
           } catch (error) {
             logBotError("http.sms_webhook", error, { path: requestUrl.pathname });
+            if (typeof appStore.recordWebhookAttempt === "function") {
+              appStore.recordWebhookAttempt({
+                path: requestUrl.pathname,
+                status: 400,
+                outcome: "parse_error",
+                detail: String(error?.message || ""),
+                preview: String(body || "").slice(0, 180),
+              });
+            }
+            notifyWebhookOwner(`⚠️ <b>خطأ في استقبال Webhook من MacroDroid:</b>\n<code>${esc(error?.message || "invalid payload")}</code>`);
             res.writeHead(400, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ ok: false, error: "invalid sms payload" }));
           }
@@ -1279,8 +1386,8 @@ function getExpiryDateTime(value, minutes = 20) {
 
 function buildAppDisplayName(lang, serviceCode) {
   const appMap = {
-    wa: lang === "ar" ? "ظˆط§طھط³ط§ط¨" : "WhatsApp",
-    tg: lang === "ar" ? "طھظٹظ„ظٹط¬ط±ط§ظ…" : "Telegram",
+    wa: lang === "ar" ? "واتساب" : "WhatsApp",
+    tg: lang === "ar" ? "تيليجرام" : "Telegram",
   };
   return appMap[serviceCode] || serviceCode;
 }
@@ -1508,7 +1615,7 @@ bot.on("callback_query", async (query) => {
 
       const [, activationId, number] = String(result).split(":");
       appStore.deductBalance(currentUser.userId, price);
-      const countryMeta = grizzlyCountries[countryId] || { name_ar: "ط¯ظˆظ„ط© ط£ط®ط±ظ‰", flag: "ًںŒچ" };
+      const countryMeta = grizzlyCountries[countryId] || { name_ar: "دولة أخرى", flag: "🌍" };
       const countryLabel = countryId === "random"
         ? t(lang, "virtualNumbers_country_random")
         : `${lang === "ar" ? countryMeta.name_ar : t(lang, `grizzly_country_${countryId}`) || countryMeta.name_ar} ${countryMeta.flag}`;
@@ -1591,7 +1698,7 @@ bot.on("callback_query", async (query) => {
 
       const [, newActivationId, number] = String(result).split(":");
       appStore.deductBalance(currentUser.userId, price);
-      const countryMeta = grizzlyCountries[countryId] || { name_ar: "ط¯ظˆظ„ط© ط£ط®ط±ظ‰", flag: "ًںŒچ" };
+      const countryMeta = grizzlyCountries[countryId] || { name_ar: "دولة أخرى", flag: "🌍" };
       const purchaseTx = appStore.addTransaction({
         type: "virtual_number_purchase",
         userId: currentUser.userId,
@@ -1713,7 +1820,7 @@ bot.on("callback_query", async (query) => {
     logBotError("bot.on.callback_query", error, { userId: query.from?.id, data: query.data });
     await safeTelegramCall("bot.on.callback_query.alert", () =>
       bot.answerCallbackQuery(query.id, {
-        text: "ط­ط¯ط« ط®ط·ط£ ط£ط«ظ†ط§ط، طھظ†ظپظٹط° ط§ظ„ط·ظ„ط¨.",
+        text: "حدث خطأ أثناء تنفيذ الطلب.",
         show_alert: true,
       })
     );
@@ -1770,7 +1877,7 @@ bot.on("message", async (msg) => {
   } catch (error) {
     logBotError("bot.on.message", error, { userId: msg.from?.id });
     await safeTelegramCall("bot.on.message.reply", () =>
-      bot.sendMessage(msg.chat.id, "ط­ط¯ط« ط®ط·ط£ ط£ط«ظ†ط§ط، ظ…ط¹ط§ظ„ط¬ط© ط§ظ„ط·ظ„ط¨.")
+      bot.sendMessage(msg.chat.id, "حدث خطأ أثناء معالجة الطلب.")
     );
   }
 });

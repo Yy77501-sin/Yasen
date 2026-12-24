@@ -73,27 +73,30 @@ function buildMainMenuText(user) {
   const lang = getUserLang(user);
   const name = escapeHtml(getDisplayName(user));
   const formattedBal = formatUserBalance(user);
+  const RLM = "\u200F";
 
   if (lang === "en") {
     return [
-      "• Main Menu 🏠",
-      `Welcome 💧 ${name} 💧`,
+      "💠 <b>𝐓 𝐨 𝐩 𝐒 𝐈 𝐌</b>",
+      "🏠 <b>Main Menu</b>",
+      `👋 Welcome, <b>${name}</b>`,
       "",
-      `• <code>${user.userId}</code> : 👤`,
-      `• <u>${formattedBal}</u> : 💰`,
+      `🆔 <b>ID:</b> <code>${user.userId}</code>`,
+      `💰 <b>Balance:</b> <u>${formattedBal}</u>`,
       "",
-      "♠ TopSIM | API ♠",
+      "♠ <b>TopSIM | API</b> ♠",
     ].join("\n");
   }
 
   return [
-    "• القائمة الرئيسية 🏠",
-    `أهلاً بك 💧 ${name} 💧`,
+    `${RLM}💠 <b>بوت 𝐓 𝐨 𝐩 𝐒 𝐈 𝐌</b>`,
+    `${RLM}🏠 <b>القائمة الرئيسية</b>`,
+    `${RLM}👋 <b>أهلاً بك:</b> ${name}`,
     "",
-    `• <code>${user.userId}</code> : 👤`,
-    `• <u>${formattedBal}</u> : 💰`,
+    `${RLM}🆔 <b>المعرف:</b> <code>${user.userId}</code>`,
+    `${RLM}💰 <b>الرصيد:</b> <u>${formattedBal}</u>`,
     "",
-    "♠ TopSIM | API ♠",
+    `${RLM}💠 <b>متجر TopSIM للخدمات الرقمية</b>`,
   ].join("\n");
 }
 

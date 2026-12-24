@@ -1,4 +1,5 @@
 const {
+  ADMIN_ID,
   ACTIVATIONS_CHANNEL_ID,
   OFFICIAL_CHANNEL_ID,
   INSTRUCTIONS_CHANNEL_ID,
@@ -7,26 +8,36 @@ const {
 const { escapeHtml } = require("../utils/formatters");
 const { safeTelegramCall } = require("./telegramSafe");
 
+function resolveChannelUrl(chatId, envUrl, fallbackUrl) {
+  const custom = String(envUrl || "").trim();
+  if (custom && /^https?:\/\//i.test(custom)) return custom;
+  const target = String(chatId || "").trim();
+  if (target.startsWith("@")) {
+    return `https://t.me/${target.slice(1)}`;
+  }
+  return fallbackUrl;
+}
+
 const REQUIRED_CHANNELS = [
   {
     key: "official",
     titleAr: "📢 القناة الرسمية (TopSIM)",
     titleEn: "📢 Official Channel (TopSIM)",
-    url: "https://t.me/TopSIMcom",
+    url: resolveChannelUrl(OFFICIAL_CHANNEL_ID, process.env.OFFICIAL_CHANNEL_URL, "https://t.me/TopSIMcom"),
     chatId: OFFICIAL_CHANNEL_ID || "@TopSIMcom",
   },
   {
     key: "activations",
     titleAr: "⚡️ قناة التفعيلات (TopSIM)",
     titleEn: "⚡️ Activations Channel (TopSIM)",
-    url: "https://t.me/TopSiMMM",
+    url: resolveChannelUrl(ACTIVATIONS_CHANNEL_ID, process.env.ACTIVATIONS_CHANNEL_URL, "https://t.me/TopSiMMM"),
     chatId: ACTIVATIONS_CHANNEL_ID || "@TopSiMMM",
   },
   {
     key: "instructions",
     titleAr: "📘 قناة التعليمات (TopSIM)",
     titleEn: "📘 Instructions Channel (TopSIM)",
-    url: "https://t.me/TOPSIMN",
+    url: resolveChannelUrl(INSTRUCTIONS_CHANNEL_ID, process.env.INSTRUCTIONS_CHANNEL_URL, "https://t.me/TOPSIMN"),
     chatId: INSTRUCTIONS_CHANNEL_ID || "@TOPSIMN",
   },
 ];
@@ -35,6 +46,7 @@ const REQUIRED_CHANNELS = [
 const VERIFIED_CACHE_TTL_MS = 60 * 1000;
 const verifiedCache = new Map();
 const channelWarnCooldown = new Map();
+const adminWarnCooldown = new Map();
 const publishedActivations = new Set();
 
 function maskPhoneNumber(rawPhone) {
@@ -60,6 +72,30 @@ function warnChannelOnce(key, message) {
   }
 }
 
+function notifyOwnerChannelIssue(bot, channel, rawErrorMsg) {
+  if (!ADMIN_ID || !bot || typeof bot.sendMessage !== "function") return;
+  const now = Date.now();
+  const key = `owner_${channel.key}`;
+  const prev = adminWarnCooldown.get(key) || 0;
+  if (now - prev < 30 * 60 * 1000) return;
+  adminWarnCooldown.set(key, now);
+
+  safeTelegramCall("channelService.ownerWarn", () =>
+    bot.sendMessage(
+      ADMIN_ID,
+      [
+        "⚠️ <b>تنبيه الاشتراك الإجباري (قناة غير مفحوصة)</b>",
+        "━━━━━━━━━━━━━━━━━━━",
+        `📢 <b>القناة:</b> ${escapeHtml(channel.titleAr)} (<code>${escapeHtml(channel.chatId)}</code>)`,
+        `❌ <b>السبب:</b> <code>${escapeHtml(rawErrorMsg)}</code>`,
+        "",
+        "💡 تأكد أن البوت مضاف <b>مشرفاً (Admin)</b> داخل هذه القناة بالتحديد حتى يتمكن من التحقق من اشتراك العملاء فيها!",
+      ].join("\n"),
+      { parse_mode: "HTML", disable_notification: true }
+    )
+  ).catch(() => {});
+}
+
 async function checkSingleChannel(bot, userId, channel) {
   try {
     const member = await bot.getChatMember(channel.chatId, userId);
@@ -73,7 +109,7 @@ async function checkSingleChannel(bot, userId, channel) {
     return { ok: false, channel, status };
   } catch (err) {
     const msg = String(err?.response?.body?.description || err?.message || "").toLowerCase();
-    // If bot is not yet added as admin or username inaccessible, do NOT permanently lock out users
+    // If bot is not yet added as admin or username inaccessible, warn owner & do NOT break UX
     if (
       msg.includes("chat not found") ||
       msg.includes("bot is not a member") ||
@@ -85,6 +121,7 @@ async function checkSingleChannel(bot, userId, channel) {
         channel.key,
         `Cannot verify membership in ${channel.chatId} (${msg}). Make sure the bot is promoted to Administrator in this channel.`
       );
+      notifyOwnerChannelIssue(bot, channel, msg);
       return { ok: true, channel, skipped: true };
     }
     // Fail-open on transient Telegram network glitch to keep UX snappy
@@ -96,16 +133,16 @@ async function checkSingleChannel(bot, userId, channel) {
 async function checkAllRequiredChannels(bot, userId, options = {}) {
   const uid = Number(userId);
   if (!Number.isFinite(uid) || uid <= 0) {
-    return { ok: true, missing: [] };
+    return { ok: true, missing: [], skipped: [] };
   }
   if (isAdminUser(uid)) {
-    return { ok: true, missing: [] };
+    return { ok: true, missing: [], skipped: [] };
   }
 
   if (!options.force) {
     const cachedAt = verifiedCache.get(uid);
     if (cachedAt && Date.now() - cachedAt < VERIFIED_CACHE_TTL_MS) {
-      return { ok: true, missing: [], cached: true };
+      return { ok: true, missing: [], skipped: [], cached: true };
     }
   }
 
@@ -113,6 +150,7 @@ async function checkAllRequiredChannels(bot, userId, options = {}) {
     REQUIRED_CHANNELS.map((ch) => checkSingleChannel(bot, uid, ch))
   );
   const missing = results.filter((r) => !r.ok).map((r) => r.channel);
+  const skipped = results.filter((r) => r.skipped).map((r) => r.channel);
 
   if (missing.length === 0) {
     verifiedCache.set(uid, Date.now());
@@ -120,36 +158,50 @@ async function checkAllRequiredChannels(bot, userId, options = {}) {
     verifiedCache.delete(uid);
   }
 
-  return { ok: missing.length === 0, missing };
+  return { ok: missing.length === 0, missing, skipped };
 }
 
 function buildForceJoinPayload(missingChannels, lang = "ar") {
   const isAr = lang === "ar";
-  const channels = missingChannels && missingChannels.length ? missingChannels : REQUIRED_CHANNELS;
+  const missingKeys = new Set((missingChannels || []).map((c) => c.key));
+  const showAll = REQUIRED_CHANNELS.length > 0;
+  const channelsToList = showAll ? REQUIRED_CHANNELS : (missingChannels || []);
+
   const text = isAr
     ? [
-        "<b>🔒 الاشتراك الإجباري في قنوات TopSIM</b>",
+        "\u200F<b>🔒 الاشتراك الإجباري في قنوات TopSIM (3 قنوات)</b>",
         "━━━━━━━━━━━━━━━━━━━━",
-        "للدخول واستخدام البوت، يرجى الانضمام أولاً إلى القنوات التالية:",
+        "\u200Fللدخول واستخدام البوت، يرجى الانضمام إلى جميع القنوات التالية:",
         "",
-        ...channels.map((ch, i) => `${i + 1}. <b>${escapeHtml(ch.titleAr)}</b>`),
+        ...channelsToList.map((ch, i) => {
+          const badge = missingKeys.size > 0 && !missingKeys.has(ch.key) ? "✅" : "🔒";
+          const handleTag = String(ch.chatId || "").startsWith("@") ? ` (${escapeHtml(ch.chatId)})` : "";
+          return `\u200F${i + 1}. ${badge} <b>${escapeHtml(ch.titleAr)}</b>${handleTag}`;
+        }),
         "",
         "━━━━━━━━━━━━━━━━━━━━",
-        "بعد الانضمام لجميع القنوات اضغط على زر <b>«✅ تحقق من الاشتراك»</b> بالأسفل للدخول فوراً.",
+        "\u200Fبعد الانضمام للقنوات الثلاث اضغط على زر <b>«✅ تحقق من الاشتراك»</b> بالأسفل للدخول فوراً.",
       ].join("\n")
     : [
-        "<b>🔒 Mandatory Subscription — TopSIM</b>",
+        "<b>🔒 Mandatory Subscription — TopSIM (3 Channels)</b>",
         "━━━━━━━━━━━━━━━━━━━━",
-        "Please join all required channels below to continue using the bot:",
+        "Please join all 3 required channels below to continue using the bot:",
         "",
-        ...channels.map((ch, i) => `${i + 1}. <b>${escapeHtml(ch.titleEn)}</b>`),
+        ...channelsToList.map((ch, i) => {
+          const badge = missingKeys.size > 0 && !missingKeys.has(ch.key) ? "✅" : "🔒";
+          const handleTag = String(ch.chatId || "").startsWith("@") ? ` (${escapeHtml(ch.chatId)})` : "";
+          return `${i + 1}. ${badge} <b>${escapeHtml(ch.titleEn)}</b>${handleTag}`;
+        }),
         "",
         "━━━━━━━━━━━━━━━━━━━━",
         "Tap <b>«✅ Verify Subscription»</b> below right after joining.",
       ].join("\n");
 
   const inline_keyboard = [
-    ...channels.map((ch) => [{ text: isAr ? ch.titleAr : ch.titleEn, url: ch.url }]),
+    ...channelsToList.map((ch) => {
+      const prefix = missingKeys.size > 0 && !missingKeys.has(ch.key) ? "✅ " : "";
+      return [{ text: `${prefix}${isAr ? ch.titleAr : ch.titleEn}`, url: ch.url }];
+    }),
     [
       {
         text: isAr ? "✅ تحقق من الاشتراك" : "✅ Verify Subscription",

@@ -12,7 +12,33 @@ const CRYPTO_PAY_TOKEN = process.env.CRYPTO_PAY_TOKEN || process.env.CRYPTO_BOT_
 const CRYPTOMUS_MERCHANT_ID = process.env.CRYPTOMUS_MERCHANT_ID || "";
 const CRYPTOMUS_API_KEY = process.env.CRYPTOMUS_API_KEY || "";
 const USD_TO_RUB_RATE = Number(process.env.USD_TO_RUB_RATE || 30);
-const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || "").trim();
+function resolveInitialPublicBaseUrl() {
+  const candidates = [
+    process.env.PUBLIC_BASE_URL,
+    process.env.RENDER_EXTERNAL_URL,
+    process.env.KEEP_ALIVE_URL,
+  ];
+  for (const raw of candidates) {
+    const clean = String(raw || "").trim().replace(/\/+$/, "");
+    if (clean && /^https?:\/\//i.test(clean)) {
+      return clean;
+    }
+  }
+  const webAppRaw = String(process.env.TELEGRAM_WEBAPP_URL || "").trim();
+  if (webAppRaw && /^https?:\/\//i.test(webAppRaw)) {
+    try {
+      return new URL(webAppRaw).origin;
+    } catch (_) {}
+  }
+  return "";
+}
+
+function getRuntimePublicBaseUrl() {
+  const observed = String(global.__TOPSIM_PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
+  return resolveInitialPublicBaseUrl() || observed;
+}
+
+const PUBLIC_BASE_URL = resolveInitialPublicBaseUrl();
 const TELEGRAM_WEBAPP_URL = String(process.env.TELEGRAM_WEBAPP_URL || "").trim();
 const SMS_WEBHOOK_TOKEN = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
 const JEEB_ACCOUNT_ID = String(process.env.JEEB_ACCOUNT_ID || "").trim();
@@ -70,6 +96,7 @@ module.exports = {
   CRYPTOMUS_API_KEY,
   USD_TO_RUB_RATE,
   PUBLIC_BASE_URL,
+  getRuntimePublicBaseUrl,
   TELEGRAM_WEBAPP_URL,
   SMS_WEBHOOK_TOKEN,
   JEEB_ACCOUNT_ID,
