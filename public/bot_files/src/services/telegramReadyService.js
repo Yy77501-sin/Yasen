@@ -4,8 +4,13 @@ const { getAllTgReadyProviders, getTgReadyProvider } = require("../constants/tgR
 const { logBotError } = require("./errorLogger");
 const { safeTelegramCall } = require("./telegramSafe");
 
-// Ruble to USD exchange rate for display and balance conversions
-const { RUB_PER_USD } = require("../utils/formatters");
+// Ruble to USD exchange rate and multi-currency formatting helpers
+const {
+  RUB_PER_USD,
+  getUserDisplayCurrency,
+  formatUsdInCurrency,
+  formatUserBalance,
+} = require("../utils/formatters");
 
 const READY_SERVICES = {
   tg: {
@@ -272,7 +277,7 @@ async function getReadyTelegramCountries(appStore = null, options = {}) {
 /**
  * Build the Inline Keyboard for Ready Numbers (Telegram or WhatsApp)
  */
-function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode = "tg") {
+function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode = "tg", displayCurrency = "USD") {
   const meta = getReadyServiceMeta(serviceCode);
   const keyboard = [];
 
@@ -280,16 +285,18 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
     const row = [];
     const c1 = countriesList[i];
     const stockTag1 = c1.isLive ? (c1.stock > 0 ? ` (${c1.stock})` : " (0)") : "";
+    const p1 = formatUsdInCurrency(c1.priceUsd, displayCurrency);
     row.push({
-      text: `${c1.flag}${c1.code}+${c1.dialCode} ¦ ${c1.priceUsd}$${stockTag1}`,
+      text: `${c1.flag}${c1.code}+${c1.dialCode} ¦ ${p1}${stockTag1}`,
       callback_data: `${meta.prefix}:country:${c1.id}:${page}`,
     });
 
     if (i + 1 < countriesList.length) {
       const c2 = countriesList[i + 1];
       const stockTag2 = c2.isLive ? (c2.stock > 0 ? ` (${c2.stock})` : " (0)") : "";
+      const p2 = formatUsdInCurrency(c2.priceUsd, displayCurrency);
       row.push({
-        text: `${c2.flag}${c2.code}+${c2.dialCode} ¦ ${c2.priceUsd}$${stockTag2}`,
+        text: `${c2.flag}${c2.code}+${c2.dialCode} ¦ ${p2}${stockTag2}`,
         callback_data: `${meta.prefix}:country:${c2.id}:${page}`,
       });
     }
@@ -375,7 +382,8 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
     `👇 <b>اختر الدولة التي تريد شراء ${meta.itemAr} لها:</b>`,
   ].join("\n");
 
-  const reply_markup = buildReadyKeyboard(slice, safePage, totalPages, meta.code);
+  const displayCurrency = getUserDisplayCurrency(user);
+  const reply_markup = buildReadyKeyboard(slice, safePage, totalPages, meta.code, displayCurrency);
 
   if (options.messageId) {
     try {
@@ -411,7 +419,9 @@ async function sendReadyCountryDetails(bot, chatId, user, countryId, page = 0, o
   const country = allCountries.find((c) => String(c.id) === String(countryId)) || allCountries[0];
 
   const userBal = Number(user.balance || 0);
-  const userBalUsd = (userBal / RUB_PER_USD).toFixed(2);
+  const displayCurrency = getUserDisplayCurrency(user);
+  const displayBal = formatUserBalance(user);
+  const displayPrice = formatUsdInCurrency(country.priceUsd, displayCurrency);
 
   const text = [
     `💠  <b>${meta.bannerAr}</b>  💠`,
@@ -419,11 +429,11 @@ async function sendReadyCountryDetails(bot, chatId, user, countryId, page = 0, o
     `━━━━━━━━━━━━━━━━━━━━`,
     `🌍 <b>الدولة:</b> ${country.flag} ${country.name_ar} (<code>+${country.dialCode}</code>)`,
     `📱 <b>الخدمة:</b> ${meta.appNameAr}`,
-    `💰 <b>السعر:</b> <code>${country.priceUsd}$</code> (أو <code>${country.priceRub} ₽</code>)`,
+    `💰 <b>السعر:</b> <code>${displayPrice}</code>${displayCurrency !== "USD" ? ` (<code>$${country.priceUsd}</code>)` : ""}`,
     `📦 <b>المخزون المتوفر:</b> ${country.stock} رقم متاح الآن`,
     `🛡️ <b>الضمان:</b> كود فوري وتلقائي 100% ⚡`,
     `━━━━━━━━━━━━━━━━━━━━`,
-    `💳 <b>رصيدك الحالي:</b> <code>${userBal} ₽</code> (<code>${userBalUsd}$</code>)`,
+    `💳 <b>رصيدك الحالي:</b> <code>${displayBal}</code>`,
     userBal < country.priceRub
       ? `\n⚠️ <i>رصيدك غير كافٍ، يرجى شحن حسابك أولاً لإتمام الشراء.</i>`
       : `\n✅ <i>سيتم خصم السعر من رصيدك فور الضغط على تأكيد الشراء.</i>`,
@@ -432,7 +442,7 @@ async function sendReadyCountryDetails(bot, chatId, user, countryId, page = 0, o
   const keyboard = [
     [
       {
-        text: `🛒 تأكيد شراء ${meta.itemAr} (${country.priceUsd}$)`,
+        text: `🛒 تأكيد شراء ${meta.itemAr} (${displayPrice})`,
         callback_data: `${meta.prefix}:buy:${country.id}:${page}`,
       },
     ],
@@ -497,7 +507,7 @@ async function handleReadyServiceSearch(bot, chatId, user, queryText, serviceCod
     `اختر الدولة للشراء مباشرة:`,
   ].join("\n");
 
-  const reply_markup = buildReadyKeyboard(filtered.slice(0, 20), 0, 1, meta.code);
+  const reply_markup = buildReadyKeyboard(filtered.slice(0, 20), 0, 1, meta.code, getUserDisplayCurrency(user));
   return await bot.sendMessage(chatId, text, {
     parse_mode: "HTML",
     reply_markup,
@@ -545,14 +555,18 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     : user;
   const currentBal = Number(currentUser.balance || 0);
 
+  const displayCurrency = getUserDisplayCurrency(currentUser);
+  const displayPrice = formatUsdInCurrency(country.priceUsd, displayCurrency);
+  const displayBal = formatUserBalance(currentUser);
+
   if (currentBal < country.priceRub) {
     return await bot.sendMessage(
       chatId,
       [
         `❌ <b>عذراً، رصيدك الحالي غير كافٍ!</b>`,
         `━━━━━━━━━━━━━━━━━━━━`,
-        `💰 سعر الرقم: <code>${country.priceUsd}$</code> (<code>${country.priceRub} ₽</code>)`,
-        `💳 رصيدك الحالي: <code>${currentBal} ₽</code>`,
+        `💰 سعر الرقم: <code>${displayPrice}</code>`,
+        `💳 رصيدك الحالي: <code>${displayBal}</code>`,
         `━━━━━━━━━━━━━━━━━━━━`,
         `يرجى شحن رصيدك لتتمكن من إتمام عملية الشراء بنجاح.`,
       ].join("\n"),
@@ -668,7 +682,7 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     `🌍 <b>الدولة:</b> ${country.flag} ${country.name_ar} (<code>+${country.dialCode}</code>)`,
     `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
     `🔑 <b>كود التفعيل:</b> ⏳ <b>في انتظار وصول الكود...</b>`,
-    `💰 <b>السعر:</b> <code>${country.priceUsd}$</code> (<code>${country.priceRub} ₽</code>)`,
+    `💰 <b>السعر:</b> <code>${displayPrice}</code>`,
     `⏱️ <b>الصلاحية:</b> 20 دقيقة`,
     `━━━━━━━━━━━━━━━━━━━━`,
     `💡 <i>قم بنسخ الرقم وأدخله في تطبيق ${meta.appShortAr} لطلب كود الـ SMS. الكود سيصلك هنا تلقائياً!</i>`,

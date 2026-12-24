@@ -12,13 +12,23 @@ const {
   getTransferMenuKeyboard,
   getTransferConfirmKeyboard,
   getSettingsMenuKeyboard,
+  getCurrencyMenuKeyboard,
   getChannelsKeyboard,
   getAdminPanelKeyboard,
   getServicesManagementKeyboard,
 } = require("../keyboards/mainMenuKeyboard");
 const { isAdminUser } = require("../config");
 const { getRecentErrors } = require("./errorLogger");
-const { escapeHtml, formatRuble, formatUsd, getUserUsdBalance, getDisplayName } = require("../utils/formatters");
+const {
+  escapeHtml,
+  formatRuble,
+  formatUsd,
+  getUserUsdBalance,
+  getUserDisplayCurrency,
+  getCurrencyMeta,
+  formatUserBalance,
+  getDisplayName,
+} = require("../utils/formatters");
 const { safeTelegramCall } = require("./telegramSafe");
 const { getUserLang, t } = require("../locales");
 const { getVipTier } = require("../utils/vip");
@@ -62,7 +72,7 @@ async function sendOrEditMessage(bot, chatId, text, replyMarkup, messageId, scop
 function buildMainMenuText(user) {
   const lang = getUserLang(user);
   const name = escapeHtml(getDisplayName(user));
-  const usdBalance = formatUsd(getUserUsdBalance(user));
+  const formattedBal = formatUserBalance(user);
 
   if (lang === "en") {
     return [
@@ -70,7 +80,7 @@ function buildMainMenuText(user) {
       `Welcome 💧 ${name} 💧`,
       "",
       `• <code>${user.userId}</code> : 👤`,
-      `• <u>$${usdBalance}</u> : 💰`,
+      `• <u>${formattedBal}</u> : 💰`,
       "",
       "♠ VaultX Pro | API ♠",
     ].join("\n");
@@ -81,7 +91,7 @@ function buildMainMenuText(user) {
     `أهلاً بك 💧 ${name} 💧`,
     "",
     `• <code>${user.userId}</code> : 👤`,
-    `• <u>$${usdBalance}</u> : 💰`,
+    `• <u>${formattedBal}</u> : 💰`,
     "",
     "♠ VaultX Pro | API ♠",
   ].join("\n");
@@ -173,6 +183,8 @@ function buildMoreText(lang) {
 function buildAccountText(user) {
   const lang = getUserLang(user);
   const username = user.username ? `@${escapeHtml(user.username)}` : (lang === "ar" ? "غير متوفر" : "Not set");
+  const curMeta = getCurrencyMeta(getUserDisplayCurrency(user));
+  const displayBal = formatUserBalance(user);
   const usdBalance = formatUsd(getUserUsdBalance(user));
 
   if (lang === "ar") {
@@ -182,10 +194,11 @@ function buildAccountText(user) {
         `👤 الاسم: ${escapeHtml(getDisplayName(user))}`,
         `🔖 المعرف: ${username}`,
         `🆔 الآيدي: <code>${user.userId}</code>`,
-        `💵 الرصيد بالدولار: <code>$${usdBalance}</code>`,
-        `💰 الرصيد بالروبل: <code>${formatRuble(user.balance)}</code> روبل`,
+        `💱 عملة العرض: ${curMeta.flag} <b>${curMeta.name_ar}</b>`,
+        `💰 رصيدك الحالي: <code>${displayBal}</code>`,
+        ...(curMeta.code !== "USD" ? [`💵 يعادل بالدولار: <code>$${usdBalance}</code>`] : []),
       ],
-      "⬇️ يرجى تحديد الخيار لإدارة حسابك ⬇️"
+      "⬇️ يمكنك تغيير العملة من الإعدادات في أي وقت ⬇️"
     );
   }
 
@@ -195,10 +208,11 @@ function buildAccountText(user) {
       `👤 Name: ${escapeHtml(getDisplayName(user))}`,
       `🔖 Username: ${username}`,
       `🆔 ID: <code>${user.userId}</code>`,
-      `💵 USD Balance: <code>$${usdBalance}</code>`,
-      `💰 RUB Balance: <code>${formatRuble(user.balance)}</code> RUB`,
+      `💱 Display Currency: ${curMeta.flag} <b>${curMeta.name_en}</b>`,
+      `💰 Balance: <code>${displayBal}</code>`,
+      ...(curMeta.code !== "USD" ? [`💵 USD Equivalent: <code>$${usdBalance}</code>`] : []),
     ],
-    "⬇️ Please choose an option to manage your account ⬇️"
+    "⬇️ You can change your currency anytime in Settings ⬇️"
   );
 }
 
@@ -309,8 +323,36 @@ function buildReferralStatsText(lang, payload) {
   );
 }
 
-function buildSettingsText(lang) {
-  return [`<b>${t(lang, "settings_title")}</b>`, "", t(lang, "settings_body")].join("\n");
+function buildSettingsText(lang, currentCurrency = "USD") {
+  const curMeta = getCurrencyMeta(currentCurrency);
+  const curLine = lang === "ar"
+    ? `💱 <b>العملة الحالية:</b> ${curMeta.flag} ${curMeta.name_ar}`
+    : `💱 <b>Current Currency:</b> ${curMeta.flag} ${curMeta.name_en}`;
+  return [`<b>${t(lang, "settings_title")}</b>`, "", curLine, "", t(lang, "settings_body")].join("\n");
+}
+
+function buildCurrencyText(lang, currentCurrency = "USD") {
+  const curMeta = getCurrencyMeta(currentCurrency);
+  if (lang === "en") {
+    return vaultCard(
+      "💱 Choose Display Currency",
+      [
+        `Current: ${curMeta.flag} <b>${curMeta.name_en}</b>`,
+        "",
+        "Select any of the 5 supported currencies below. All balances and prices will update instantly.",
+      ],
+      "Internal wallet security stays unchanged."
+    );
+  }
+  return vaultCard(
+    "💱 اختيار عملة البوت",
+    [
+      `العملة الحالية: ${curMeta.flag} <b>${curMeta.name_ar}</b>`,
+      "",
+      "اختر عملتك المفضلة من الخمس العملات بالأسفل ليظهر لك رصيدك وجميع الأسعار بها فوراً:",
+    ],
+    "يمكنك تغيير العملة في أي وقت من الإعدادات."
+  );
 }
 
 function buildChannelsText(lang) {
@@ -579,8 +621,16 @@ module.exports = {
     ),
   sendGiftCodePrompt: (bot, chatId, user, options = {}) =>
     sendOrEditMessage(bot, chatId, buildGiftPromptText(getUserLang(user)), getBackToAccountKeyboard(getUserLang(user)), options.messageId, "sendGiftCodePrompt"),
-  sendSettingsMenu: (bot, chatId, options = {}) =>
-    sendOrEditMessage(bot, chatId, buildSettingsText(options.lang || "ar"), getSettingsMenuKeyboard(options.lang || "ar"), options.messageId, "sendSettingsMenu"),
+  sendSettingsMenu: (bot, chatId, options = {}) => {
+    const lang = options.lang || "ar";
+    const cur = options.currentCurrency || "USD";
+    return sendOrEditMessage(bot, chatId, buildSettingsText(lang, cur), getSettingsMenuKeyboard(lang, cur), options.messageId, "sendSettingsMenu");
+  },
+  sendCurrencyMenu: (bot, chatId, options = {}) => {
+    const lang = options.lang || "ar";
+    const cur = options.currentCurrency || "USD";
+    return sendOrEditMessage(bot, chatId, buildCurrencyText(lang, cur), getCurrencyMenuKeyboard(lang, cur), options.messageId, "sendCurrencyMenu");
+  },
   sendChannelsMenu: (bot, chatId, options = {}) =>
     sendOrEditMessage(bot, chatId, buildChannelsText(options.lang || "ar"), getChannelsKeyboard(options.lang || "ar"), options.messageId, "sendChannelsMenu"),
   sendPublicStats: (bot, chatId, stats, options = {}) =>

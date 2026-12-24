@@ -6,7 +6,7 @@ services:
     autoDeploy: true
     buildCommand: npm ci
     startCommand: node src/index.js
-    healthCheckPath: /
+    healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
         value: 20

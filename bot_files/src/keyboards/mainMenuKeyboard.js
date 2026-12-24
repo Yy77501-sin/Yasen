@@ -177,13 +177,44 @@ function getBackToReferralKeyboard(lang = "ar") {
   };
 }
 
-function getSettingsMenuKeyboard(lang = "ar") {
+function getSettingsMenuKeyboard(lang = "ar", currentCurrency = "USD") {
+  const isAr = lang === "ar";
   return {
     inline_keyboard: [
+      [
+        {
+          text: isAr ? `💱 تغيير العملة (${currentCurrency})` : `💱 Currency (${currentCurrency})`,
+          callback_data: "menu:currency",
+        },
+      ],
       [{ text: t(lang, "settings_btn_change_language"), callback_data: "menu:change_language" }],
       [{ text: t(lang, "settings_btn_channels"), callback_data: "menu:channels" }],
       [{ text: t(lang, "settings_btn_stats"), callback_data: "menu:public_stats" }],
       [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
+    ],
+  };
+}
+
+function getCurrencyMenuKeyboard(lang = "ar", currentCurrency = "USD") {
+  const isAr = lang === "ar";
+  const cur = String(currentCurrency || "USD").toUpperCase();
+  const mark = (code, label) => (cur === code ? `✅ ${label}` : label);
+  return {
+    inline_keyboard: [
+      [
+        { text: mark("USD", isAr ? "🇺🇸 دولار أمريكي (USD)" : "🇺🇸 US Dollar (USD)"), callback_data: "currency:set:USD" },
+      ],
+      [
+        { text: mark("SAR", isAr ? "🇸🇦 ريال سعودي (SAR)" : "🇸🇦 Saudi Riyal (SAR)"), callback_data: "currency:set:SAR" },
+        { text: mark("YER", isAr ? "🇾🇪 ريال يمني (YER)" : "🇾🇪 Yemeni Rial (YER)"), callback_data: "currency:set:YER" },
+      ],
+      [
+        { text: mark("EGP", isAr ? "🇪🇬 جنيه مصري (EGP)" : "🇪🇬 Egyptian Pound (EGP)"), callback_data: "currency:set:EGP" },
+        { text: mark("RUB", isAr ? "🇷🇺 روبل روسي (RUB)" : "🇷🇺 Russian Ruble (RUB)"), callback_data: "currency:set:RUB" },
+      ],
+      [
+        { text: isAr ? "🔙 رجوع للإعدادات" : "🔙 Back to Settings", callback_data: "menu:settings" },
+      ],
     ],
   };
 }
@@ -259,6 +290,7 @@ module.exports = {
   getTransferMenuKeyboard,
   getTransferConfirmKeyboard,
   getSettingsMenuKeyboard,
+  getCurrencyMenuKeyboard,
   getChannelsKeyboard,
   getAdminPanelKeyboard,
   getServicesManagementKeyboard,

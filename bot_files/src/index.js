@@ -387,9 +387,29 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       const requestUrl = new URL(req.url || "/", "http://localhost");
       req.query = Object.fromEntries(requestUrl.searchParams.entries());
 
-      if (req.method === "GET" && requestUrl.pathname === "/") {
-        res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
-        res.end("I am alive");
+      const isReadMethod = req.method === "GET" || req.method === "HEAD";
+      if (isReadMethod && (requestUrl.pathname === "/" || requestUrl.pathname === "/ping")) {
+        res.writeHead(200, {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(req.method === "HEAD" ? undefined : "I am alive");
+        return;
+      }
+
+      if (isReadMethod && requestUrl.pathname === "/health") {
+        const payload = JSON.stringify({
+          ok: true,
+          status: "alive",
+          uptimeSec: Math.floor(process.uptime()),
+          polling: typeof bot.isPolling === "function" ? bot.isPolling() : true,
+          timestamp: new Date().toISOString(),
+        });
+        res.writeHead(200, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(req.method === "HEAD" ? undefined : payload);
         return;
       }
 
@@ -1655,6 +1675,24 @@ setInterval(async () => {
     console.warn("[heartbeat-ping] getMe ping warning:", pingErr?.message || pingErr);
   }
 }, 120000);
+
+// Optional self-ping to /health every 10 minutes (backup layer; external monitor like UptimeRobot/cron-job.org is still required on Render Free)
+const keepAliveTarget = String(process.env.KEEP_ALIVE_URL || process.env.RENDER_EXTERNAL_URL || PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
+if (keepAliveTarget && /^https?:\/\//i.test(keepAliveTarget)) {
+  const https = require("https");
+  const pingUrl = `${keepAliveTarget}/health`;
+  const pingClient = pingUrl.startsWith("https://") ? https : http;
+  setInterval(() => {
+    try {
+      const req = pingClient.get(pingUrl, { timeout: 10000 }, (res) => {
+        res.resume();
+      });
+      req.on("error", () => {});
+      req.on("timeout", () => req.destroy());
+    } catch (_) {}
+  }, 10 * 60 * 1000);
+  console.log(`[keep-alive] Self-ping enabled -> ${pingUrl} (every 10 min)`);
+}
 
 bot.onText(/\/app/, async (msg) => {
   try {

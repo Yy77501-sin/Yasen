@@ -302,6 +302,9 @@ class AppStore {
       usdBalance: Number(user.usdBalance || 0),
       totalDeposits: Number(user.totalDeposits || 0),
       currency: "RUB",
+      displayCurrency: ["USD", "SAR", "YER", "EGP", "RUB"].includes(String(user.displayCurrency || "").toUpperCase())
+        ? String(user.displayCurrency).toUpperCase()
+        : "USD",
       level: user.level || "Newbie",
       language: user.language || "ar",
       role: user.role || (Number(user.userId) === ADMIN_ID ? "admin" : "user"),
@@ -317,6 +320,13 @@ class AppStore {
       lastSeenAt: user.lastSeenAt || new Date().toISOString(),
       createdAt: user.createdAt || new Date().toISOString(),
     };
+  }
+
+  setUserDisplayCurrency(userId, currencyCode) {
+    const allowed = ["USD", "SAR", "YER", "EGP", "RUB"];
+    const nextCode = String(currencyCode || "USD").trim().toUpperCase();
+    const safeCode = allowed.includes(nextCode) ? nextCode : "USD";
+    return this.updateUser(userId, { displayCurrency: safeCode });
   }
 
   getUsers() {

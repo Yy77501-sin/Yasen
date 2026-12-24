@@ -15,6 +15,7 @@ const {
   sendReferralMenu,
   sendReferralStats,
   sendSettingsMenu,
+  sendCurrencyMenu,
   sendChannelsMenu,
   sendPublicStats,
   sendTransferHome,
@@ -1466,9 +1467,17 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         return true;
       }
 
-      case "menu:settings":
-        await sendSettingsMenu(bot, chatId, { messageId, lang: getUserLang(user) });
+      case "menu:settings": {
+        const cur = user?.displayCurrency || "USD";
+        await sendSettingsMenu(bot, chatId, { messageId, lang: getUserLang(user), currentCurrency: cur });
         return true;
+      }
+
+      case "menu:currency": {
+        const cur = user?.displayCurrency || "USD";
+        await sendCurrencyMenu(bot, chatId, { messageId, lang: getUserLang(user), currentCurrency: cur });
+        return true;
+      }
 
       case "menu:channels":
         await sendChannelsMenu(bot, chatId, { messageId, lang: getUserLang(user) });
@@ -1481,6 +1490,28 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
       case "menu:change_language":
         await sendLanguageMenu(bot, chatId, messageId);
         return true;
+
+      case "currency:set:USD":
+      case "currency:set:SAR":
+      case "currency:set:YER":
+      case "currency:set:EGP":
+      case "currency:set:RUB": {
+        const code = query.data.split(":")[2];
+        const updated = appStore.setUserDisplayCurrency(user.userId, code) || { ...user, displayCurrency: code };
+        const lang = getUserLang(updated);
+        const { getCurrencyMeta } = require("../utils/formatters");
+        const meta = getCurrencyMeta(code);
+        await safeTelegramCall("currency.set.alert", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: lang === "ar"
+              ? `✅ تم تغيير العملة إلى ${meta.flag} ${meta.name_ar}`
+              : `✅ Currency changed to ${meta.flag} ${meta.name_en}`,
+            show_alert: false,
+          })
+        );
+        await sendCurrencyMenu(bot, chatId, { messageId, lang, currentCurrency: code });
+        return true;
+      }
 
       case "action:transfer_balance":
         clearUserState(user.userId);
