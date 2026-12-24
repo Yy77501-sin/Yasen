@@ -708,9 +708,17 @@ function buildJeebIncomingLogMenu(appStore) {
     lines.push("لم يصل أي إشعار تحويل من MacroDroid حتى الآن.");
   } else {
     list.forEach((rec, idx) => {
-      const st = rec.claimed ? `✅ نُفذت للعميل ${rec.claimedByUserId || ""}` : "🟡 بانتظار إرسال العميل للرقم";
+      const phoneLabel = rec.senderPhoneNormalized || rec.senderPhone || rec.claimedTxId || "";
+      const refLabel = phoneLabel
+        ? `رقم المرسل: <code>${escapeHtml(phoneLabel)}</code>`
+        : rec.hasTxId && rec.txId
+          ? `مرجع: <code>${escapeHtml(rec.txId)}</code>`
+          : "<i>بدون رقم مرسل بالإشعار</i>";
+      const st = rec.claimed
+        ? `✅ شُحنت تلقائياً للعميل <code>${rec.claimedByUserId || ""}</code>`
+        : "🟡 بانتظار تأكيد العميل (سيُشحن تلقائياً فور إدخال رقم جواله والمبلغ)";
       lines.push(
-        `${idx + 1}. <code>${escapeHtml(rec.txId)}</code> — <b>${escapeHtml(rec.amountLocal)} ${escapeHtml(rec.currency)}</b>\n    ${st}`
+        `${idx + 1}. <b>${escapeHtml(rec.amountLocal)} ${escapeHtml(rec.currency)}</b> (${refLabel})\n    ${st}`
       );
     });
   }
@@ -733,23 +741,24 @@ function buildMacroDroidGuideText() {
     "📋 <b>دليل ربط تطبيق MacroDroid بمحفظة جيب (100% تلقائي)</b>",
     LINE,
     "1️⃣ <b>في Render (متغيرات البيئة Environment):</b>",
-    "• أضف <code>SMS_WEBHOOK_TOKEN</code> وضع فيه كلمة سر قوية من اختيارك (مثال: حروف وأرقام طويلة).",
+    "• أضف <code>SMS_WEBHOOK_TOKEN</code> وضع فيه كلمة سر قوية من اختيارك.",
     "• أضف <code>JEEB_ACCOUNT_ID</code> وضع فيه رقم/كود محفظتك في جيب.",
     "",
     "2️⃣ <b>في تطبيق MacroDroid (إنشاء ماكرو جديد):</b>",
-    "• <b>المشغّل (Trigger):</b>",
-    "   - <i>Notification Received</i> (اختر تطبيق <b>جيب / Jaib</b>)",
+    "• <b>المشغّل (Trigger):</b> اختر <b>واحداً فقط</b> حتى لا يتكرر الإشعار:",
+    "   - <i>Notification Received</i> (تطبيق <b>جيب / Jaib</b>)",
     "   - أو <i>SMS Received</i> (لرسائل جيب النصية).",
+    "<i>(ملاحظة: البوت يستخرج المبلغ + رقم جوال المرسل تلقائياً من رسالة جيب ويطابقهما مع إدخال العميل في النموذج ✅)</i>",
     "",
     "• <b>الإجراء (Action ← HTTP Request):</b>",
     `   - <b>Method:</b> <code>POST</code>`,
     `   - <b>URL:</b> <code>${escapeHtml(url)}</code>`,
     "   - <b>Content-Type:</b> <code>application/json</code>",
-    "   - <b>Headers:</b> أضف هيدر باسم <code>X-Webhook-Token</code> وقيمته نفس <code>SMS_WEBHOOK_TOKEN</code>",
+    "   - <b>Headers:</b> <code>X-Webhook-Token</code> = قيمة <code>SMS_WEBHOOK_TOKEN</code>",
     "   - <b>Body (JSON):</b>",
     "<code>{\n  \"method\": \"jeeb\",\n  \"sender\": \"{sms_number}\",\n  \"title\": \"{not_title}\",\n  \"text\": \"{notification} {sms_body}\"\n}</code>",
     "",
-    "3️⃣ بعد الحفظ، اضغط زر <b>«🧪 اختبار قراءة رسالة جيب»</b> وأرسل نسخة من رسالة جيب للتأكد أن البوت يستخرج المبلغ ورقم العملية بدقة.",
+    "3️⃣ بعد الحفظ، اضغط زر <b>«🧪 اختبار قراءة رسالة جيب»</b> وألصق نسخة من إشعار جيب للتأكد من استخراج المبلغ ورقم المرسل بدقة.",
   ].join("\n");
 
   return {

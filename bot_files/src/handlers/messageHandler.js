@@ -667,9 +667,9 @@ async function handleAdminState(bot, msg, appStore) {
         ? `🚫 <b>تم تجاهل هذه الرسالة تلقائياً (حماية من الحوالات الصادرة أو رموز التحقق):</b>\n• السبب: <code>${escapeHtml(parsed.reason)}</code>`
         : [
             "🧪 <b>نتيجة قراءة إشعار جيب:</b>",
-            `• الحالة: ${parsed.ok ? "✅ <b>ناجحة وجاهزة للدفع التلقائي</b>" : "⚠️ <b>ناقصة</b> (" + escapeHtml(parsed.reason) + ")"}`,
-            `• رقم العملية المستخرج: <code>${escapeHtml(parsed.txId || "غير موجود")}</code>`,
-            `• المبلغ المستخرج: <code>${parsed.amountLocal || 0} ${escapeHtml(parsed.currency || "YER")}</code>`,
+            `• الحالة: ${parsed.ok ? "✅ <b>ناجحة وجاهزة للشحن التلقائي الفوري!</b>" : "⚠️ <b>ناقصة</b> (" + escapeHtml(parsed.reason) + ")"}`,
+            `• المبلغ المستخرج: <b><code>${parsed.amountLocal || 0} ${escapeHtml(parsed.currency || "YER")}</code></b>`,
+            `• رقم المرسل / الرقم البديل: ${parsed.hasSenderPhone ? `<b><code>${escapeHtml(parsed.senderPhoneNormalized)}</code></b> ✅` : "🔴 <i>لم يتم العثور على رقم الجوال أو البديل بالإشعار</i>"}`,
           ].join("\n");
       await safeSendHtmlOrText(bot, msg.chat.id, resultText, "تم اختبار قراءة الرسالة.", {
         reply_markup: { inline_keyboard: [[{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }]] },
@@ -1527,30 +1527,35 @@ async function handleTextMessage(bot, msg, appStore) {
       if (tokens.length === 1) {
         txId = tokens[0];
       } else if (tokens.length >= 2) {
-        const firstIsPureSmallNum = /^\d+(?:\.\d{1,2})?$/.test(tokens[0]) && Number(tokens[0]) > 0 && tokens[0].length <= 6;
-        const secondIsPureSmallNum = /^\d+(?:\.\d{1,2})?$/.test(tokens[1]) && Number(tokens[1]) > 0 && tokens[1].length <= 6;
-        if (tokens[0].length >= 6 && secondIsPureSmallNum) {
-          txId = tokens[0];
+        const cleanTok = (t) => t.replace(/^\+?967/, "");
+        const looksLikeYemeniPhone = (t) => /^(?:00?967|967|0)?7[01378]\d{7}$/.test(t.replace(/[^\d]/g, ""));
+        if (looksLikeYemeniPhone(tokens[0])) {
+          txId = cleanTok(tokens[0]);
           amountLocal = Number(tokens[1]);
-        } else if (firstIsPureSmallNum && tokens[1].length >= 4) {
+        } else if (looksLikeYemeniPhone(tokens[1])) {
           amountLocal = Number(tokens[0]);
-          txId = tokens[1];
+          txId = cleanTok(tokens[1]);
         } else {
-          txId = tokens[0];
-          const numCandidate = Number(tokens[1]);
-          if (Number.isFinite(numCandidate) && numCandidate > 0) {
-            amountLocal = numCandidate;
+          // Alternative number + amount: pick longer token or second token smartly
+          const t0Num = Number(tokens[0]);
+          const t1Num = Number(tokens[1]);
+          if (Number.isFinite(t0Num) && t0Num > 0 && tokens[1].length >= 4 && tokens[0].length <= tokens[1].length) {
+            amountLocal = t0Num;
+            txId = tokens[1];
+          } else {
+            txId = tokens[0];
+            amountLocal = Number.isFinite(t1Num) && t1Num > 0 ? t1Num : 0;
           }
         }
       }
 
-      if (!txId || txId.length < 4) {
+      if (!txId || txId.length < 4 || !Number.isFinite(amountLocal) || amountLocal <= 0) {
         await safeTelegramCall("jeeb.invalidTx", () =>
           bot.sendMessage(
             msg.chat.id,
             lang === "ar"
-              ? "❌ أرسل <b>رقم العملية</b> بشكل صحيح (4 خانات فأكثر)، مثال: <code>12345678</code>"
-              : "❌ Send a valid <b>Transaction ID</b> (4+ chars), e.g. <code>12345678</code>",
+              ? "❌ أرسل <b>رقم جوالك المرسل (أو البديل) والمبلغ معاً</b> في رسالة واحدة، مثال:\n<code>775060652 200</code>"
+              : "❌ Send both your <b>Sender Phone / Alt Number and Amount</b> separated by a space, e.g.:\n<code>775060652 200</code>",
             { parse_mode: "HTML" }
           )
         );
@@ -1559,7 +1564,7 @@ async function handleTextMessage(bot, msg, appStore) {
 
       const cfg = getGatewayMethodConfig("jeeb", appStore);
       const minYer = Number(cfg?.min_local || 200);
-      if (amountLocal > 0 && amountLocal < minYer) {
+      if (amountLocal < minYer) {
         await safeTelegramCall("jeeb.minYer", () =>
           bot.sendMessage(
             msg.chat.id,
@@ -1581,17 +1586,25 @@ async function handleTextMessage(bot, msg, appStore) {
       });
 
       if (!res.ok) {
-        let errText = lang === "ar" ? "❌ تعذر تسجيل العملية." : "❌ Could not process payment.";
-        if (res.error === "already_paid") {
+        let errText = lang === "ar" ? "❌ تعذر تسجيل الطلب." : "❌ Could not process payment.";
+        if (res.error === "invalid_input") {
+          errText = lang === "ar"
+            ? "❌ تأكد من كتابة رقم الجوال (أو البديل) والمبلغ بشكل صحيح، مثال: <code>775060652 200</code>"
+            : "❌ Invalid phone/alt number or amount.";
+        } else if (res.error === "already_pending" || res.error === "user_has_active_pending") {
           clearUserState(msg.from.id);
-          errText = lang === "ar" ? "⚠️ رقم العملية هذا تم استخدامه وشحن رصيده مسبقاً." : "⚠️ This Transaction ID was already used.";
-        } else if (res.error === "already_pending") {
+          errText = lang === "ar"
+            ? "⏳ لديك طلب شحن قيد انتظار إشعار محفظة جيب بالفعل. سيتم شحنه تلقائياً فور مطابقة الإشعار."
+            : "⏳ You already have a pending transfer awaiting confirmation.";
+        } else if (res.error === "rate_limited") {
           clearUserState(msg.from.id);
-          errText = lang === "ar" ? "⏳ هذا الرقم مسجل بالفعل وقيد انتظار إشعار محفظة جيب." : "⏳ This Transaction ID is already pending confirmation.";
+          errText = lang === "ar"
+            ? "⏳ تم تجاوز الحد المسموح لمحاولات التحقق. يرجى المحاولة بعد 20 دقيقة."
+            : "⏳ Too many failed attempts. Please try again in 20 minutes.";
         } else if (res.error === "amount_mismatch") {
           errText = lang === "ar"
-            ? `⚠️ الإشعار المسجل لدينا لهذا الرقم بمبلغ <code>${res.receivedAmount} ${res.currency}</code>. أرسل رقم العملية فقط أو المبلغ المطابق.`
-            : `⚠️ Received transfer for this ID is <code>${res.receivedAmount} ${res.currency}</code>. Send the Transaction ID alone or matching amount.`;
+            ? `⚠️ المبلغ غير مطابق (${res.receivedAmount} ${res.currency}).`
+            : `⚠️ Amount mismatch (${res.receivedAmount} ${res.currency}).`;
         }
         await safeTelegramCall("jeeb.err", () => bot.sendMessage(msg.chat.id, errText, { parse_mode: "HTML" }));
         return;
@@ -1604,30 +1617,21 @@ async function handleTextMessage(bot, msg, appStore) {
             msg.chat.id,
             lang === "ar"
               ? [
-                  "⏳ <b>تم استلام رقم العملية بنجاح!</b>",
-                  `🧾 رقم العملية: <code>${escapeHtml(txId)}</code>`,
+                  "⏳ <b>تم استلام بيانات التحويل بنجاح!</b>",
+                  `📱 رقم الجوال / البديل: <code>${escapeHtml(res.senderPhone || txId)}</code>`,
+                  `💵 المبلغ: <code>${amountLocal} YER</code>`,
                   "",
-                  "✅ سيتم إضافة الرصيد لحسابك <b>تلقائياً</b> فور قراءة إشعار التحويل من محفظة جيب.",
+                  "✅ سيتم إضافة الرصيد لحسابك <b>تلقائياً</b> فور وصول إشعار التحويل من محفظة جيب (بدون انتظار موافقة).",
                 ].join("\n")
               : [
-                  "⏳ <b>Transaction ID Received!</b>",
-                  `🧾 Reference: <code>${escapeHtml(txId)}</code>`,
+                  "⏳ <b>Transfer Details Received!</b>",
+                  `📱 Sender Phone / Alt: <code>${escapeHtml(res.senderPhone || txId)}</code>`,
+                  `💵 Amount: <code>${amountLocal} YER</code>`,
                   "",
                   "✅ Balance will be credited <b>automatically</b> as soon as the Jaib notification arrives.",
                 ].join("\n"),
             { parse_mode: "HTML" }
           )
-        );
-        await notifyAdmin(
-          bot,
-          [
-            "📲 <b>طلب شحن جيب بانتظار الإشعار</b>",
-            `👤 العميل: <code>${msg.from.id}</code>`,
-            `🧾 رقم العملية: <code>${escapeHtml(txId)}</code>`,
-            amountLocal > 0 ? `💵 المبلغ المصرح به: <code>${amountLocal} YER</code>` : null,
-          ]
-            .filter(Boolean)
-            .join("\n")
         );
       }
       return;

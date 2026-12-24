@@ -569,9 +569,69 @@ class AppStore {
     if (!m || !tx) return null;
     const list = this.getReceivedGatewayPayments(m);
     for (let i = list.length - 1; i >= 0; i -= 1) {
-      if (String(list[i].normalizedTxId || "").toLowerCase() === tx) {
-        return list[i];
+      const rec = list[i];
+      if (
+        String(rec.normalizedTxId || "").toLowerCase() === tx ||
+        String(rec.claimedTxId || "").toLowerCase() === tx
+      ) {
+        return rec;
       }
+    }
+    return null;
+  }
+
+  findUnclaimedGatewayPaymentBySenderAndAmount(method, normalizedSenderPhone, amountLocal, options = {}) {
+    const m = String(method || "").trim().toLowerCase();
+    const targetSender = String(normalizedSenderPhone || "").trim().toLowerCase();
+    const targetAmt = Number(amountLocal || 0);
+    if (!m || !targetSender || !Number.isFinite(targetAmt) || targetAmt <= 0) return null;
+
+    const targetCurr = options.currency ? String(options.currency).trim().toUpperCase() : "";
+    const maxAgeMs = Math.max(60 * 1000, Number(options.maxAgeMs || 120 * 60 * 1000));
+    const nowMs = Date.now();
+    const list = this.getReceivedGatewayPayments(m);
+
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const rec = list[i];
+      if (!rec || rec.claimed) continue;
+      if (targetCurr && String(rec.currency || "").toUpperCase() !== targetCurr) continue;
+
+      const recSender = String(rec.senderPhoneNormalized || rec.senderPhone || "").trim().toLowerCase();
+      if (!recSender || recSender !== targetSender) continue;
+
+      const recAmt = Number(rec.amountLocal || 0);
+      if (!Number.isFinite(recAmt) || Math.abs(recAmt - targetAmt) > 0.01) continue;
+
+      const receivedMs = Date.parse(rec.receivedAt || "");
+      if (Number.isFinite(receivedMs) && nowMs - receivedMs > maxAgeMs) continue;
+
+      return rec;
+    }
+    return null;
+  }
+
+  findUnclaimedGatewayPaymentByAmount(method, amountLocal, options = {}) {
+    const m = String(method || "").trim().toLowerCase();
+    const targetAmt = Number(amountLocal || 0);
+    if (!m || !Number.isFinite(targetAmt) || targetAmt <= 0) return null;
+
+    const targetCurr = options.currency ? String(options.currency).trim().toUpperCase() : "";
+    const maxAgeMs = Math.max(60 * 1000, Number(options.maxAgeMs || 45 * 60 * 1000));
+    const nowMs = Date.now();
+    const list = this.getReceivedGatewayPayments(m);
+
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const rec = list[i];
+      if (!rec || rec.claimed) continue;
+      if (targetCurr && String(rec.currency || "").toUpperCase() !== targetCurr) continue;
+
+      const recAmt = Number(rec.amountLocal || 0);
+      if (!Number.isFinite(recAmt) || Math.abs(recAmt - targetAmt) > 0.01) continue;
+
+      const receivedMs = Date.parse(rec.receivedAt || "");
+      if (Number.isFinite(receivedMs) && nowMs - receivedMs > maxAgeMs) continue;
+
+      return rec;
     }
     return null;
   }
@@ -581,27 +641,63 @@ class AppStore {
       this.config.receivedGatewayPayments = [];
     }
     const method = String(entry.method || "").trim().toLowerCase();
+    const hasTxId = Boolean(entry.hasTxId && String(entry.normalizedTxId || "").trim());
     const normalizedTxId = String(entry.normalizedTxId || "").trim().toLowerCase();
-    if (!method || !normalizedTxId) {
+    const senderPhone = String(entry.senderPhone || "").trim();
+    const senderPhoneNormalized = String(entry.senderPhoneNormalized || "").trim().toLowerCase();
+    const amountLocal = Number(entry.amountLocal || 0);
+    const currency = String(entry.currency || "YER").toUpperCase();
+    const rawPreview = String(entry.rawPreview || "").slice(0, 260);
+    if (!method || (!normalizedTxId && !senderPhoneNormalized && amountLocal <= 0)) {
       return { record: null, isDuplicate: false };
     }
-    const existing = this.findReceivedGatewayPayment(method, normalizedTxId);
-    if (existing) {
-      return { record: existing, isDuplicate: true };
+
+    if (hasTxId && normalizedTxId) {
+      const existing = this.findReceivedGatewayPayment(method, normalizedTxId);
+      if (existing) {
+        return { record: existing, isDuplicate: true };
+      }
+    } else {
+      // Prevent MacroDroid firing twice for the exact same SMS+Notification text within 30 seconds
+      const nowMs = Date.now();
+      const recentList = this.getReceivedGatewayPayments(method);
+      const compactPreview = rawPreview.replace(/\s+/g, " ").trim();
+      for (let i = recentList.length - 1; i >= 0; i -= 1) {
+        const prev = recentList[i];
+        const prevMs = Date.parse(prev.receivedAt || "");
+        if (!Number.isFinite(prevMs) || nowMs - prevMs > 30 * 1000) break;
+        const prevPreview = String(prev.rawPreview || "").replace(/\s+/g, " ").trim();
+        if (
+          !prev.hasTxId &&
+          Math.abs(Number(prev.amountLocal || 0) - amountLocal) <= 0.01 &&
+          String(prev.currency || "").toUpperCase() === currency &&
+          String(prev.senderPhoneNormalized || "").toLowerCase() === senderPhoneNormalized &&
+          compactPreview &&
+          prevPreview === compactPreview
+        ) {
+          return { record: prev, isDuplicate: true };
+        }
+      }
     }
 
+    const recordId = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
     const record = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      id: recordId,
       method,
-      txId: String(entry.txId || normalizedTxId),
-      normalizedTxId,
-      amountLocal: Number(entry.amountLocal || 0),
-      currency: String(entry.currency || "YER").toUpperCase(),
+      hasTxId,
+      txId: hasTxId ? String(entry.txId || normalizedTxId) : "",
+      normalizedTxId: hasTxId ? normalizedTxId : `amt_${recordId}`,
+      hasSenderPhone: Boolean(senderPhoneNormalized),
+      senderPhone,
+      senderPhoneNormalized,
+      amountLocal,
+      currency,
       sender: String(entry.sender || "").slice(0, 120),
-      rawPreview: String(entry.rawPreview || "").slice(0, 260),
+      rawPreview,
       source: String(entry.source || "macrodroid"),
       claimed: Boolean(entry.claimed),
       claimedByUserId: entry.claimedByUserId ? Number(entry.claimedByUserId) : null,
+      claimedTxId: entry.claimedTxId ? String(entry.claimedTxId).trim().toLowerCase() : null,
       claimedTxRecordId: entry.claimedTxRecordId ? String(entry.claimedTxRecordId) : null,
       receivedAt: new Date().toISOString(),
       claimedAt: entry.claimed ? new Date().toISOString() : null,
@@ -615,13 +711,16 @@ class AppStore {
     return { record, isDuplicate: false };
   }
 
-  markReceivedGatewayPaymentClaimed(recordId, userId, txRecordId = null) {
+  markReceivedGatewayPaymentClaimed(recordId, userId, txRecordId = null, claimedTxId = null) {
     const list = Array.isArray(this.config?.receivedGatewayPayments) ? this.config.receivedGatewayPayments : [];
     const target = list.find((r) => String(r.id) === String(recordId));
     if (!target) return null;
     target.claimed = true;
     target.claimedByUserId = Number(userId || 0) || null;
     target.claimedTxRecordId = txRecordId ? String(txRecordId) : null;
+    if (claimedTxId) {
+      target.claimedTxId = String(claimedTxId).trim().toLowerCase();
+    }
     target.claimedAt = new Date().toISOString();
     this.persistAll();
     return target;

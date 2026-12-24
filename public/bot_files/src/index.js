@@ -79,12 +79,16 @@ const {
   handleAppCommand,
 } = require("./services/commandService");
 const {
+  normalizeMethod,
+  submitGatewayTopupRequest,
   handleGatewayWebAppData,
   processSmsWebhook,
   isSmsWebhookAuthorized,
+  validateTelegramWebAppInitData,
   renderGatewayWebAppPage,
   startBinanceEmailWatcher,
 } = require("./services/topupVerificationService");
+const { getGatewayMethodConfig } = require("./services/topupService");
 const { handleVaultXWebAppData } = require("./services/webAppBridgeService");
 const {
   renderVaultXWebAppPage,
@@ -419,6 +423,122 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       }
       if (req.method === "GET" && requestUrl.pathname === "/webapp/app") {
         renderVaultXWebAppPage(req, res, appStore);
+        return;
+      }
+      if (req.method === "POST" && requestUrl.pathname === "/webapp/gateway-topup") {
+        try {
+          const payload = await readJsonBody(req);
+          const initCheck = validateTelegramWebAppInitData(payload?.initData, BOT_TOKEN);
+          if (!initCheck.ok) {
+            res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({
+              ok: false,
+              error: initCheck.reason || "unauthorized",
+              message: "يرجى فتح نموذج الدفع من داخل تيليجرام.",
+            }));
+            return;
+          }
+
+          const verifiedUserId = Number(initCheck.user.id);
+          appStore.getOrCreateUser(initCheck.user);
+          const method = normalizeMethod(payload?.method);
+          const isJeeb = method === "jeeb";
+          const txId = String(payload?.sender_phone || payload?.phone || payload?.tx_id || payload?.txId || "").trim();
+          const rawAmt = String(payload?.amount_local || payload?.amount || 0)
+            .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+            .replace(/,/g, ".");
+          const amountLocal = Number(rawAmt);
+
+          if (!method || !txId || !Number.isFinite(amountLocal) || amountLocal <= 0) {
+            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({
+              ok: false,
+              error: "invalid_input",
+              message: isJeeb
+                ? "أدخل المبلغ ورقم جوالك المرسل (أو الرقم البديل) بشكل صحيح."
+                : "أدخل المبلغ ورقم العملية بشكل صحيح.",
+            }));
+            return;
+          }
+
+          const cfg = getGatewayMethodConfig(method, appStore);
+          const minLocal = Number(cfg?.min_local || 0);
+          if (isJeeb && minLocal > 0 && amountLocal < minLocal) {
+            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({
+              ok: false,
+              error: "below_minimum",
+              message: `الحد الأدنى للشحن عبر جيب هو ${minLocal} ر.ي`,
+            }));
+            return;
+          }
+
+          const result = await submitGatewayTopupRequest(bot, appStore, {
+            userId: verifiedUserId,
+            method,
+            txId,
+            amountLocal,
+            source: "webapp_api",
+          });
+
+          if (!result.ok) {
+            const errorMessages = {
+              invalid_input: isJeeb
+                ? "رقم الجوال أو الرقم البديل غير صالح (أدخل 4 أرقام فأكثر بشكل صحيح)."
+                : "رقم العملية غير صالح (أدخل 4 خانات فأكثر).",
+              already_paid: "⚠️ رقم العملية هذا تم استخدامه وشحنه مسبقاً.",
+              already_pending: "⏳ تم استلام هذا الطلب مسبقاً وهو قيد انتظار إشعار محفظة جيب.",
+              user_has_active_pending: "⏳ لديك طلب شحن معلق بالفعل؛ يرجى الانتظار قليلاً لوصول الإشعار.",
+              rate_limited: "⏳ تم تجاوز الحد المسموح لمحاولات التأكيد، حاول بعد 20 دقيقة.",
+              amount_mismatch: `⚠️ المبلغ المدخل لا يطابق الإشعار المسجل (${result.receivedAmount || ""} ${result.currency || ""}).`,
+              invalid_rate: "تعذر احتساب قيمة التحويل.",
+            };
+            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({
+              ok: false,
+              error: result.error,
+              message: errorMessages[result.error] || "تعذر معالجة طلب الدفع.",
+            }));
+            return;
+          }
+
+          if (!result.instant) {
+            await safeTelegramCall("webapp.gatewayTopup.pendingChat", () =>
+              bot.sendMessage(
+                verifiedUserId,
+                [
+                  "⏳ <b>تم استلام بيانات التحويل بنجاح!</b>",
+                  `${isJeeb ? "📱 <b>رقم الجوال / البديل:</b>" : "🧾 <b>رقم العملية:</b>"} <code>${String(result.txId || txId).replace(/[<>&]/g, "")}</code>`,
+                  `💵 <b>المبلغ:</b> <code>${amountLocal} ${isJeeb ? "YER" : ""}</code>`,
+                  "",
+                  "✅ سيتم شحن رصيدك <b>تلقائياً</b> فور وصول إشعار الدفع من محفظة جيب (بدون انتظار موافقة).",
+                ].join("\n"),
+                { parse_mode: "HTML" }
+              )
+            );
+          }
+
+          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({
+            ok: true,
+            instant: Boolean(result.instant),
+            matched: Boolean(result.matched),
+            txId: result.txId || txId,
+            usdAdded: result.usdAdded || 0,
+            newBalanceUsd: result.newBalanceUsd || null,
+            message: result.instant
+              ? `✅ تم تأكيد الدفع وشحن $${Number(result.usdAdded || 0).toFixed(2)} إلى رصيدك تلقائياً!`
+              : "✅ تم استلام بيانات الدفع! سيتم شحن رصيدك تلقائياً فور وصول إشعار التحويل.",
+          }));
+        } catch (error) {
+          logBotError("http.webapp.gateway_topup", error);
+          res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({
+            ok: false,
+            error: "server_error",
+            message: "حدث خطأ غير متوقع أثناء معالجة الدفع.",
+          }));
+        }
         return;
       }
       if (req.method === "GET" && requestUrl.pathname === "/webapp/profile") {

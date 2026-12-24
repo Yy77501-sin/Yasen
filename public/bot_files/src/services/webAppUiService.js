@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { getGatewayMethodConfig } = require("./topupService");
+const { RUB_PER_USD, getUserUsdBalance } = require("../utils/formatters");
 
 const TEMPLATE_PATH = path.resolve(__dirname, "..", "webapp", "vaultx-app.html");
 
@@ -27,7 +28,7 @@ function buildWebAppUserSnapshot(user) {
     firstName: normalized.firstName || "User",
     username: normalized.username || "",
     balanceRub,
-    balanceUsd: Number.isFinite(usdBalance) && usdBalance > 0 ? usdBalance : Number((balanceRub / 30).toFixed(2)),
+    balanceUsd: Number.isFinite(usdBalance) && usdBalance > 0 ? usdBalance : getUserUsdBalance(normalized),
     level: getLevelFromTransactions(txCount),
     xp: Math.min(100, txCount * 5),
   };
@@ -66,24 +67,30 @@ function renderVaultXWebAppPage(req, res, appStore) {
   const userId = Number(req?.query?.user_id || 0);
   const user = appStore.findUserById(userId) || null;
 
-  const paymentMethods = ["binance", "jeeb", "vodafone"]
+  const paymentMethods = ["jeeb", "binance", "vodafone"]
     .map((key) => {
       const cfg = getGatewayMethodConfig(key, appStore) || {};
+      const acc = String(cfg.account_id || "").trim();
       return {
         key,
         title_ar: cfg.title_ar || key,
         title_en: cfg.title_en || key,
-        account_id: cfg.account_id || "",
+        account_id: acc && acc !== "123456789" ? acc : "",
+        account_name: String(cfg.account_name || "").trim(),
         local_currency: cfg.local_currency || (key === "binance" ? "USD" : key === "jeeb" ? "YER" : "EGP"),
-        rub_per_unit: Number(cfg.rub_per_unit || 0),
+        yer_per_usd: Number(cfg.yer_per_usd || 535),
+        min_local: Number(cfg.min_local || 0),
+        rub_per_unit: Number(cfg.rub_per_unit || RUB_PER_USD),
         local_per_rub: Number(cfg.local_per_rub || 0),
       };
-    });
+    })
+    .filter((m) => Boolean(m.account_id) || m.key === initialMethod || m.key === "jeeb");
 
   const bootstrap = {
     lang,
+    rubPerUsd: RUB_PER_USD,
     initialScreen,
-    initialMethod,
+    initialMethod: initialMethod || (paymentMethods[0]?.key || "jeeb"),
     user: buildWebAppUserSnapshot(user || {
       userId,
       firstName: "Guest",

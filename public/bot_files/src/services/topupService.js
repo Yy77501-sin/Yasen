@@ -549,7 +549,7 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
         `📉 <b>الحد الأدنى للإيداع:</b> <code>${minYer} ر.ي</code>`,
         "━━━━━━━━━━━━━━━━━━━",
         "1️⃣ حوّل المبلغ المطلوب من تطبيق <b>جيب (Jaib)</b> إلى الرقم/الحساب أعلاه (اضغط على الرقم للنسخ).",
-        "2️⃣ بعد التحويل، اضغط زر <b>«✅ تم التحويل — تأكيد العملية»</b> وأرسل <b>رقم العملية</b> ليتم شحن رصيدك تلقائياً.",
+        "2️⃣ بعد التحويل، افتح <b>«🌐 نموذج الدفع السريع»</b> أو اضغط <b>«✅ تم التحويل — تأكيد الدفع»</b> وأدخل <b>المبلغ + رقم جوالك المرسل (أو الرقم البديل)</b> ليتم الشحن لحسابك فوراً وتلقائياً.",
       ]
     : [
         "📲 <b>Top Up via Jaib Wallet (Auto 24/7)</b>",
@@ -560,13 +560,13 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
         `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
         "━━━━━━━━━━━━━━━━━━━",
         "1️⃣ Transfer the desired amount in <b>Jaib</b> app to the account above (tap to copy).",
-        "2️⃣ After sending, tap <b>«✅ I Paid — Enter Transaction ID»</b> to receive instant automatic credit.",
+        "2️⃣ After sending, open <b>«🌐 Open Quick Payment Form»</b> or tap <b>«✅ I Paid — Confirm Payment»</b> and enter <b>Amount + Sender Phone (or Alternative Number)</b> for instant automatic credit.",
       ];
 
   const inline_keyboard = [
     [
       {
-        text: isAr ? "✅ تم التحويل — تأكيد العملية" : "✅ I Paid — Enter Transaction ID",
+        text: isAr ? "✅ تم التحويل — تأكيد الدفع" : "✅ I Paid — Confirm Payment",
         callback_data: "topup:jeeb:submit",
         style: "success",
       },

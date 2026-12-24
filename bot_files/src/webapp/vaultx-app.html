@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="__LANG__" dir="__DIR__">
 <head>
   <meta charset="utf-8" />
@@ -88,8 +88,10 @@
     function uid(){ return Number(tg?.initDataUnsafe?.user?.id || state.user.id || 0); }
     function esc(v){ return String(v||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
     function rub(v){ return Number(v||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}); }
-    function toast(text, ok){ const d=document.createElement("div"); d.className=`fixed left-1/2 -translate-x-1/2 bottom-4 px-4 py-2 rounded-xl border z-50 text-sm ${ok?"bg-emerald-500/20 border-emerald-400/40":"bg-rose-500/20 border-rose-400/40"}`; d.textContent=text; document.body.appendChild(d); setTimeout(()=>d.remove(),1600); }
-    function calcRub(method, amount){ const m=BOOT.methods.find(x=>x.key===method); const val=Number(String(amount||"").replace(",",".")); if(!Number.isFinite(val)||val<=0||!m) return 0; if(method==="binance") return val*(m.rub_per_unit||30); const p=Number(m.local_per_rub||0); return p?val/p:0; }
+    function normDigits(v){ return String(v||"").replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/,/g,"."); }
+    function toast(text, ok){ const d=document.createElement("div"); d.className=`fixed left-1/2 -translate-x-1/2 bottom-4 px-4 py-2 rounded-xl border z-50 text-sm text-center max-w-[90vw] ${ok?"bg-emerald-500/20 border-emerald-400/40":"bg-rose-500/20 border-rose-400/40"}`; d.textContent=text; document.body.appendChild(d); setTimeout(()=>d.remove(),2600); }
+    function calcUsd(method, amount){ const m=BOOT.methods.find(x=>x.key===method); const val=Number(normDigits(amount)); if(!Number.isFinite(val)||val<=0||!m) return 0; if(method==="binance") return val; if(method==="jeeb") return val/Math.max(1,Number(m.yer_per_usd||535)); const p=Number(m.local_per_rub||0); const r=Number(BOOT.rubPerUsd||85); return p?((val/p)/r):0; }
+    function calcRub(method, amount){ const usd=calcUsd(method, amount); return usd*Number(BOOT.rubPerUsd||85); }
 
     async function refreshProfile(){ try{ const r=await fetch(`/webapp/profile?user_id=${uid()}`,{cache:"no-store"}); const d=await r.json(); if(d?.ok&&d.profile){ state.user={...state.user,...d.profile}; } }catch(_){} }
     async function loadOps(){ try{ const r=await fetch(`/webapp/transactions?user_id=${uid()}&limit=20`,{cache:"no-store"}); const d=await r.json(); state.operations=Array.isArray(d?.transactions)?d.transactions:[]; }catch(_){ state.operations=[]; } }
@@ -104,7 +106,16 @@
     async function loadGamePackages(game){ try{ const r=await fetch('/webapp/game-topup/packages?lang='+(isAr?'ar':'en')+'&game='+encodeURIComponent(game),{cache:'no-store'}); const d=await r.json(); state.game.packages=Array.isArray(d?.packages)?d.packages:[]; state.game.custom=d?.custom||null; }catch(_){ state.game.packages=[]; state.game.custom=null; } }
 
     function sendAction(action, details){ const payload={type:"vaultx_webapp_request", action, details, user_id:uid(), ts:Date.now()}; if(tg?.sendData){ tg.sendData(JSON.stringify(payload)); return true; } return false; }
-    function sendGateway(method,amountLocal,txid){ const payload={type:"gateway_topup", method, amount_local:Number(amountLocal), tx_id:String(txid||"").trim(), user_id:uid()}; if(tg?.sendData){ tg.sendData(JSON.stringify(payload)); return true; } return false; }
+    async function submitGateway(method,amountLocal,txid){
+      const cleanRef=normDigits(String(txid||"")).trim();
+      const payload={type:"gateway_topup", initData:tg?.initData||"", method, amount_local:Number(amountLocal), tx_id:cleanRef, sender_phone:cleanRef, user_id:uid()};
+      if(tg?.initData){
+        const r=await fetch('/webapp/gateway-topup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+        return await r.json().catch(()=>({ok:false,message:isAr?'تعذر الاتصال بالسيرفر':'Server error'}));
+      }
+      if(tg?.sendData){ tg.sendData(JSON.stringify(payload)); return {ok:true,instant:false,message:isAr?'تم إرسال بيانات الدفع':'Payment data sent'}; }
+      return {ok:false,message:t.openInTelegram};
+    }
 
     function topBar(){
       return `<header class="glass rounded-2xl p-3">
@@ -185,8 +196,14 @@
     function payments(){
       const tabs=BOOT.methods.map(m=>`<button data-method="${m.key}" class="px-3 py-2 rounded-xl border text-xs ${m.key===state.selectedMethod?'bg-vxblue text-black border-vxblue':'bg-white/5 border-vxline'}">${isAr?m.title_ar:m.title_en}</button>`).join('');
       const m=BOOT.methods.find(x=>x.key===state.selectedMethod)||BOOT.methods[0];
-      const rate=state.selectedMethod==='binance'?`1 USD = ${m?.rub_per_unit||30} RUB`:`1 RUB = ${m?.local_per_rub||0} ${m?.local_currency||''}`;
-      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between"><div class="font-bold">${t.payments}</div><button data-action="go-dashboard" class="text-xs px-2 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="flex flex-wrap gap-2">${tabs}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted">Account ID</div><div class="flex items-center gap-2 mt-1"><div id="accId" class="font-bold text-sm flex-1 break-all">${m?.account_id||'-'}</div><button data-action="copy-account" class="px-3 py-2 rounded-xl border border-vxline bg-white/5 text-xs">${t.copy}</button></div><div class="text-xs text-vxmuted mt-3">${t.amount} (${m?.local_currency||''})</div><input id="payAmount" class="w-full mt-1 rounded-xl bg-black/30 border border-vxline px-3 py-2 text-sm" placeholder="0.00"><div class="text-xs text-vxmuted mt-3">${t.txid}</div><input id="payTx" class="w-full mt-1 rounded-xl bg-black/30 border border-vxline px-3 py-2 text-sm" placeholder="TX123..."><div id="payConv" class="mt-3 rounded-xl border border-vxline bg-white/5 px-3 py-2 text-sm">${t.converter}: 0.00 RUB</div><div class="text-[11px] text-vxmuted mt-1">${rate}</div><button data-action="submit-payment" class="w-full mt-3 rounded-xl bg-gradient-to-r from-vxgold to-amber-300 text-black font-extrabold py-2.5">${t.payConfirm}</button></div></section>`;
+      const isJeeb=m?.key==='jeeb';
+      const rate=state.selectedMethod==='binance'?`1 USD = ${m?.rub_per_unit||85} RUB`:(isJeeb?`$1.00 = ${m?.yer_per_usd||535} YER`:`1 RUB = ${m?.local_per_rub||0} ${m?.local_currency||''}`);
+      const accNameRow=m?.account_name?`<div class="text-xs text-vxmuted mt-2">${isAr?'اسم المستلم':'Recipient'}: <span class="text-[#eaf2ff] font-bold">${esc(m.account_name)}</span></div>`:'';
+      const minRow=m?.min_local?`<div class="text-[11px] text-vxmuted mt-1">${isAr?'الحد الأدنى':'Minimum'}: ${m.min_local} ${m.local_currency||''}</div>`:'';
+      const refLabel=isJeeb?(isAr?'رقم جوالك المرسل أو الرقم البديل':'Your Sender Phone / Alternative Number'):t.txid;
+      const refPlaceholder=isJeeb?(isAr?'مثال: 775060652':'e.g. 775060652'):'TX123...';
+      const hintRow=isJeeb?`<div class="text-[11px] text-vxmuted mt-2 leading-relaxed">${isAr?'حوّل من تطبيق جيب إلى الحساب أعلاه، ثم أدخل المبلغ ورقم جوالك المرسل (أو الرقم البديل) واضغط تأكيد للشحن التلقائي الفوري.':'Transfer from Jaib app above, then enter Amount + your Sender Phone (or Alternative Number) for instant auto-credit.'}</div>`:'';
+      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between"><div class="font-bold">${t.payments}</div><button data-action="go-dashboard" class="text-xs px-2 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="flex flex-wrap gap-2">${tabs}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted">${isAr?'رقم الحساب / المحفظة المستلمة':'Receiver Account'}</div><div class="flex items-center gap-2 mt-1"><div id="accId" class="font-bold text-sm flex-1 break-all">${esc(m?.account_id||'-')}</div><button data-action="copy-account" class="px-3 py-2 rounded-xl border border-vxline bg-white/5 text-xs">${t.copy}</button></div>${accNameRow}${hintRow}<div class="text-xs text-vxmuted mt-3">${t.amount} (${m?.local_currency||''})</div><input id="payAmount" inputmode="decimal" class="w-full mt-1 rounded-xl bg-black/30 border border-vxline px-3 py-2 text-sm" placeholder="${isJeeb?'200':'0.00'}"><div class="text-xs text-vxmuted mt-3">${refLabel}</div><input id="payTx" ${isJeeb?'inputmode="tel"':''} class="w-full mt-1 rounded-xl bg-black/30 border border-vxline px-3 py-2 text-sm" placeholder="${refPlaceholder}"><div id="payConv" class="mt-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-sm font-bold">${t.converter}: $0.00 USD</div><div class="text-[11px] text-vxmuted mt-1">${rate}</div>${minRow}<button data-action="submit-payment" class="w-full mt-3 rounded-xl bg-gradient-to-r from-vxgold to-amber-300 text-black font-extrabold py-2.5 flex items-center justify-center">${t.payConfirm}</button></div></section>`;
     }
 
     function render(){
@@ -208,7 +225,7 @@
       refreshPaymentPreview();
     }
 
-    function refreshPaymentPreview(){ const i=document.getElementById('payAmount'); const o=document.getElementById('payConv'); if(!i||!o) return; const paint=()=>{ const x=Number(String(i.value||'').replace(',','.')); o.textContent=`${t.converter}: ${Number.isFinite(x)?calcRub(state.selectedMethod,x).toFixed(2):'0.00'} RUB`;}; paint(); i.oninput=paint; }
+    function refreshPaymentPreview(){ const i=document.getElementById('payAmount'); const o=document.getElementById('payConv'); if(!i||!o) return; const paint=()=>{ const x=Number(normDigits(i.value||'')); const usd=Number.isFinite(x)&&x>0?calcUsd(state.selectedMethod,x):0; o.textContent=`${t.converter}: $${usd.toFixed(2)} USD`;}; paint(); i.oninput=paint; }
 
     async function buyVirtual(app,countryId,providerKey,priceRub){
       try{
@@ -279,7 +296,25 @@
       const vc=document.querySelector('[data-action="vn-check-code"]'); if(vc) vc.onclick=()=>checkCode();
       document.querySelectorAll('[data-method]').forEach(b=>b.onclick=()=>{ state.selectedMethod=b.dataset.method; render(); });
       const cp=document.querySelector('[data-action="copy-account"]'); if(cp) cp.onclick=async()=>{ const txt=document.getElementById('accId')?.innerText||''; try{ await navigator.clipboard.writeText(txt); cp.textContent=t.copied; setTimeout(()=>cp.textContent=t.copy,900);}catch(_){}};
-      const sp=document.querySelector('[data-action="submit-payment"]'); if(sp) sp.onclick=async()=>{ const amount=document.getElementById('payAmount')?.value||''; const tx=document.getElementById('payTx')?.value||''; const n=Number(String(amount).replace(',','.')); if(!Number.isFinite(n)||n<=0||!String(tx).trim()){ toast(isAr?'تحقق من البيانات':'Check fields',false); return;} sp.innerHTML=`<div class="loader"></div>`; const ok=sendGateway(state.selectedMethod,n,tx); if(!ok){ toast(t.openInTelegram,false); sp.textContent=t.payConfirm; return; } await refreshProfile(); toast(isAr?'تم إرسال بيانات الدفع':'Payment data sent',true); sp.textContent=t.payConfirm; };
+      const sp=document.querySelector('[data-action="submit-payment"]'); if(sp) sp.onclick=async()=>{
+        const amount=normDigits(document.getElementById('payAmount')?.value||'');
+        const tx=normDigits(document.getElementById('payTx')?.value||'').trim();
+        const n=Number(amount);
+        if(!Number.isFinite(n)||n<=0||!tx||tx.length<4){ toast(state.selectedMethod==='jeeb'?(isAr?'أدخل المبلغ ورقم جوالك المرسل (أو البديل) بشكل صحيح':'Check amount and sender phone/alt'):(isAr?'أدخل المبلغ ورقم العملية بشكل صحيح':'Check amount and Transaction ID'),false); return; }
+        sp.disabled=true; sp.innerHTML=`<div class="loader"></div>`;
+        try{
+          const res=await submitGateway(state.selectedMethod,n,tx);
+          if(!res?.ok){ toast(res?.message||(isAr?'تعذر معالجة الطلب':'Payment failed'),false); sp.disabled=false; sp.textContent=t.payConfirm; return; }
+          await refreshProfile(); await loadOps();
+          toast(res.message||(isAr?'✅ تم إرسال بيانات الدفع':'Payment submitted'),true);
+          if(tg?.showAlert) tg.showAlert(res.message||(isAr?'✅ تم إرسال بيانات الدفع':'Payment submitted'));
+          sp.disabled=false; sp.textContent=t.payConfirm;
+          if(tg?.close) setTimeout(()=>tg.close(),1100);
+        }catch(_){
+          toast(isAr?'حدث خطأ أثناء الإرسال':'Submission error',false);
+          sp.disabled=false; sp.textContent=t.payConfirm;
+        }
+      };
     }
 
     async function boot(){

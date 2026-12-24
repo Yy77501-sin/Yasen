@@ -2464,20 +2464,19 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
               chatId,
               lang === "ar"
                 ? [
-                    "🧾 <b>تأكيد حوالة محفظة جيب</b>",
+                    "🧾 <b>تأكيد حوالة محفظة جيب (شحن فوري تلقائي)</b>",
                     "━━━━━━━━━━━━━━━━━━━",
-                    "أرسل الآن <b>رقم العملية (المرجع)</b> الذي ظهر لك بعد التحويل في تطبيق جيب.",
-                    "• مثال: <code>12345678</code>",
-                    "• أو رقم العملية + المبلغ باليمني: <code>12345678 2000</code>",
+                    "أرسل الآن <b>رقم جوالك المرسل (أو الرقم البديل) والمبلغ باليمني</b> معاً في رسالة واحدة:",
+                    "• مثال: <code>775060652 200</code>",
+                    "• أو: <code>200 775060652</code>",
                     "",
                     "💡 أرسل <code>Cancel</code> للإلغاء.",
                   ].join("\n")
                 : [
-                    "🧾 <b>Confirm Jaib Transfer</b>",
+                    "🧾 <b>Confirm Jaib Transfer (Instant Auto-Credit)</b>",
                     "━━━━━━━━━━━━━━━━━━━",
-                    "Send the <b>Transaction ID / Reference</b> shown after your Jaib transfer.",
-                    "• Example: <code>12345678</code>",
-                    "• Or ID + amount in YER: <code>12345678 2000</code>",
+                    "Send both your <b>Sender Phone / Alternative Number and Amount (YER)</b> in one message:",
+                    "• Example: <code>775060652 200</code>",
                     "",
                     "💡 Send <code>Cancel</code> to cancel.",
                   ].join("\n"),
