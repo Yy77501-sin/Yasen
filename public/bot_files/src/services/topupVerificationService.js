@@ -948,6 +948,49 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
     }
   }
 
+  // Priority 1.5 (Jaib fallback): Match by exact amount if sender phone differs or wasn't parsed cleanly
+  if (isJeeb && typeof appStore.findUnclaimedGatewayPaymentByAmount === "function") {
+    const matchedRecordAmt = appStore.findUnclaimedGatewayPaymentByAmount("jeeb", parsedAmount, {
+      currency: "YER",
+      maxAgeMs: AUTO_MATCH_WINDOW_MS,
+    });
+    if (matchedRecordAmt && !matchedRecordAmt.claimed && isExactAmountMatch(parsedAmount, matchedRecordAmt.amountLocal)) {
+      const effectiveAmountLocal = Number(matchedRecordAmt.amountLocal);
+      const currency = String(matchedRecordAmt.currency || "YER").toUpperCase();
+      const amountRub = localToRub("jeeb", effectiveAmountLocal, { currency, appStore });
+      if (Number.isFinite(amountRub) && amountRub > 0) {
+        const pendingTx = appStore.addTransaction({
+          type: "topup_gateway_pending",
+          userId: Number(userId),
+          amount: amountRub,
+          gatewayMethod: "jeeb",
+          gatewayTxId: normTx,
+          gatewaySenderPhone: normTx,
+          gatewayAmountLocal: effectiveAmountLocal,
+          gatewayCurrency: currency,
+          serviceKey: "balance_topup",
+          status: "pending",
+          source,
+        });
+
+        const finalized = await finalizeGatewayTopup(bot, appStore, pendingTx, "macrodroid_amount_fallback", {
+          amountLocal: effectiveAmountLocal,
+          currency,
+          webhookRecordId: matchedRecordAmt.id,
+        });
+
+        return {
+          ok: true,
+          instant: true,
+          matched: Boolean(finalized),
+          txId: normTx,
+          senderPhone: normTx,
+          ...(finalized || {}),
+        };
+      }
+    }
+  }
+
   // Priority 1 (Non-Jaib): Match by exact unique txId
   if (!isJeeb) {
     const exactTxRecord = typeof appStore.findReceivedGatewayPayment === "function"

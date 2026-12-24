@@ -26,6 +26,13 @@ function normalizeApiResponse(data) {
   if (Array.isArray(data)) return data;
   if (data && Array.isArray(data.data)) return data.data;
   if (data && Array.isArray(data.services)) return data.services;
+  if (data && typeof data === "object") {
+    const values = Object.values(data);
+    if (values.length) {
+      if (Array.isArray(values[0])) return values.flat();
+      return values.map((v, idx) => (v && typeof v === "object" ? { ...v, service: v.service || v.id || v.sid || Object.keys(data)[idx] } : null)).filter(Boolean);
+    }
+  }
   return [];
 }
 
@@ -444,6 +451,7 @@ async function createSmmOrder({ serviceId, link, quantity, appStore = null }) {
       key: provider.key,
       action: "add",
       service: String(serviceId),
+      service_id: String(serviceId),
       link: String(link || ""),
       quantity: Number(quantity),
     };

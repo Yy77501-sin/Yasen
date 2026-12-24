@@ -44,7 +44,7 @@ function getMainMenuKeyboard(lang = "ar", options = {}) {
       { text: L.social_boost, callback_data: "service:social_boost" },
     ],
     [
-      { text: L.support, url: "https://t.me/Engineeer000" },
+      { text: L.support, callback_data: "menu:support" },
       { text: L.api_key, callback_data: "menu:api_key" },
     ],
     [
