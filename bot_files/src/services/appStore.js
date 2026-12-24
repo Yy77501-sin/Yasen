@@ -96,7 +96,8 @@ class AppStore {
     const keyPrefix = kind === "wa" ? "wa" : "tg";
 
     // Unified single-key provider: STORM Bot (@vwlbot) powers WhatsApp, Telegram, and SMM
-    const stormUrl = String(process.env.STORM_API_URL || "").trim();
+    // If STORM uses a separate URL for numbers/SMS, set STORM_SMS_API_URL
+    const stormUrl = String(process.env.STORM_SMS_API_URL || process.env.STORM_API_URL || "").trim();
     const stormKey = String(process.env.STORM_API_KEY || "").trim();
     const stormName = String(process.env.STORM_NAME || "STORM Bot (@vwlbot)").trim();
     const stormCurr = String(process.env.STORM_CURRENCY || "USD").trim().toUpperCase();

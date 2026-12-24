@@ -1,6 +1,7 @@
-const { getServicePrices, requestNumber, getSmsStatus, setSmsStatus, extractPrice } = require("./grizzlyService");
+const { getServicePrices, requestNumber, getSmsStatus, setSmsStatus, getLastProviderError } = require("./grizzlyService");
 const { getSmsProvider } = require("../constants/smsProviders");
-const { getAllTgReadyProviders, getTgReadyProvider } = require("../constants/tgReadyProviders");
+const { getAllTgReadyProviders } = require("../constants/tgReadyProviders");
+const { isAdminUser } = require("../config");
 const { logBotError } = require("./errorLogger");
 const { safeTelegramCall } = require("./telegramSafe");
 const { publishActivationSuccess } = require("./channelService");
@@ -8,6 +9,7 @@ const { publishActivationSuccess } = require("./channelService");
 // Ruble to USD exchange rate and multi-currency formatting helpers
 const {
   RUB_PER_USD,
+  escapeHtml,
   getUserDisplayCurrency,
   formatUsdInCurrency,
   formatUserBalance,
@@ -368,6 +370,17 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
   const allCountries = catalog.countries;
 
   if (!catalog.hasLiveData || allCountries.length === 0) {
+    const isAdmin = isAdminUser(user?.userId || chatId);
+    const adminErrLines = [];
+    if (isAdmin && catalog.configuredProvidersCount > 0) {
+      const candidates = getReadyProviderCandidates(meta.code, options.appStore || null);
+      for (const pk of candidates) {
+        const lastErr = getLastProviderError(pk);
+        if (lastErr) {
+          adminErrLines.push(`• <code>${escapeHtml(pk)}</code>: <code>${escapeHtml(lastErr.slice(0, 140))}</code>`);
+        }
+      }
+    }
     const emptyText = [
       `💠  <b>${meta.bannerAr}</b>  💠`,
       `• ⚡ <b>${meta.titleAr}</b> ⚡ •`,
@@ -375,6 +388,7 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
       catalog.configuredProvidersCount === 0
         ? `⚠️ <b>لم يتم ربط أي مزود API لقسم ${meta.appShortAr} حالياً.</b>\n\n<i>للحفاظ على دقة الأسعار ومنع أي خسارة، لا يتم عرض أسعار تقديرية أو عشوائية.</i>`
         : `🟡 <b>لا تتوفر أرقام حية حالياً أو تعذر جلب الأسعار من المزود.</b>\n\nاضغط «🔄 تحديث» للمحاولة مرة أخرى أو راجع إعدادات المزود من لوحة الإدارة.`,
+      ...(adminErrLines.length ? [`\n🔧 <b>سبب الخطأ (ظاهر للمالك فقط):</b>\n${adminErrLines.join("\n")}`] : []),
       `━━━━━━━━━━━━━━━━━━━━`,
     ].join("\n");
     const emptyMarkup = {

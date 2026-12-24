@@ -2,7 +2,7 @@
 // Reads strictly from unified STORM_* or explicit TG_READY_PROVIDER_* Render env vars, or AppStore.
 function buildDefaultTgReadyProviders() {
   const out = {};
-  const stormUrl = String(process.env.STORM_API_URL || "").trim();
+  const stormUrl = String(process.env.STORM_SMS_API_URL || process.env.STORM_API_URL || "").trim();
   const stormKey = String(process.env.STORM_API_KEY || "").trim();
   const stormCurr = String(process.env.STORM_CURRENCY || "USD").trim().toUpperCase();
   if (stormUrl || stormKey) {
