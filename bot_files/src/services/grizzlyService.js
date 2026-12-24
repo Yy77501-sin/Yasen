@@ -292,19 +292,11 @@ function checkAndAlertApiKeyFailure(providerKey, error, actionContext = "query")
   }
 }
 
-function isRetryableProtocolError(error) {
-  const status = error?.response?.status;
-  if (status === 400 || status === 404 || status === 405 || status === 422) {
-    return true;
-  }
-  const msg = String(error?.message || "").toLowerCase();
-  return (
-    msg.includes("invalid action") ||
-    msg.includes("bad_action") ||
-    msg.includes("incorrect request") ||
-    msg.includes("missing key") ||
-    msg.includes("missing api")
-  );
+const rateLimitUntilMap = new Map();
+
+function isFatalProtocolError(detail, status) {
+  if (status === 429 || status >= 500) return true;
+  return /unknown_action|action not supported|invalid action|bad_action|bad_key|no_key|error_key/i.test(String(detail || ""));
 }
 
 async function requestProviderWithFailover(providerKey, params, mode = "json") {
@@ -315,30 +307,28 @@ async function requestProviderWithFailover(providerKey, params, mode = "json") {
 
   const trimmedKey = provider.apiKey.trim();
   const baseUrls = parseProviderBaseUrls(providerKey);
-  const attempts = [];
+  const primaryOriginKey = String(provider.baseUrl || baseUrls[0] || "").trim().toLowerCase();
+
+  const cooldownUntil = rateLimitUntilMap.get(primaryOriginKey) || 0;
+  if (cooldownUntil > Date.now()) {
+    const secs = Math.max(1, Math.ceil((cooldownUntil - Date.now()) / 1000));
+    const msg = `HTTP 429: Rate limit cooldown (${secs}s remaining)`;
+    lastProviderErrors.set(String(providerKey || ""), msg);
+    throw new Error(msg);
+  }
 
   const cachedCombo = workingEndpointCache.get(providerKey);
-  if (cachedCombo && Date.now() - cachedCombo.at < WORKING_ENDPOINT_TTL_MS && baseUrls.includes(cachedCombo.baseUrl)) {
-    attempts.push({ baseUrl: cachedCombo.baseUrl, method: cachedCombo.method, authParam: cachedCombo.authParam });
-  }
+  const startAttempt = cachedCombo && Date.now() - cachedCombo.at < WORKING_ENDPOINT_TTL_MS && baseUrls.includes(cachedCombo.baseUrl)
+    ? { baseUrl: cachedCombo.baseUrl, method: cachedCombo.method, authParam: cachedCombo.authParam }
+    : { baseUrl: baseUrls[0], method: "GET", authParam: "api_key" };
 
-  for (const baseUrl of baseUrls) {
-    for (const combo of [
-      { baseUrl, method: "GET", authParam: "api_key" },
-      { baseUrl, method: "GET", authParam: "key" },
-      { baseUrl, method: "POST", authParam: "key" },
-    ]) {
-      if (!attempts.some((a) => a.baseUrl === combo.baseUrl && a.method === combo.method && a.authParam === combo.authParam)) {
-        attempts.push(combo);
-      }
-    }
-  }
-
+  const attempts = [startAttempt];
   let lastError = null;
   let lastDetail = "";
 
   for (let i = 0; i < attempts.length; i++) {
     const { baseUrl, method, authParam } = attempts[i];
+    if (!baseUrl) continue;
     try {
       let result;
       if (method === "POST") {
@@ -358,14 +348,31 @@ async function requestProviderWithFailover(providerKey, params, mode = "json") {
       return result;
     } catch (error) {
       lastError = error;
+      const status = error?.response?.status;
       lastDetail = extractHttpErrorDetail(error, trimmedKey);
-      // Avoid retrying identical auth variants if it's a pure network failure after the first attempt
-      if (!error?.response && !isRetryableProtocolError(error) && i > 0) {
+
+      if (status === 429) {
+        rateLimitUntilMap.set(primaryOriginKey, Date.now() + 60 * 1000);
         break;
       }
-      // On non-400/404/405 HTTP errors (e.g. 500 or 401 BAD_KEY) stop only after trying next endpoint once
-      if (error?.response && !isRetryableProtocolError(error) && error.response.status >= 500) {
+      if (isFatalProtocolError(lastDetail, status)) {
         break;
+      }
+      if (!error?.response) {
+        break;
+      }
+      // Only try `key=` once if server explicitly complains about missing `key`
+      if (authParam === "api_key" && /missing.?key|key.*required/i.test(lastDetail)) {
+        const next = { baseUrl, method: "GET", authParam: "key" };
+        if (!attempts.some((a) => a.baseUrl === next.baseUrl && a.authParam === next.authParam && a.method === next.method)) {
+          attempts.push(next);
+        }
+      } else if (status === 404 && baseUrls[1]) {
+        // Only try secondary path (/stubs/handler_api.php) on explicit HTTP 404
+        const next = { baseUrl: baseUrls[1], method: "GET", authParam: "api_key" };
+        if (!attempts.some((a) => a.baseUrl === next.baseUrl && a.authParam === next.authParam && a.method === next.method)) {
+          attempts.push(next);
+        }
       }
     }
   }

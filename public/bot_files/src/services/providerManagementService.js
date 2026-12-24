@@ -90,169 +90,221 @@ async function checkSmsProviderBalance(providerKey, appStore) {
     }
   }
 
+  const crypto = require("crypto");
   const {
     buildSmsEndpointCandidates,
     extractHttpErrorDetail,
     redactSecret,
   } = require("./grizzlyService");
 
-  const candidates = buildSmsEndpointCandidates(baseUrl);
   const trimmedKey = apiKey.trim();
-  const parseBalancePayload = (rawData) => {
-    const asText = typeof rawData === "string" ? rawData.trim() : "";
-    if (asText.startsWith("ACCESS_BALANCE:")) {
-      const balanceVal = asText.split(":")[1]?.trim() || "0";
-      const sym = providerCurrency === "USD" ? "$" : "₽";
-      return {
-        success: true,
-        key: providerKey,
-        name,
-        balance: balanceVal,
-        currency: providerCurrency,
-        formatted: `${balanceVal} ${sym}`,
-        statusText: "متصل بنجاح ✅",
-        raw: asText,
+  const keyHash = crypto.createHash("sha256").update(trimmedKey).digest("hex").slice(0, 12);
+  const dedupeKey = `${baseUrl.trim().toLowerCase()}::${keyHash}::${providerCurrency}`;
+
+  if (!checkSmsProviderBalance._cache) checkSmsProviderBalance._cache = new Map();
+  if (!checkSmsProviderBalance._inflight) checkSmsProviderBalance._inflight = new Map();
+
+  const cached = checkSmsProviderBalance._cache.get(dedupeKey);
+  if (cached && Date.now() - cached.at < 15000) {
+    return { ...cached.result, key: providerKey, name };
+  }
+
+  let sharedPromise = checkSmsProviderBalance._inflight.get(dedupeKey);
+  if (!sharedPromise) {
+    sharedPromise = (async () => {
+      const candidates = buildSmsEndpointCandidates(baseUrl);
+      const parseBalancePayload = (rawData) => {
+        const asText = typeof rawData === "string" ? rawData.trim() : "";
+        if (asText.startsWith("ACCESS_BALANCE:")) {
+          const balanceVal = asText.split(":")[1]?.trim() || "0";
+          const sym = providerCurrency === "USD" ? "$" : "₽";
+          return {
+            success: true,
+            key: providerKey,
+            name,
+            balance: balanceVal,
+            currency: providerCurrency,
+            formatted: `${balanceVal} ${sym}`,
+            statusText: "متصل بنجاح ✅",
+            raw: asText,
+          };
+        }
+        if (asText === "BAD_KEY" || asText === "NO_KEY" || asText === "ERROR_KEY") {
+          return {
+            success: false,
+            key: providerKey,
+            name,
+            balance: "0.00",
+            currency: providerCurrency,
+            formatted: `مفتاح API غير صالح (${asText}) ❌`,
+            statusText: "مفتاح خاطئ ❌",
+            raw: asText,
+            error: asText.toLowerCase(),
+            fatal: true,
+          };
+        }
+        try {
+          const json = typeof rawData === "object" && rawData !== null ? rawData : JSON.parse(asText);
+          if (json && !json.error && (json.balance !== undefined || json.rub !== undefined || json.value !== undefined)) {
+            const balanceVal = String(json.balance ?? json.rub ?? json.value ?? "0");
+            const curr = String(json.currency || providerCurrency).toUpperCase();
+            const sym = curr === "USD" ? "$" : (curr === "RUB" ? "₽" : curr);
+            return {
+              success: true,
+              key: providerKey,
+              name,
+              balance: balanceVal,
+              currency: curr,
+              formatted: `${balanceVal} ${sym}`,
+              statusText: "متصل بنجاح ✅",
+              raw: json,
+            };
+          }
+          if (json && json.error) {
+            return { errorMsg: redactSecret(String(json.error), trimmedKey), raw: json };
+          }
+        } catch (_) {}
+        return null;
       };
-    }
-    if (asText === "BAD_KEY" || asText === "NO_KEY" || asText === "ERROR_KEY") {
-      return {
-        success: false,
-        key: providerKey,
-        name,
-        balance: "0.00",
-        currency: providerCurrency,
-        formatted: `مفتاح API غير صالح (${asText}) ❌`,
-        statusText: "مفتاح خاطئ ❌",
-        raw: asText,
-        error: asText.toLowerCase(),
-      };
-    }
-    try {
-      const json = typeof rawData === "object" && rawData !== null ? rawData : JSON.parse(asText);
-      if (json && !json.error && (json.balance !== undefined || json.rub !== undefined || json.value !== undefined)) {
-        const balanceVal = String(json.balance ?? json.rub ?? json.value ?? "0");
-        const curr = String(json.currency || providerCurrency).toUpperCase();
-        const sym = curr === "USD" ? "$" : (curr === "RUB" ? "₽" : curr);
+
+      let lastErrorDetail = "no_endpoint";
+      let lastRaw = null;
+      let sawUnknownAction = false;
+      let sawRateLimit = false;
+
+      // Primary attempt first (only 1 request!), fallback strictly on 404 or missing-key message
+      const primaryUrl = candidates[0] || baseUrl.trim();
+      const probeList = [{ url: primaryUrl, method: "GET", authParam: "api_key" }];
+
+      for (let i = 0; i < probeList.length; i++) {
+        const { url, method, authParam } = probeList[i];
+        try {
+          const response = method === "POST"
+            ? await axios.post(url, new URLSearchParams({ [authParam]: trimmedKey, action: "getBalance" }).toString(), {
+              headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TopSIM/1.0",
+              },
+              timeout: 12000,
+            })
+            : await axios.get(url, {
+              params: { [authParam]: trimmedKey, action: "getBalance" },
+              headers: {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TopSIM/1.0",
+              },
+              timeout: 12000,
+            });
+
+          const parsed = parseBalancePayload(response?.data);
+          if (parsed && parsed.key) {
+            return parsed;
+          }
+          if (parsed?.errorMsg) {
+            lastErrorDetail = parsed.errorMsg;
+            lastRaw = parsed.raw;
+            if (/unknown_action|invalid action|not supported/i.test(lastErrorDetail)) {
+              sawUnknownAction = true;
+              break;
+            }
+          }
+        } catch (err) {
+          const status = err?.response?.status;
+          lastErrorDetail = extractHttpErrorDetail(err, trimmedKey);
+          lastRaw = err?.response?.data || null;
+          if (i === 0) {
+            logBotError("checkSmsProviderBalance", new Error(lastErrorDetail), { providerKey, baseUrl: url });
+          }
+
+          if (status === 429) {
+            sawRateLimit = true;
+            break;
+          }
+          if (status >= 500) {
+            break;
+          }
+          if (/unknown_action|action not supported|invalid action/i.test(lastErrorDetail)) {
+            sawUnknownAction = true;
+            break;
+          }
+          // Only try `key=` once if server explicitly hints at missing/invalid `key`
+          if (authParam === "api_key" && /missing.?key|key.*required/i.test(lastErrorDetail)) {
+            probeList.push({ url, method: "GET", authParam: "key" });
+          } else if (status === 404 && candidates[1] && !probeList.some((p) => p.url === candidates[1])) {
+            // Only probe /stubs/handler_api.php on explicit 404
+            probeList.push({ url: candidates[1], method: "GET", authParam: "api_key" });
+          }
+        }
+      }
+
+      if (sawRateLimit) {
         return {
-          success: true,
+          success: false,
           key: providerKey,
           name,
-          balance: balanceVal,
-          currency: curr,
-          formatted: `${balanceVal} ${sym}`,
-          statusText: "متصل بنجاح ✅",
-          raw: json,
+          balance: "0.00",
+          currency: providerCurrency,
+          formatted: "ضغط طلبات مؤقت (HTTP 429) — انتظر دقيقة وأعد المحاولة",
+          statusText: "انتظر قليلاً (429) ⏳",
+          raw: lastRaw,
+          error: lastErrorDetail,
         };
       }
-      if (json && json.error) {
-        return { errorMsg: redactSecret(String(json.error), trimmedKey), raw: json };
-      }
-    } catch (_) {}
-    return null;
-  };
 
-  let lastErrorDetail = "no_endpoint";
-  let lastRaw = null;
-
-  const attempts = [];
-  for (const url of candidates) {
-    attempts.push({ url, method: "GET", authParam: "api_key" });
-    attempts.push({ url, method: "GET", authParam: "key" });
-    attempts.push({ url, method: "POST", authParam: "key" });
-  }
-
-  for (let i = 0; i < attempts.length; i++) {
-    const { url, method, authParam } = attempts[i];
-    try {
-      let response;
-      if (method === "POST") {
-        const body = new URLSearchParams({ [authParam]: trimmedKey, action: "getBalance" });
-        response = await axios.post(url, body.toString(), {
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TopSIM/1.0",
-          },
-          timeout: 12000,
-        });
-      } else {
-        response = await axios.get(url, {
-          params: { [authParam]: trimmedKey, action: "getBalance" },
-          headers: {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TopSIM/1.0",
-          },
-          timeout: 12000,
-        });
+      // Single fast check: is this URL actually an SMM v2 endpoint (like STORM)?
+      if (sawUnknownAction || /HTTP 400/i.test(lastErrorDetail)) {
+        try {
+          const smmRes = await axios.post(
+            baseUrl.trim(),
+            new URLSearchParams({ key: trimmedKey, action: "balance" }).toString(),
+            {
+              headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TopSIM/1.0",
+              },
+              timeout: 8000,
+            }
+          );
+          const smmData = smmRes?.data;
+          if (smmData && (smmData.balance !== undefined || smmData.funds !== undefined)) {
+            const bal = String(smmData.balance !== undefined ? smmData.balance : smmData.funds);
+            const curr = String(smmData.currency || "USD");
+            return {
+              success: false,
+              key: providerKey,
+              name,
+              balance: "0.00",
+              currency: curr,
+              formatted: `هذا الرابط خاص بـ SMM فقط (رصيدك ${bal} ${curr}) ولا يدعم أوامر أرقام SMS-Activate`,
+              statusText: "بروتوكول مختلف ⚠️",
+              raw: smmData,
+              error: `SMM_ONLY_OR_CUSTOM_API (رصيدك ${bal} ${curr}) — ${lastErrorDetail}`,
+            };
+          }
+        } catch (_) {}
       }
 
-      const parsed = parseBalancePayload(response?.data);
-      if (parsed && parsed.key) {
-        return parsed;
-      }
-      if (parsed?.errorMsg) {
-        lastErrorDetail = parsed.errorMsg;
-        lastRaw = parsed.raw;
-        continue;
-      }
-      const preview = redactSecret(
-        typeof response?.data === "string" ? response.data : JSON.stringify(response?.data || ""),
-        trimmedKey
-      ).replace(/\s+/g, " ").slice(0, 60);
-      lastErrorDetail = `استجابة غير متوقعة (${preview || "empty"})`;
-      lastRaw = response?.data || null;
-    } catch (err) {
-      const status = err?.response?.status;
-      lastErrorDetail = extractHttpErrorDetail(err, trimmedKey);
-      lastRaw = err?.response?.data || null;
-      // Only log the first failure (primary URL) or final failure to keep logs clean
-      if (i === 0) {
-        logBotError("checkSmsProviderBalance", new Error(lastErrorDetail), { providerKey, baseUrl: url });
-      }
-      // If unauthorized (401/403), still try next authParam/endpoint; stop on DNS/timeout network errors
-      if (!status && i > 0) {
-        break;
-      }
-    }
-  }
-
-  // Diagnostic check: is this URL actually an SMM-only v2 endpoint?
-  try {
-    const smmBody = new URLSearchParams({ key: trimmedKey, action: "balance" });
-    const smmRes = await axios.post(baseUrl.trim(), smmBody.toString(), {
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TopSIM/1.0",
-      },
-      timeout: 8000,
-    });
-    const smmData = smmRes?.data;
-    if (smmData && (smmData.balance !== undefined || smmData.funds !== undefined)) {
-      const bal = String(smmData.balance !== undefined ? smmData.balance : smmData.funds);
-      const curr = String(smmData.currency || "USD");
       return {
         success: false,
         key: providerKey,
         name,
         balance: "0.00",
-        currency: curr,
-        formatted: `رابط رشق SMM فقط (رصيدك ${bal} ${curr}) — لا يدعم أوامر أرقام SMS-Activate`,
-        statusText: "رابط غير مخصص للأرقام ⚠️",
-        raw: smmData,
-        error: `SMM_ONLY_ENDPOINT (الرصيد ${bal} ${curr}) — اطلب رابط API الأرقام وأضفه في STORM_SMS_API_URL | ${lastErrorDetail}`,
+        currency: providerCurrency,
+        formatted: `فشل الاتصال: ${lastErrorDetail}`,
+        statusText: "تعذر الاتصال ❌",
+        raw: lastRaw,
+        error: lastErrorDetail,
       };
-    }
-  } catch (_) {}
+    })();
 
-  return {
-    success: false,
-    key: providerKey,
-    name,
-    balance: "0.00",
-    currency: providerCurrency,
-    formatted: `فشل الاتصال: ${lastErrorDetail}`,
-    statusText: "تعذر الاتصال ❌",
-    raw: lastRaw,
-    error: lastErrorDetail,
-  };
+    checkSmsProviderBalance._inflight.set(dedupeKey, sharedPromise);
+    sharedPromise.finally(() => {
+      checkSmsProviderBalance._inflight.delete(dedupeKey);
+    });
+  }
+
+  const finalResult = await sharedPromise;
+  checkSmsProviderBalance._cache.set(dedupeKey, { at: Date.now(), result: finalResult });
+  return { ...finalResult, key: providerKey, name };
 }
 
 /**
