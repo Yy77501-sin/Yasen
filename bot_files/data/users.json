@@ -18,6 +18,7 @@
     "referralCommissionCount": 0,
     "notifyPromotions": true,
     "redeemedGiftCodes": [],
+    "apiKey": "",
     "lastSeenAt": "2026-04-28T03:08:43.442Z",
     "createdAt": "2026-03-30T01:54:44.569Z"
   },
@@ -40,6 +41,7 @@
     "referralCommissionCount": 0,
     "notifyPromotions": true,
     "redeemedGiftCodes": [],
+    "apiKey": "",
     "lastSeenAt": "2026-04-05T22:47:09.262Z",
     "createdAt": "2026-03-30T02:31:13.747Z"
   },
@@ -62,6 +64,7 @@
     "referralCommissionCount": 0,
     "notifyPromotions": true,
     "redeemedGiftCodes": [],
+    "apiKey": "",
     "lastSeenAt": "2026-04-06T17:03:02.633Z",
     "createdAt": "2026-03-30T19:10:41.758Z"
   },
@@ -84,6 +87,7 @@
     "referralCommissionCount": 0,
     "notifyPromotions": true,
     "redeemedGiftCodes": [],
+    "apiKey": "",
     "lastSeenAt": "2026-04-18T17:42:43.994Z",
     "createdAt": "2026-04-18T17:42:43.978Z"
   },
@@ -106,6 +110,7 @@
     "referralCommissionCount": 0,
     "notifyPromotions": true,
     "redeemedGiftCodes": [],
+    "apiKey": "",
     "lastSeenAt": "2026-04-18T17:47:04.287Z",
     "createdAt": "2026-04-18T17:47:04.275Z"
   },
@@ -128,6 +133,7 @@
     "referralCommissionCount": 0,
     "notifyPromotions": true,
     "redeemedGiftCodes": [],
+    "apiKey": "",
     "lastSeenAt": "2026-04-19T15:21:48.180Z",
     "createdAt": "2026-04-19T15:21:48.131Z"
   }

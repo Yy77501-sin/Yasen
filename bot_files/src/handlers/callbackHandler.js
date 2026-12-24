@@ -1,4 +1,4 @@
-const { ADMIN_ID } = require("../config");
+const { ADMIN_ID, isAdminUser } = require("../config");
 const { SERVICE_KEYS } = require("../constants/menu");
 const { getArray, t, getUserLang } = require("../locales");
 const { escapeHtml } = require("../utils/formatters");
@@ -107,6 +107,16 @@ const {
   handleCheckSms,
   handleCancelSms,
 } = require("../services/telegramReadyService");
+const {
+  buildServiceHub,
+  buildWaReadyProvidersMenu,
+  buildSingleWaReadyProviderMenu,
+  buildSingleServiceCheckReport,
+  buildFinancialCenterReport,
+  buildDiagnosticsReport,
+  buildOrdersLogMenu,
+  buildUsersHubMenu,
+} = require("../services/adminCommandCenterService");
 
 function resolveGrizzlyAppLabel(lang, serviceCode) {
   const { getGrizzlyServiceCode } = require("../constants/grizzly");
@@ -147,13 +157,13 @@ function buildPurchaseReceipt(lang, { number, countryData, countryId, appName, f
 }
 
 async function ensureAdmin(bot, query) {
-  if (query.from.id === ADMIN_ID) {
+  if (isAdminUser(query.from?.id)) {
     return true;
   }
 
   await safeTelegramCall("ensureAdmin", () =>
     bot.answerCallbackQuery(query.id, {
-      text: "❌ ليست لديك صلاحية",
+      text: "❌ هذه اللوحة مخصصة للمالك فقط",
       show_alert: true,
     })
   );
@@ -172,7 +182,90 @@ async function handleAdminCallbacks(bot, query, appStore) {
 
     switch (query.data) {
       case "admin:panel":
-        await sendAdminPanel(bot, chatId, { messageId, lang: getUserLang(appStore.findUserById(query.from.id)) });
+        clearUserState(query.from.id);
+        await sendAdminPanel(bot, chatId, { messageId, lang: getUserLang(appStore.findUserById(query.from.id)), appStore });
+        return true;
+
+      case "admin:finance_center": {
+        const waitMsg = await safeTelegramCall("admin.finance.wait", () =>
+          bot.sendMessage(chatId, "⏳ جاري حساب أرصدة العملاء وفحص جميع أرصدتك في المواقع (WhatsApp + Telegram + SMM)...")
+        );
+        try {
+          const report = await buildFinancialCenterReport(appStore);
+          if (waitMsg?.message_id) {
+            await safeTelegramCall("admin.finance.edit", () =>
+              bot.editMessageText(report.text, {
+                chat_id: chatId,
+                message_id: waitMsg.message_id,
+                parse_mode: "HTML",
+                reply_markup: report.keyboard,
+              })
+            );
+          } else {
+            await safeTelegramCall("admin.finance.send", () =>
+              bot.sendMessage(chatId, report.text, { parse_mode: "HTML", reply_markup: report.keyboard })
+            );
+          }
+        } catch (err) {
+          logBotError("admin:finance_center", err);
+          await safeTelegramCall("admin.finance.err", () =>
+            bot.sendMessage(chatId, `❌ تعذر إعداد التقرير المالي: ${escapeHtml(err.message)}`, { parse_mode: "HTML" })
+          );
+        }
+        return true;
+      }
+
+      case "admin:diagnostics": {
+        const waitMsg = await safeTelegramCall("admin.diag.wait", () =>
+          bot.sendMessage(chatId, "🩺 جاري فحص وتشخيص جميع الأقسام والمواقع والأخطاء...")
+        );
+        try {
+          const report = await buildDiagnosticsReport(appStore);
+          if (waitMsg?.message_id) {
+            await safeTelegramCall("admin.diag.edit", () =>
+              bot.editMessageText(report.text, {
+                chat_id: chatId,
+                message_id: waitMsg.message_id,
+                parse_mode: "HTML",
+                reply_markup: report.keyboard,
+              })
+            );
+          } else {
+            await safeTelegramCall("admin.diag.send", () =>
+              bot.sendMessage(chatId, report.text, { parse_mode: "HTML", reply_markup: report.keyboard })
+            );
+          }
+        } catch (err) {
+          logBotError("admin:diagnostics", err);
+          await safeTelegramCall("admin.diag.err", () =>
+            bot.sendMessage(chatId, `❌ تعذر إتمام التشخيص: ${escapeHtml(err.message)}`, { parse_mode: "HTML" })
+          );
+        }
+        return true;
+      }
+
+      case "admin:users_hub": {
+        const menu = buildUsersHubMenu(appStore);
+        await safeTelegramCall("admin.usersHub", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:search_user":
+        setUserState(query.from.id, "ADMIN_AWAITING_USER_SEARCH");
+        await safeTelegramCall("admin.searchUserPrompt", () =>
+          bot.sendMessage(
+            chatId,
+            "🔍 <b>بحث عن عميل</b>\n\nأرسل الآن آيدي العميل (ID) أو معرفه (@username):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
         return true;
 
       case "admin:view_users": {
@@ -942,6 +1035,227 @@ async function handleAdminCallbacks(bot, query, appStore) {
           return true;
         }
 
+        if (query.data.startsWith("admin:hub:")) {
+          const hubKey = query.data.split(":")[2];
+          const hub = buildServiceHub(hubKey, appStore);
+          await safeTelegramCall("admin.hub", () =>
+            bot.editMessageText(hub.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: hub.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:svc_toggle:")) {
+          const hubKey = query.data.split(":")[2];
+          const svcKey = hubKey === "wa" ? "whatsapp_ready" : (hubKey === "tg" ? "telegram_ready" : "social_boost");
+          const current = appStore.getServiceSetting(svcKey);
+          appStore.updateServiceSetting(svcKey, { enabled: current.enabled === false });
+          const hub = buildServiceHub(hubKey, appStore);
+          await safeTelegramCall("admin.svcToggle", () =>
+            bot.editMessageText(hub.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: hub.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:svc_margin:")) {
+          const hubKey = query.data.split(":")[2];
+          const svcKey = hubKey === "wa" ? "whatsapp_ready" : (hubKey === "tg" ? "telegram_ready" : "social_boost");
+          const current = appStore.getServiceSetting(svcKey);
+          setUserState(query.from.id, "ADMIN_AWAITING_SVC_MARGIN", { hubKey, serviceKey: svcKey });
+          await safeTelegramCall("admin.svcMarginPrompt", () =>
+            bot.sendMessage(
+              chatId,
+              `📈 <b>تعديل نسبة هامش الربح (${hubKey.toUpperCase()})</b>\n\nالنسبة الحالية: <code>${current.profitMarginPercent ?? 30}%</code>\nأرسل الآن النسبة الجديدة بالأرقام فقط (مثال: <code>25</code> أو <code>40</code>):\nأو اكتب <code>Cancel</code> للإلغاء:`,
+              { parse_mode: "HTML" }
+            )
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:svc_check:")) {
+          const hubKey = query.data.split(":")[2];
+          const waitMsg = await safeTelegramCall("admin.svcCheck.wait", () =>
+            bot.sendMessage(chatId, `⏳ جاري فحص أرصدة مواقع قسم (${hubKey.toUpperCase()}) فقط...`)
+          );
+          const report = await buildSingleServiceCheckReport(hubKey, appStore);
+          if (waitMsg?.message_id) {
+            await safeTelegramCall("admin.svcCheck.edit", () =>
+              bot.editMessageText(report.text, {
+                chat_id: chatId,
+                message_id: waitMsg.message_id,
+                parse_mode: "HTML",
+                reply_markup: report.keyboard,
+              })
+            );
+          } else {
+            await safeTelegramCall("admin.svcCheck.send", () =>
+              bot.sendMessage(chatId, report.text, { parse_mode: "HTML", reply_markup: report.keyboard })
+            );
+          }
+          return true;
+        }
+
+        if (query.data.startsWith("admin:orders_log:")) {
+          const filter = query.data.split(":")[2] || "all";
+          const menu = buildOrdersLogMenu(appStore, filter);
+          await safeTelegramCall("admin.ordersLog", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:tg_ready_test:")) {
+          const providerKey = query.data.split(":")[2];
+          await safeTelegramCall("admin.tgTestToast", () =>
+            bot.answerCallbackQuery(query.id, { text: "⏳ جاري فحص الرصيد...", show_alert: false })
+          );
+          const res = await checkSmsProviderBalance(providerKey, appStore);
+          await safeTelegramCall("admin.tgTestSend", () =>
+            bot.sendMessage(
+              chatId,
+              `✈️ <b>فحص موقع تيليجرام (${escapeHtml(res.name)}):</b>\n\n• الحالة: ${res.statusText}\n• الرصيد الحالي: <b>${escapeHtml(res.formatted)}</b>`,
+              { parse_mode: "HTML" }
+            )
+          );
+          return true;
+        }
+
+        // --- Ready WhatsApp Numbers Providers (100% Isolated) ---
+        if (query.data === "admin:wa_ready_providers") {
+          const menu = buildWaReadyProvidersMenu("ar", appStore);
+          await safeTelegramCall("admin.waReadyProviders", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:wa_ready_manage:")) {
+          const providerKey = query.data.split(":")[2];
+          const provider = appStore.getWaReadyProvider(providerKey);
+          if (!provider) {
+            await safeTelegramCall("admin.waReadyNotFound", () =>
+              bot.answerCallbackQuery(query.id, { text: "الموقع غير موجود.", show_alert: true })
+            );
+            return true;
+          }
+          const menu = buildSingleWaReadyProviderMenu("ar", provider);
+          await safeTelegramCall("admin.waReadyManage", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:wa_ready_test:")) {
+          const providerKey = query.data.split(":")[2];
+          await safeTelegramCall("admin.waTestToast", () =>
+            bot.answerCallbackQuery(query.id, { text: "⏳ جاري فحص الرصيد...", show_alert: false })
+          );
+          const res = await checkSmsProviderBalance(providerKey, appStore);
+          await safeTelegramCall("admin.waTestSend", () =>
+            bot.sendMessage(
+              chatId,
+              `🟢 <b>فحص موقع واتساب (${escapeHtml(res.name)}):</b>\n\n• الحالة: ${res.statusText}\n• الرصيد الحالي: <b>${escapeHtml(res.formatted)}</b>`,
+              { parse_mode: "HTML" }
+            )
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:wa_ready_toggle:")) {
+          const providerKey = query.data.split(":")[2];
+          appStore.toggleWaReadyProvider(providerKey);
+          const provider = appStore.getWaReadyProvider(providerKey);
+          const menu = provider
+            ? buildSingleWaReadyProviderMenu("ar", provider)
+            : buildWaReadyProvidersMenu("ar", appStore);
+          await safeTelegramCall("admin.waReadyToggle", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data === "admin:wa_ready_add") {
+          setUserState(query.from.id, "ADMIN_AWAITING_WA_READY_ADD_NAME");
+          await safeTelegramCall("admin.waReadyAddPrompt", () =>
+            bot.sendMessage(chatId, "🟢 <b>إضافة موقع API أرقام واتساب جاهزة جديد:</b>\n\nأرسل اسم الموقع (مثال: واتساب HeroSMS):\nأو اكتب <code>Cancel</code> للإلغاء:", { parse_mode: "HTML" })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:edit_wa_ready_key:")) {
+          const providerKey = query.data.split(":")[2];
+          setUserState(query.from.id, "ADMIN_AWAITING_WA_READY_KEY", { providerKey });
+          await safeTelegramCall("admin.editWaReadyKey", () =>
+            bot.sendMessage(chatId, `أرسل المفتاح (API Key) الجديد لموقع واتساب [${providerKey}]:\nأو اكتب Cancel للإلغاء:`)
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:edit_wa_ready_url:")) {
+          const providerKey = query.data.split(":")[2];
+          setUserState(query.from.id, "ADMIN_AWAITING_WA_READY_URL", { providerKey });
+          await safeTelegramCall("admin.editWaReadyUrl", () =>
+            bot.sendMessage(chatId, `أرسل الرابط (Base URL) الجديد لموقع واتساب [${providerKey}]:\nأو اكتب Cancel للإلغاء:`)
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:edit_wa_ready_name:")) {
+          const providerKey = query.data.split(":")[2];
+          setUserState(query.from.id, "ADMIN_AWAITING_WA_READY_NAME", { providerKey });
+          await safeTelegramCall("admin.editWaReadyName", () =>
+            bot.sendMessage(chatId, `أرسل الاسم الجديد لموقع واتساب [${providerKey}]:\nأو اكتب Cancel للإلغاء:`)
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:delete_wa_ready:")) {
+          const providerKey = query.data.split(":")[2];
+          appStore.deleteWaReadyProvider(providerKey);
+          await safeTelegramCall("admin.waReadyDeleteToast", () =>
+            bot.answerCallbackQuery(query.id, { text: "🗑️ تم حذف موقع واتساب بنجاح.", show_alert: true })
+          );
+          const menu = buildWaReadyProvidersMenu("ar", appStore);
+          await safeTelegramCall("admin.waReadyAfterDelete", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
         return false;
     }
   } catch (error) {
@@ -1463,6 +1777,21 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
         if (query.data === "service:social_boost") {
           clearUserState(user.userId);
+          const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : { enabled: true };
+          if (smmCfg.enabled === false) {
+            await safeTelegramCall("service.socialBoost.paused", () =>
+              bot.editMessageText(
+                `⏸️ <b>قسم خدمة الرشق (SMM) متوقف مؤقتاً للصيانة</b>\n━━━━━━━━━━━━━━━━━━━\n${smmCfg.maintenanceMessage || "نعمل على تحديث هذا القسم وسيعود للعمل قريباً."}`,
+                {
+                  chat_id: chatId,
+                  message_id: messageId,
+                  parse_mode: "HTML",
+                  reply_markup: { inline_keyboard: [[{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }]] },
+                }
+              )
+            );
+            return true;
+          }
           await sendSocialBoostMenu(bot, chatId, user, { messageId });
           return true;
         }

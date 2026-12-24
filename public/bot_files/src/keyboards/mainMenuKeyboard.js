@@ -14,7 +14,7 @@ function getVaultXWebAppUrl() {
 }
 
 
-function getMainMenuKeyboard(lang = "ar") {
+function getMainMenuKeyboard(lang = "ar", options = {}) {
   const isAr = lang === "ar";
   const L = {
     whatsapp_ready: isAr ? "🟢 جاهز WhatsApp" : "🟢 Ready WhatsApp",
@@ -27,32 +27,39 @@ function getMainMenuKeyboard(lang = "ar") {
     api_key: "🔑 API KEY",
     more: isAr ? "🎛 المزيد ..." : "🎛 More ...",
     policy: isAr ? "📋 سياسة الاستخدام" : "📋 Usage Policy",
+    admin: isAr ? "👑 لوحة الإدارة (للمالك فقط)" : "👑 Owner Admin Panel",
   };
 
-  return {
-    inline_keyboard: [
-      [
-        { text: L.whatsapp_ready, callback_data: "service:whatsapp_ready" },
-        { text: L.telegram_ready, callback_data: "service:telegram_ready" },
-      ],
-      [
-        { text: L.recharge, callback_data: "service:balance_topup", style: "success" },
-        { text: L.transfer, callback_data: "action:transfer_balance" },
-      ],
-      [
-        { text: L.account, callback_data: "menu:account" },
-        { text: L.social_boost, callback_data: "service:social_boost" },
-      ],
-      [
-        { text: L.support, url: "https://t.me/Engineeer000" },
-        { text: L.api_key, callback_data: "menu:api_key" },
-      ],
-      [
-        { text: L.more, callback_data: "menu:more" },
-        { text: L.policy, callback_data: "menu:policy" },
-      ],
+  const rows = [
+    [
+      { text: L.whatsapp_ready, callback_data: "service:whatsapp_ready" },
+      { text: L.telegram_ready, callback_data: "service:telegram_ready" },
     ],
-  };
+    [
+      { text: L.recharge, callback_data: "service:balance_topup", style: "success" },
+      { text: L.transfer, callback_data: "action:transfer_balance" },
+    ],
+    [
+      { text: L.account, callback_data: "menu:account" },
+      { text: L.social_boost, callback_data: "service:social_boost" },
+    ],
+    [
+      { text: L.support, url: "https://t.me/Engineeer000" },
+      { text: L.api_key, callback_data: "menu:api_key" },
+    ],
+    [
+      { text: L.more, callback_data: "menu:more" },
+      { text: L.policy, callback_data: "menu:policy" },
+    ],
+  ];
+
+  if (options && options.isAdmin === true) {
+    rows.push([
+      { text: L.admin, callback_data: "admin:panel", style: "primary" },
+    ]);
+  }
+
+  return { inline_keyboard: rows };
 }
 
 function getPersistentHomeReplyKeyboard(lang = "ar") {
@@ -193,44 +200,31 @@ function getChannelsKeyboard(lang = "ar") {
 }
 
 function getAdminPanelKeyboard(lang = "ar") {
+  const isAr = lang === "ar";
   return {
     inline_keyboard: [
       [
-        { text: lang === "ar" ? "💳 شحن رصيدي (المدير)" : "💳 Topup My Balance", callback_data: "admin:add_my_balance" },
-        { text: t(lang, "admin_btn_add_balance"), callback_data: "admin:add_balance" },
+        { text: isAr ? "💰 المركز المالي والأرصدة" : "💰 Financial Center", callback_data: "admin:finance_center", style: "success" },
+        { text: isAr ? "🩺 المشكلات والتشخيص" : "🩺 Diagnostics", callback_data: "admin:diagnostics", style: "danger" },
       ],
       [
-        { text: lang === "ar" ? "📡 فحص المزودين والأرصدة" : "📡 Check Providers & Balances", callback_data: "admin:check_providers" },
+        { text: isAr ? "🟢 إدارة جاهز WhatsApp" : "🟢 Manage WhatsApp", callback_data: "admin:hub:wa" },
+        { text: isAr ? "✈️ إدارة جاهز Telegram" : "✈️ Manage Telegram", callback_data: "admin:hub:tg" },
       ],
       [
-        { text: lang === "ar" ? "📱 مزودو الأرقام (SMS)" : "📱 SMS Providers", callback_data: "admin:providers" },
-        { text: lang === "ar" ? "🚀 مزودو الرشق (SMM)" : "🚀 SMM Providers", callback_data: "admin:smm_providers" },
+        { text: isAr ? "🚀 إدارة خدمة الرشق" : "🚀 Manage SMM", callback_data: "admin:hub:smm" },
+        { text: isAr ? "📋 سجل المبيعات والطلبات" : "📋 Orders Log", callback_data: "admin:orders_log:all" },
       ],
       [
-        { text: lang === "ar" ? "⚡ إدارة مزودين أرقام جاهزة" : "⚡ Ready TG Providers", callback_data: "admin:tg_ready_providers" },
+        { text: isAr ? "👥 العملاء والأرصدة" : "👥 Users & Balances", callback_data: "admin:users_hub" },
+        { text: isAr ? "📢 إذاعة للعملاء" : "📢 Broadcast", callback_data: "admin:broadcast" },
       ],
       [
-        { text: t(lang, "admin_btn_view_users"), callback_data: "admin:view_users" },
-        { text: t(lang, "admin_btn_export_users"), callback_data: "admin:export_users" },
+        { text: isAr ? "💳 شحن رصيدي (المالك)" : "💳 Topup Owner", callback_data: "admin:add_my_balance" },
+        { text: isAr ? "📦 النسخ الاحتياطي" : "📦 Backup", callback_data: "admin:upload_data" },
       ],
       [
-        { text: t(lang, "admin_btn_deduct_balance"), callback_data: "admin:deduct_balance" },
-        { text: t(lang, "admin_btn_earnings"), callback_data: "admin:earnings" },
-      ],
-      [
-        { text: t(lang, "admin_btn_broadcast"), callback_data: "admin:broadcast" },
-        { text: t(lang, "admin_btn_detailed_stats"), callback_data: "admin:detailed_stats" },
-      ],
-      [
-        { text: t(lang, "admin_btn_edit_prices"), callback_data: "admin:edit_prices" },
-        { text: t(lang, "admin_btn_manage_services"), callback_data: "admin:manage_services" },
-      ],
-      [
-        { text: t(lang, "admin_btn_upload_data"), callback_data: "admin:upload_data" },
-        { text: t(lang, "admin_btn_bot_errors"), callback_data: "admin:bot_errors" },
-      ],
-      [
-        { text: lang === "ar" ? "🔙 العودة للقائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" },
+        { text: isAr ? "🔙 العودة للقائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" },
       ],
     ],
   };

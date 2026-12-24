@@ -1,11 +1,23 @@
 {
   "services": {
-    "virtual_numbers": {
+    "telegram_ready": {
+      "price": 1,
+      "enabled": true
+    },
+    "whatsapp_ready": {
       "price": 1,
       "enabled": true
     },
     "social_boost": {
       "price": 2,
+      "enabled": true
+    },
+    "balance_topup": {
+      "price": 0,
+      "enabled": true
+    },
+    "virtual_numbers": {
+      "price": 1,
       "enabled": true
     },
     "game_topup": {
@@ -34,10 +46,6 @@
     },
     "other_services": {
       "price": 1.5,
-      "enabled": true
-    },
-    "balance_topup": {
-      "price": 0,
       "enabled": true
     }
   },
@@ -79,5 +87,57 @@
       "enabled": false
     }
   },
-  "smmProviders": []
+  "smmProviders": [],
+  "tgReadyProviders": {
+    "tg_server1": {
+      "key": "tg_server1",
+      "name": "تيليجرام 1 (Grizzly)",
+      "baseUrl": "https://api.grizzlysms.com/stubs/handler_api.php",
+      "apiKey": "",
+      "enabled": true
+    },
+    "tg_server2": {
+      "key": "tg_server2",
+      "name": "تيليجرام 2 (HeroSMS)",
+      "baseUrl": "https://hero-sms.com/stubs/handler_api.php",
+      "apiKey": "",
+      "enabled": true
+    }
+  },
+  "waReadyProviders": {
+    "wa_server1": {
+      "key": "wa_server1",
+      "name": "واتساب 1 (HeroSMS)",
+      "baseUrl": "https://hero-sms.com/stubs/handler_api.php",
+      "apiKey": "",
+      "enabled": true
+    },
+    "wa_server2": {
+      "key": "wa_server2",
+      "name": "واتساب 2 (Grizzly)",
+      "baseUrl": "https://api.grizzlysms.com/stubs/handler_api.php",
+      "apiKey": "",
+      "enabled": true
+    }
+  },
+  "serviceSettings": {
+    "whatsapp_ready": {
+      "enabled": true,
+      "profitMarginPercent": 30,
+      "exchangeRateRubPerUsd": 85,
+      "maintenanceMessage": ""
+    },
+    "telegram_ready": {
+      "enabled": true,
+      "profitMarginPercent": 30,
+      "exchangeRateRubPerUsd": 85,
+      "maintenanceMessage": ""
+    },
+    "social_boost": {
+      "enabled": true,
+      "profitMarginPercent": 30,
+      "exchangeRateRubPerUsd": 30,
+      "maintenanceMessage": ""
+    }
+  }
 }

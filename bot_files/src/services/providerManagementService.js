@@ -567,8 +567,8 @@ function buildSmmProvidersMenu(lang = "ar", appStore) {
   ]);
 
   rows.push([
-    { text: "📡 فحص جميع المزودين والأرصدة", callback_data: "admin:check_providers" },
-    { text: "🔙 رجوع للوحة التحكم", callback_data: "admin:panel" },
+    { text: "💰 فحص أرصدة الرشق", callback_data: "admin:svc_check:smm" },
+    { text: "🔙 رجوع لإدارة الرشق", callback_data: "admin:hub:smm" },
   ]);
 
   return { text: lines.join("\n"), keyboard: { inline_keyboard: rows } };
@@ -648,19 +648,22 @@ function buildTgReadyProvidersMenu(lang = "ar", appStore) {
   list.forEach((p) => {
     rows.push([
       {
-        text: `⚙️ إعدادات: ${p.name}`,
+        text: `⚙️ ${p.name}`,
         callback_data: `admin:tg_ready_manage:${p.key}`,
       },
       {
-        text: p.enabled !== false ? "🔴 تعطيل" : "🟢 تفعيل",
-        callback_data: `admin:tg_ready_toggle:${p.key}`,
+        text: "🔍 فحص الرصيد",
+        callback_data: `admin:tg_ready_test:${p.key}`,
       },
     ]);
   });
 
   rows.push([
-    { text: "➕ إضافة موقع أرقام جاهزة جديد", callback_data: "admin:tg_ready_add" },
-    { text: "🔙 رجوع للوحة التحكم", callback_data: "admin:panel" },
+    { text: "➕ إضافة موقع تيليجرام جديد", callback_data: "admin:tg_ready_add" },
+    { text: "💰 فحص الكل", callback_data: "admin:svc_check:tg" },
+  ]);
+  rows.push([
+    { text: "🔙 رجوع لإدارة جاهز Telegram", callback_data: "admin:hub:tg" },
   ]);
 
   return { text: lines.join("\n"), keyboard: { inline_keyboard: rows } };
@@ -675,12 +678,15 @@ function buildSingleTgReadyProviderMenu(lang = "ar", provider) {
     "────────────────────",
     `• <b>الحالة:</b> ${provider.enabled !== false ? "✅ مفعّل" : "❌ معطّل"}`,
     `• <b>الرابط (Base URL):</b> <code>${provider.baseUrl || "غير محدد"}</code>`,
-    `• <b>المفتاح (API Key):</b> <code>${provider.apiKey ? "••••" + provider.apiKey.slice(-6) : "غير محدد"}</code>`,
+    `• <b>المفتاح (API Key):</b> <code>${provider.apiKey ? "••••" + provider.apiKey.slice(-4) : "غير محدد"}</code>`,
     "────────────────────",
   ];
 
   const keyboard = {
     inline_keyboard: [
+      [
+        { text: "🔍 فحص الاتصال والرصيد الآن", callback_data: `admin:tg_ready_test:${provider.key}` },
+      ],
       [
         { text: `${provider.enabled !== false ? "🔴 تعطيل الموقع" : "🟢 تفعيل الموقع"}`, callback_data: `admin:tg_ready_toggle:${provider.key}` },
       ],
@@ -693,7 +699,7 @@ function buildSingleTgReadyProviderMenu(lang = "ar", provider) {
         { text: "🗑️ حذف الموقع", callback_data: `admin:delete_tg_ready:${provider.key}` },
       ],
       [
-        { text: "🔙 رجوع لمزودي أرقام تيليجرام", callback_data: "admin:tg_ready_providers" },
+        { text: "🔙 رجوع لمواقع تيليجرام", callback_data: "admin:tg_ready_providers" },
       ],
     ],
   };

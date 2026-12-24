@@ -32,9 +32,16 @@ const ACTIVATIONS_CHANNEL_ID = parseChannelId(process.env.ACTIVATIONS_CHANNEL_ID
 const PRO_ACCOUNTS_CHANNEL_ID = parseChannelId(process.env.PRO_ACCOUNTS_CHANNEL_ID, -1003869626536);
 const ADMIN_CHANNEL_ID = parseChannelId(process.env.ADMIN_CHANNEL_ID, PRO_ACCOUNTS_CHANNEL_ID);
 
+function isAdminUser(userId) {
+  const num = Number(userId);
+  if (!Number.isFinite(num) || num <= 0) return false;
+  return adminIds.includes(num);
+}
+
 module.exports = {
   ADMIN_ID,
   ADMIN_IDS: adminIds,
+  isAdminUser,
   BOT_TOKEN,
   CRYPTO_PAY_TOKEN,
   CRYPTOMUS_MERCHANT_ID,

@@ -1,4 +1,25 @@
-﻿require("dotenv").config();
+require("dotenv").config();
+
+process.on("uncaughtException", (error) => {
+  console.error("[CRITICAL] Uncaught Exception caught to prevent crash:", error);
+  try {
+    const { logBotError } = require("./services/errorLogger");
+    logBotError("process.uncaughtException", error);
+  } catch (_) {}
+});
+
+process.on("unhandledRejection", (reason, promise) => {
+  console.error("[CRITICAL] Unhandled Promise Rejection at:", promise, "reason:", reason);
+  try {
+    const { logBotError } = require("./services/errorLogger");
+    logBotError("process.unhandledRejection", reason);
+  } catch (_) {}
+});
+
+process.on("SIGHUP", () => {
+  console.log("[process] Received SIGHUP (terminal disconnected). Bot remains running.");
+});
+
 const http = require("http");
 const TelegramBot = require("node-telegram-bot-api");
 const {
@@ -19,7 +40,8 @@ const {
   getServicePrices,
   getProviderCountries,
 } = require("./services/grizzlyService");
-const { getSmsProvider } = require("./constants/smsProviders");
+const { getSmsProvider, setSmsProviderAppStore } = require("./constants/smsProviders");
+const { setTgReadyProviderAppStore } = require("./constants/tgReadyProviders");
 const { getGrizzlyServiceCode, getGrizzlyCountryMeta } = require("./constants/grizzly");
 const { t, getUserLang } = require("./locales");
 const {
@@ -95,6 +117,8 @@ if (telegramBaseApiUrl) {
 
 const bot = new TelegramBot(BOT_TOKEN, botOptions);
 const appStore = new AppStore();
+setSmsProviderAppStore(appStore);
+setTgReadyProviderAppStore(appStore);
 const appContext = {
   botUsername: "VaultX",
 };
@@ -338,7 +362,7 @@ async function handleCryptomusWebhookEvent(rawBody, parsedPayload) {
   return { ok: true };
 }
 
-const renderPort = Number(process.env.PORT || 0);
+const renderPort = Number(process.env.PORT || 3000);
 if (Number.isFinite(renderPort) && renderPort > 0) {
   const readJsonBody = (req) => new Promise((resolve, reject) => {
     let body = "";
@@ -1063,6 +1087,10 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
     }
   }).listen(renderPort, "0.0.0.0", () => {
     console.log(`[web] health endpoint listening on :${renderPort}`);
+    // Self-ping keep-alive loop to keep container active 24/7
+    setInterval(() => {
+      http.get(`http://127.0.0.1:${renderPort}/`, () => {}).on("error", () => {});
+    }, 2 * 60 * 1000);
   });
 }
 
@@ -1130,9 +1158,9 @@ function buildSmsReceivedText(lang, { number, code, password = t(lang, "virtualN
 
 // cache is managed by grizzlyCacheService and SMM cache service
 fetchAndCachePrices();
-fetchAndCacheSmmServices();
+fetchAndCacheSmmServices(false, appStore);
 setInterval(fetchAndCachePrices, 24 * 60 * 60 * 1000);
-setInterval(fetchAndCacheSmmServices, 24 * 60 * 60 * 1000);
+setInterval(() => fetchAndCacheSmmServices(false, appStore), 24 * 60 * 60 * 1000);
 
 bot.onText(/\/start(?:\s+(.+))?/, async (msg) => {
   try {
@@ -1591,27 +1619,42 @@ bot.on("message", async (msg) => {
 bot.on("polling_error", (error) => {
   try {
     logBotError("polling_error", error);
-    if (isNetworkPermissionError(error)) {
-      if (!pollingRestartTimer) {
-        pollingRestartTimer = setTimeout(async () => {
-          pollingRestartTimer = null;
-          try {
-            await bot.stopPolling({ cancel: false });
-          } catch (_) {}
-          try {
-            await bot.startPolling();
-            pollingRestartDelayMs = 5000;
-          } catch (restartError) {
-            logBotError("polling_restart", restartError);
-            pollingRestartDelayMs = Math.min(pollingRestartDelayMs * 2, 60000);
-          }
-        }, pollingRestartDelayMs);
-      }
+    const errText = String(error?.message || error?.code || "").toLowerCase();
+    if (errText.includes("409 conflict") || errText.includes("terminated by other getupdates")) {
+      console.warn("[polling] 409 Conflict detected. Another instance may be active using the same BOT_TOKEN.");
     }
   } catch (innerError) {
     console.error("Fatal polling logger failure:", innerError.message);
   }
 });
+
+// --- 24/7 Self-Healing Heartbeat & Polling Supervisor ---
+// Runs every 10 seconds to ensure polling is ALWAYS ACTIVE
+setInterval(async () => {
+  try {
+    if (bot && typeof bot.isPolling === "function") {
+      if (!bot.isPolling()) {
+        console.log("[heartbeat-supervisor] Polling detected as inactive. Starting polling now...");
+        await bot.startPolling({ restart: true }).catch((err) => {
+          console.error("[heartbeat-supervisor] Polling start error:", err?.message || err);
+        });
+      }
+    }
+  } catch (hbErr) {
+    console.error("[heartbeat-supervisor] Error during check:", hbErr.message);
+  }
+}, 10000);
+
+// Ping Telegram API every 2 minutes to keep network socket active
+setInterval(async () => {
+  try {
+    if (bot) {
+      await bot.getMe();
+    }
+  } catch (pingErr) {
+    console.warn("[heartbeat-ping] getMe ping warning:", pingErr?.message || pingErr);
+  }
+}, 120000);
 
 bot.onText(/\/app/, async (msg) => {
   try {
@@ -1639,18 +1682,20 @@ async function bootstrap() {
           },
         })
       );
-      await safeTelegramCall("bootstrap.sendProAppLaunch", () =>
-        bot.sendMessage(
-          ADMIN_CHANNEL_ID,
-          "VaultX Pro menu button configured.",
-          {
-            disable_web_page_preview: true,
-            reply_markup: {
-              inline_keyboard: [[{ text: "Open VaultX Pro", web_app: { url: webAppUrl } }]],
-            },
-          }
-        )
-      );
+      if (ADMIN_CHANNEL_ID) {
+        await safeTelegramCall("bootstrap.sendProAppLaunch", () =>
+          bot.sendMessage(
+            ADMIN_CHANNEL_ID,
+            "VaultX Pro menu button configured.",
+            {
+              disable_web_page_preview: true,
+              reply_markup: {
+                inline_keyboard: [[{ text: "Open VaultX Pro", web_app: { url: webAppUrl } }]],
+              },
+            }
+          )
+        );
+      }
     } else {
       console.log("[webapp] PUBLIC_BASE_URL/TELEGRAM_WEBAPP_URL is missing, menu button was not configured.");
     }

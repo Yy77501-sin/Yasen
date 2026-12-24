@@ -67,18 +67,18 @@ function parseServiceMeta(service) {
   };
 }
 
-function calculatePricePerUnitRub(rateValue) {
+function calculatePricePerUnitRub(rateValue, marginMultiplier = 1.3) {
   const rate = Number(rateValue || 0);
   if (!Number.isFinite(rate) || rate <= 0) return null;
   const rateMultiplier = Number(USD_TO_RUB_RATE || 30);
-  return Number((((rate / 1000) * rateMultiplier) * 1.3).toFixed(4));
+  return Number((((rate / 1000) * rateMultiplier) * marginMultiplier).toFixed(4));
 }
 
-function calculatePricePer1000Rub(rateValue) {
+function calculatePricePer1000Rub(rateValue, marginMultiplier = 1.3) {
   const rate = Number(rateValue || 0);
   if (!Number.isFinite(rate) || rate <= 0) return null;
   const rateMultiplier = Number(USD_TO_RUB_RATE || 30);
-  return Number(((rate * rateMultiplier) * 1.3).toFixed(4));
+  return Number(((rate * rateMultiplier) * marginMultiplier).toFixed(4));
 }
 
 /**
@@ -227,7 +227,7 @@ function cleanServiceNameAr(rawName = "", platformLabelAr = "", categoryLabelAr 
   return text.slice(0, 50);
 }
 
-function buildEntry(apiService, previousEntry = null, providerInfo = null) {
+function buildEntry(apiService, previousEntry = null, providerInfo = null, marginMultiplier = 1.3) {
   const serviceId = String(apiService.service || apiService.id || apiService.sid || previousEntry?.serviceId || "");
   const curated = getCuratedServiceInfo(serviceId);
 
@@ -238,8 +238,8 @@ function buildEntry(apiService, previousEntry = null, providerInfo = null) {
   const category = curated?.category || detectCategory(rawName, rawCat, platform.key);
 
   const rateUsdPer1000 = Number(apiService.rate ?? previousEntry?.rateUsdPer1000 ?? previousEntry?.rate ?? 0);
-  const pricePerUnitRub = calculatePricePerUnitRub(rateUsdPer1000) ?? previousEntry?.pricePerUnitRub ?? null;
-  const pricePer1000Rub = calculatePricePer1000Rub(rateUsdPer1000) ?? previousEntry?.pricePer1000Rub ?? null;
+  const pricePerUnitRub = calculatePricePerUnitRub(rateUsdPer1000, marginMultiplier) ?? previousEntry?.pricePerUnitRub ?? null;
+  const pricePer1000Rub = calculatePricePer1000Rub(rateUsdPer1000, marginMultiplier) ?? previousEntry?.pricePer1000Rub ?? null;
   const meta = parseServiceMeta(apiService);
   const description = String(apiService.desc || apiService.description || previousEntry?.description || "").trim();
 
@@ -360,11 +360,16 @@ async function fetchAndCacheSmmServices(force = false, appStore = null) {
         apiServices = normalizeApiResponse(postResponse.data);
       }
 
+      const smmCfg = appStore && typeof appStore.getServiceSetting === "function"
+        ? appStore.getServiceSetting("social_boost")
+        : { profitMarginPercent: 30 };
+      const smmMarginMultiplier = 1 + Math.max(0, Number(smmCfg.profitMarginPercent ?? 30)) / 100;
+
       if (Array.isArray(apiServices) && apiServices.length > 0) {
         for (const apiService of apiServices) {
           const serviceId = String(apiService.service || apiService.id || apiService.sid || "");
           if (!serviceId) continue;
-          const entry = buildEntry(apiService, previousMap.get(serviceId), provider);
+          const entry = buildEntry(apiService, previousMap.get(serviceId), provider, smmMarginMultiplier);
           if (entry) {
             allMergedMap.set(serviceId, entry);
           }

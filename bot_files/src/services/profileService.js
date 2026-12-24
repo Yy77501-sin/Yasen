@@ -16,6 +16,8 @@ const {
   getAdminPanelKeyboard,
   getServicesManagementKeyboard,
 } = require("../keyboards/mainMenuKeyboard");
+const { isAdminUser } = require("../config");
+const { getRecentErrors } = require("./errorLogger");
 const { escapeHtml, formatRuble, formatUsd, getUserUsdBalance, getDisplayName } = require("../utils/formatters");
 const { safeTelegramCall } = require("./telegramSafe");
 const { getUserLang, t } = require("../locales");
@@ -463,8 +465,40 @@ function buildGiftPromptText(lang) {
   );
 }
 
-function buildAdminPanelText(lang) {
-  return [`<b>${t(lang, "admin_title")}</b>`, "", t(lang, "admin_panel_body")].join("\n");
+function buildAdminPanelText(lang, appStore = null) {
+  if (!appStore) {
+    return [
+      "👑 <b>لوحة إدارة المالك الشاملة</b>",
+      FRAME,
+      "اختر القسم المطلوب لإدارة البوت بالكامل.",
+    ].join("\n");
+  }
+
+  const fin = typeof appStore.getCustomerFinancialSummary === "function"
+    ? appStore.getCustomerFinancialSummary()
+    : { totalUsers: 0, totalRub: 0, totalLiabilityUsd: 0, todayProfitsRub: 0 };
+
+  const waCfg = appStore.getServiceSetting ? appStore.getServiceSetting("whatsapp_ready") : { enabled: true };
+  const tgCfg = appStore.getServiceSetting ? appStore.getServiceSetting("telegram_ready") : { enabled: true };
+  const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : { enabled: true };
+  const errCount = (getRecentErrors(20) || []).length;
+
+  const waCount = Object.keys(appStore.getWaReadyProviders ? appStore.getWaReadyProviders() : {}).length;
+  const tgCount = Object.keys(appStore.getTgReadyProviders ? appStore.getTgReadyProviders() : {}).length;
+  const smmCount = (appStore.getSmmProviders ? appStore.getSmmProviders() : []).length;
+
+  return [
+    "👑 <b>مركز قيادة المالك (سري للمالك فقط)</b>",
+    FRAME,
+    `👥 <b>العملاء:</b> <code>${fin.totalUsers}</code> | <b>محافظ العملاء:</b> <code>$${formatUsd(fin.totalLiabilityUsd)}</code> (<code>${formatRuble(fin.totalRub)} ₽</code>)`,
+    `💹 <b>أرباح اليوم:</b> <code>${formatRuble(fin.todayProfitsRub)} ₽</code> | ⚠️ <b>أخطاء مسجلة:</b> <code>${errCount}</code>`,
+    FRAME,
+    `${waCfg.enabled !== false ? "🟢" : "🔴"} <b>جاهز WhatsApp:</b> ${waCfg.enabled !== false ? "مفعّل" : "متوقف"} (${waCount} موقع | +${waCfg.profitMarginPercent ?? 30}%)`,
+    `${tgCfg.enabled !== false ? "🟢" : "🔴"} <b>جاهز Telegram:</b> ${tgCfg.enabled !== false ? "مفعّل" : "متوقف"} (${tgCount} موقع | +${tgCfg.profitMarginPercent ?? 30}%)`,
+    `${smmCfg.enabled !== false ? "🟢" : "🔴"} <b>خدمة الرشق SMM:</b> ${smmCfg.enabled !== false ? "مفعّل" : "متوقف"} (${smmCount} موقع | +${smmCfg.profitMarginPercent ?? 30}%)`,
+    FRAME,
+    "⬇️ <i>كل خدمة لها إدارة ومواقع API مستقلة كلياً:</i>",
+  ].join("\n");
 }
 
 module.exports = {
@@ -473,12 +507,21 @@ module.exports = {
     safeTelegramCall("sendPersistentHomeBar", () =>
       bot.sendMessage(
         chatId,
-        lang === "ar" ? "♠ VaultX Pro | API ♠" : "♠ VaultX Pro | API ♠",
+        "♠ VaultX Pro | API ♠",
         { reply_markup: getPersistentHomeReplyKeyboard(lang) }
       )
     ),
-  sendMainMenu: (bot, chatId, user, options = {}) =>
-    sendOrEditMessage(bot, chatId, buildMainMenuText(user), getMainMenuKeyboard(getUserLang(user)), options.messageId, "sendMainMenu"),
+  sendMainMenu: (bot, chatId, user, options = {}) => {
+    const isAdmin = options.isAdmin !== undefined ? Boolean(options.isAdmin) : isAdminUser(user?.userId);
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      buildMainMenuText(user),
+      getMainMenuKeyboard(getUserLang(user), { isAdmin }),
+      options.messageId,
+      "sendMainMenu"
+    );
+  },
   sendApiKeyMenu: (bot, chatId, user, options = {}) => {
     const lang = getUserLang(user);
     const hasKey = Boolean(user?.apiKey && String(user.apiKey).trim());
@@ -545,7 +588,14 @@ module.exports = {
   sendTransferInstructions: (bot, chatId, options = {}) =>
     sendOrEditMessage(bot, chatId, buildTransferText(options.lang || "ar"), getBackToMainMenuKeyboard(options.lang || "ar"), options.messageId, "sendTransferInstructions"),
   sendAdminPanel: (bot, chatId, options = {}) =>
-    sendOrEditMessage(bot, chatId, buildAdminPanelText(options.lang || "ar"), getAdminPanelKeyboard(options.lang || "ar"), options.messageId, "sendAdminPanel"),
+    sendOrEditMessage(
+      bot,
+      chatId,
+      buildAdminPanelText(options.lang || "ar", options.appStore || null),
+      getAdminPanelKeyboard(options.lang || "ar"),
+      options.messageId,
+      "sendAdminPanel"
+    ),
   sendServiceToggleMenu: (bot, chatId, services, options = {}) =>
     sendOrEditMessage(bot, chatId, `<b>${t(options.lang || "ar", "admin_btn_manage_services")}</b>`, getServicesManagementKeyboard(services, "toggle", options.lang || "ar"), options.messageId, "sendServiceToggleMenu"),
   sendServicePricesMenu: (bot, chatId, services, options = {}) =>

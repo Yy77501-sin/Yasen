@@ -41,6 +41,7 @@ const {
   getProviderCountries,
 } = require("./services/grizzlyService");
 const { getSmsProvider, setSmsProviderAppStore } = require("./constants/smsProviders");
+const { setTgReadyProviderAppStore } = require("./constants/tgReadyProviders");
 const { getGrizzlyServiceCode, getGrizzlyCountryMeta } = require("./constants/grizzly");
 const { t, getUserLang } = require("./locales");
 const {
@@ -117,6 +118,7 @@ if (telegramBaseApiUrl) {
 const bot = new TelegramBot(BOT_TOKEN, botOptions);
 const appStore = new AppStore();
 setSmsProviderAppStore(appStore);
+setTgReadyProviderAppStore(appStore);
 const appContext = {
   botUsername: "VaultX",
 };

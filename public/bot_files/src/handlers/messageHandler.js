@@ -427,7 +427,7 @@ async function handleAdminState(bot, msg, appStore) {
     if (textTrim.toLowerCase() === "cancel" || textTrim === "الغاء" || textTrim === "إلغاء") {
       clearUserState(msg.from.id);
       await safeTelegramCall("handleAdminState.cancel", () => bot.sendMessage(msg.chat.id, "❌ تم إلغاء العملية."));
-      await sendAdminPanel(bot, msg.chat.id, { lang: adminLang });
+      await sendAdminPanel(bot, msg.chat.id, { lang: adminLang, appStore });
       return true;
     }
 
@@ -1124,6 +1124,150 @@ async function handleAdminState(bot, msg, appStore) {
       const { buildSingleTgReadyProviderMenu } = require("../services/providerManagementService");
       const menu = buildSingleTgReadyProviderMenu("ar", added);
       await safeSendHtmlOrText(bot, msg.chat.id, `✅ <b>تمت إضافة موقع أرقام تيليجرام الجاهزة بنجاح!</b>\n\n` + menu.text, `✅ تمت إضافة موقع أرقام تيليجرام الجاهزة بنجاح!`, { reply_markup: menu.keyboard });
+      return true;
+    }
+
+    // --- Isolated Per-Service Profit Margin ---
+    if (state.name === "ADMIN_AWAITING_SVC_MARGIN") {
+      const val = Number(textTrim.replace(/%/g, "").trim());
+      if (!Number.isFinite(val) || val < 0 || val > 500) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال نسبة مئوية صحيحة بين 0 و 500 (مثال: <code>25</code> أو <code>40</code>):", "⚠️ يرجى إرسال نسبة صحيحة بين 0 و 500:");
+        return true;
+      }
+      const hubKey = state.hubKey || "tg";
+      const serviceKey = state.serviceKey || (hubKey === "wa" ? "whatsapp_ready" : (hubKey === "tg" ? "telegram_ready" : "social_boost"));
+      appStore.updateServiceSetting(serviceKey, { profitMarginPercent: Number(val.toFixed(2)) });
+      clearUserState(msg.from.id);
+      const { buildServiceHub } = require("../services/adminCommandCenterService");
+      const hub = buildServiceHub(hubKey, appStore);
+      await safeSendHtmlOrText(bot, msg.chat.id, `✅ <b>تم تحديث هامش الربح إلى ${val}% بنجاح!</b>\n\n` + hub.text, `✅ تم تحديث هامش الربح إلى ${val}% بنجاح!`, { reply_markup: hub.keyboard });
+      return true;
+    }
+
+    // --- Owner User Search ---
+    if (state.name === "ADMIN_AWAITING_USER_SEARCH") {
+      const target = appStore.findUserByQuery(textTrim);
+      clearUserState(msg.from.id);
+      if (!target) {
+        await safeSendHtmlOrText(bot, msg.chat.id, `❌ لم يتم العثور على أي عميل يطابق: <code>${escapeHtml(textTrim)}</code>`, `❌ لم يتم العثور على العميل.`, {
+          reply_markup: { inline_keyboard: [[{ text: "🔙 إدارة العملاء", callback_data: "admin:users_hub" }]] },
+        });
+        return true;
+      }
+      const { formatUsd, getUserUsdBalance } = require("../utils/formatters");
+      const txs = appStore.getRecentTransactionsForUser(target.userId, 5);
+      const lines = [
+        `👤 <b>بطاقة العميل</b>`,
+        `━━━━━━━━━━━━━━━━━━━`,
+        `• الاسم: <b>${escapeHtml(target.firstName || "-")}</b>`,
+        `• المعرف: ${target.username ? "@" + escapeHtml(target.username) : "غير متوفر"}`,
+        `• الآيدي: <code>${target.userId}</code>`,
+        `• الرصيد: <code>${formatRuble(target.balance)} ₽</code> (≈ <code>$${formatUsd(getUserUsdBalance(target))}</code>)`,
+        `• إجمالي الإيداعات: <code>${formatRuble(target.totalDeposits)} ₽</code>`,
+        `• عدد العمليات: <code>${target.transactionsCount || 0}</code>`,
+        `━━━━━━━━━━━━━━━━━━━`,
+        txs.length ? `آخر العمليات:\n` + txs.map((t, i) => `${i + 1}. ${escapeHtml(t.type || "-")} — ${formatRuble(t.amount || 0)} ₽ (${escapeHtml(t.status || "ok")})`).join("\n") : "لا توجد عمليات مسجلة.",
+      ];
+      await safeSendHtmlOrText(bot, msg.chat.id, lines.join("\n"), lines.join("\n"), {
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: "➕ إضافة رصيد", callback_data: "admin:add_balance" },
+              { text: "➖ خصم رصيد", callback_data: "admin:deduct_balance" },
+            ],
+            [{ text: "🔙 إدارة العملاء", callback_data: "admin:users_hub" }],
+          ],
+        },
+      });
+      return true;
+    }
+
+    // --- WA Ready Providers (100% Isolated) Management States ---
+    if (state.name === "ADMIN_AWAITING_WA_READY_KEY") {
+      const apiKey = textTrim;
+      const providerKey = state.providerKey || "wa_server1";
+      if (!apiKey) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال مفتاح صالح أو كتابة <code>Cancel</code> للإلغاء:", "⚠️ يرجى إرسال مفتاح صالح:");
+        return true;
+      }
+      appStore.updateWaReadyProvider(providerKey, { apiKey });
+      clearUserState(msg.from.id);
+      const { buildSingleWaReadyProviderMenu } = require("../services/adminCommandCenterService");
+      const updated = appStore.getWaReadyProvider(providerKey);
+      const menu = buildSingleWaReadyProviderMenu("ar", updated);
+      await safeSendHtmlOrText(bot, msg.chat.id, `✅ <b>تم تحديث مفتاح API لموقع واتساب [${escapeHtml(updated?.name || providerKey)}] بنجاح!</b>\n\n` + menu.text, `✅ تم تحديث مفتاح موقع واتساب!`, { reply_markup: menu.keyboard });
+      return true;
+    }
+
+    if (state.name === "ADMIN_AWAITING_WA_READY_URL") {
+      const baseUrl = normalizeApiUrl(textTrim);
+      const providerKey = state.providerKey || "wa_server1";
+      if (!baseUrl) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال رابط صالح لموقع واتساب:", "⚠️ يرجى إرسال رابط صالح:");
+        return true;
+      }
+      appStore.updateWaReadyProvider(providerKey, { baseUrl });
+      clearUserState(msg.from.id);
+      const { buildSingleWaReadyProviderMenu } = require("../services/adminCommandCenterService");
+      const updated = appStore.getWaReadyProvider(providerKey);
+      const menu = buildSingleWaReadyProviderMenu("ar", updated);
+      await safeSendHtmlOrText(bot, msg.chat.id, `✅ <b>تم تحديث رابط موقع واتساب [${escapeHtml(updated?.name || providerKey)}] بنجاح!</b>\n\n` + menu.text, `✅ تم تحديث الرابط!`, { reply_markup: menu.keyboard });
+      return true;
+    }
+
+    if (state.name === "ADMIN_AWAITING_WA_READY_NAME") {
+      const name = textTrim;
+      const providerKey = state.providerKey || "wa_server1";
+      if (!name) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال اسم صالح:", "⚠️ يرجى إرسال اسم صالح:");
+        return true;
+      }
+      appStore.updateWaReadyProvider(providerKey, { name });
+      clearUserState(msg.from.id);
+      const { buildSingleWaReadyProviderMenu } = require("../services/adminCommandCenterService");
+      const updated = appStore.getWaReadyProvider(providerKey);
+      const menu = buildSingleWaReadyProviderMenu("ar", updated);
+      await safeSendHtmlOrText(bot, msg.chat.id, `✅ <b>تم تحديث الاسم بنجاح!</b>\n\n` + menu.text, `✅ تم تحديث الاسم بنجاح!`, { reply_markup: menu.keyboard });
+      return true;
+    }
+
+    if (state.name === "ADMIN_AWAITING_WA_READY_ADD_NAME") {
+      const name = textTrim;
+      if (!name) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال اسم صحيح لموقع واتساب الجديد:", "⚠️ يرجى إرسال اسم صحيح:");
+        return true;
+      }
+      setUserState(msg.from.id, "ADMIN_AWAITING_WA_READY_ADD_URL", { providerName: name });
+      await safeSendHtmlOrText(bot, msg.chat.id, `🌐 <b>اسم الموقع:</b> ${escapeHtml(name)}\n\nأرسل الآن رابط الـ API (Base URL) الخاص بموقع أرقام واتساب:\n<i>مثال: https://hero-sms.com/stubs/handler_api.php</i>\n\nأو اكتب Cancel للإلغاء:`, `أرسل رابط الـ API:`);
+      return true;
+    }
+
+    if (state.name === "ADMIN_AWAITING_WA_READY_ADD_URL") {
+      const url = normalizeApiUrl(textTrim);
+      if (!url) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال رابط صالح لموقع واتساب:", "⚠️ يرجى إرسال رابط صالح:");
+        return true;
+      }
+      setUserState(msg.from.id, "ADMIN_AWAITING_WA_READY_ADD_KEY", { providerName: state.providerName, url });
+      await safeSendHtmlOrText(bot, msg.chat.id, `🔑 <b>اسم الموقع:</b> ${escapeHtml(state.providerName)}\n🌐 <b>الرابط:</b> <code>${escapeHtml(url)}</code>\n\nأرسل الآن مفتاح الـ API (API Key):\n\nأو اكتب Cancel للإلغاء:`, `أرسل مفتاح الـ API:`);
+      return true;
+    }
+
+    if (state.name === "ADMIN_AWAITING_WA_READY_ADD_KEY") {
+      const key = textTrim;
+      if (!key) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال مفتاح API صحيح:", "⚠️ يرجى إرسال مفتاح API صحيح:");
+        return true;
+      }
+      const added = appStore.addWaReadyProvider({
+        name: state.providerName,
+        baseUrl: state.url,
+        apiKey: key,
+      });
+      clearUserState(msg.from.id);
+      const { buildSingleWaReadyProviderMenu } = require("../services/adminCommandCenterService");
+      const menu = buildSingleWaReadyProviderMenu("ar", added);
+      await safeSendHtmlOrText(bot, msg.chat.id, `✅ <b>تمت إضافة موقع أرقام واتساب الجاهزة بنجاح!</b>\n\n` + menu.text, `✅ تمت إضافة موقع واتساب!`, { reply_markup: menu.keyboard });
       return true;
     }
 

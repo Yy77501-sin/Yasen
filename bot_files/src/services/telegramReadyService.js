@@ -108,47 +108,67 @@ const READY_COUNTRIES = [
 
 const ITEMS_PER_PAGE = 20;
 
+function getReadyServiceKey(serviceCode = "tg") {
+  return serviceCode === "wa" ? "whatsapp_ready" : "telegram_ready";
+}
+
+function getReadyServiceConfig(serviceCode = "tg", appStore = null) {
+  const svcKey = getReadyServiceKey(serviceCode);
+  if (appStore && typeof appStore.getServiceSetting === "function") {
+    return appStore.getServiceSetting(svcKey);
+  }
+  return {
+    enabled: true,
+    profitMarginPercent: 30,
+    exchangeRateRubPerUsd: RUB_PER_USD,
+    maintenanceMessage: "",
+  };
+}
+
 function getReadyProviderCandidates(serviceCode = "tg", appStore = null) {
+  if (serviceCode === "wa") {
+    const waProviders = appStore && typeof appStore.getWaReadyProviders === "function"
+      ? appStore.getWaReadyProviders()
+      : {};
+    const enabledWa = Object.keys(waProviders).filter(
+      (k) => waProviders[k]?.enabled !== false && waProviders[k]?.apiKey && String(waProviders[k].apiKey).trim()
+    );
+    return enabledWa;
+  }
+
   const tgProviders = appStore && typeof appStore.getTgReadyProviders === "function"
     ? appStore.getTgReadyProviders()
     : getAllTgReadyProviders();
 
-  const smsProviders = serviceCode === "wa" && appStore && typeof appStore.getSmsProviders === "function"
-    ? appStore.getSmsProviders()
-    : {};
-
-  const combined = serviceCode === "wa"
-    ? { ...smsProviders, ...tgProviders }
-    : tgProviders;
-
-  const enabledKeys = Object.keys(combined).filter(
-    (k) => combined[k]?.enabled !== false && combined[k]?.apiKey && String(combined[k].apiKey).trim()
+  const enabledTg = Object.keys(tgProviders).filter(
+    (k) => tgProviders[k]?.enabled !== false && tgProviders[k]?.apiKey && String(tgProviders[k].apiKey).trim()
   );
 
-  if (enabledKeys.length) {
-    return enabledKeys;
-  }
-
-  return serviceCode === "wa"
-    ? ["server1", "server2", "tg_server1", "tg_server2"]
-    : ["tg_server1", "tg_server2", "server2", "server1"];
+  return enabledTg;
 }
 
 /**
- * Get country prices with 30% profit margin and stock for tg or wa
+ * Get country prices with per-service profit margin and stock for tg or wa
  */
 async function getReadyCountries(serviceCode = "tg", appStore = null) {
   const meta = getReadyServiceMeta(serviceCode);
+  const cfg = getReadyServiceConfig(meta.code, appStore);
+  const marginMultiplier = 1 + Math.max(0, Number(cfg.profitMarginPercent ?? 30)) / 100;
+  const rateRub = Math.max(1, Number(cfg.exchangeRateRubPerUsd || RUB_PER_USD));
+
   let livePrices = null;
   const candidates = getReadyProviderCandidates(meta.code, appStore);
-  const targetProv = candidates[0] || "server2";
+  const targetProv = candidates[0] || null;
 
-  try {
-    livePrices = await getServicePrices(meta.code, targetProv);
-  } catch (_) {}
+  if (targetProv) {
+    try {
+      livePrices = await getServicePrices(meta.code, targetProv);
+    } catch (_) {}
+  }
 
   return READY_COUNTRIES.map((c) => {
-    let usdPrice = c.baseUsd;
+    let usdPrice = Number((c.baseUsd * (marginMultiplier / 1.3)).toFixed(2));
+    if (usdPrice < 0.05) usdPrice = Number(c.baseUsd.toFixed(2));
     let stock = c.defaultStock;
 
     if (livePrices && typeof livePrices === "object") {
@@ -158,7 +178,7 @@ async function getReadyCountries(serviceCode = "tg", appStore = null) {
         const cost = Number(svcData.cost ?? svcData.price ?? 0);
         const count = Number(svcData.count ?? svcData.qty ?? svcData.stock ?? 0);
         if (cost > 0) {
-          usdPrice = Number((cost * 1.30).toFixed(2));
+          usdPrice = Number((cost * marginMultiplier).toFixed(2));
         }
         if (count > 0) {
           stock = count;
@@ -166,13 +186,14 @@ async function getReadyCountries(serviceCode = "tg", appStore = null) {
       }
     }
 
-    const rubPrice = Math.max(15, Math.ceil(usdPrice * RUB_PER_USD));
+    const rubPrice = Math.max(15, Math.ceil(usdPrice * rateRub));
 
     return {
       ...c,
       priceUsd: usdPrice,
       priceRub: rubPrice,
       stock,
+      marginPercent: Number(cfg.profitMarginPercent ?? 30),
     };
   });
 }
@@ -231,6 +252,30 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
  */
 async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceCode = "tg") {
   const meta = getReadyServiceMeta(serviceCode);
+  const svcConfig = getReadyServiceConfig(meta.code, options.appStore || null);
+
+  if (svcConfig.enabled === false) {
+    const pausedText = [
+      `⏸️ <b>قسم ${meta.appNameAr} متوقف مؤقتاً للصيانة</b>`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      svcConfig.maintenanceMessage || `نعمل على تحديث هذا القسم وسيعود للعمل قريباً.`,
+    ].join("\n");
+    const pausedMarkup = {
+      inline_keyboard: [[{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }]],
+    };
+    if (options.messageId) {
+      try {
+        return await bot.editMessageText(pausedText, {
+          chat_id: chatId,
+          message_id: options.messageId,
+          parse_mode: "HTML",
+          reply_markup: pausedMarkup,
+        });
+      } catch (_) {}
+    }
+    return await bot.sendMessage(chatId, pausedText, { parse_mode: "HTML", reply_markup: pausedMarkup });
+  }
+
   const allCountries = await getReadyCountries(meta.code, options.appStore || null);
   const totalPages = Math.ceil(allCountries.length / ITEMS_PER_PAGE);
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
@@ -385,6 +430,30 @@ async function handleReadySearch(bot, chatId, user, queryText) {
  */
 async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, serviceCode = "tg") {
   const meta = getReadyServiceMeta(serviceCode);
+  const svcConfig = getReadyServiceConfig(meta.code, appStore);
+  if (svcConfig.enabled === false) {
+    return await bot.sendMessage(
+      chatId,
+      `⏸️ <b>عذراً، قسم ${meta.appNameAr} متوقف مؤقتاً للصيانة.</b>`,
+      {
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: [[{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }]] },
+      }
+    );
+  }
+
+  const providerCandidates = getReadyProviderCandidates(meta.code, appStore);
+  if (!providerCandidates.length) {
+    return await bot.sendMessage(
+      chatId,
+      `⚠️ <b>لا توجد مواقع مفعّلة ومربوطة بـ API لقسم ${meta.appNameAr} حالياً.</b>\nيرجى المحاولة لاحقاً أو التواصل مع الدعم.`,
+      {
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: [[{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }]] },
+      }
+    );
+  }
+
   const allCountries = await getReadyCountries(meta.code, appStore);
   const country = allCountries.find((c) => String(c.id) === String(countryId)) || allCountries[0];
 
@@ -422,8 +491,7 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     { parse_mode: "HTML" }
   );
 
-  const providerCandidates = getReadyProviderCandidates(meta.code, appStore);
-  let chosenProvider = providerCandidates[0] || "server2";
+  let chosenProvider = providerCandidates[0];
   let responseText = null;
 
   for (const provKey of providerCandidates) {

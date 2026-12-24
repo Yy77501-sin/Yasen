@@ -86,31 +86,53 @@ class AppStore {
       tgReadyProviders: {
         tg_server1: {
           key: "tg_server1",
-          name: "موقع أرقام تيليجرام 1 (Grizzly)",
+          name: "تيليجرام 1 (Grizzly)",
           baseUrl: process.env.GRIZZLY_BASE_URL || "https://api.grizzlysms.com/stubs/handler_api.php",
           apiKey: process.env.GRIZZLY_API_KEY || "",
           enabled: true,
         },
         tg_server2: {
           key: "tg_server2",
-          name: "موقع أرقام تيليجرام 2 (HeroSMS)",
+          name: "تيليجرام 2 (HeroSMS)",
           baseUrl: process.env.HERO_BASE_URL || "https://hero-sms.com/stubs/handler_api.php",
           apiKey: process.env.HERO_SMS_API_KEY || process.env.HERO_API_KEY || "",
           enabled: true,
         },
-        tg_server3: {
-          key: "tg_server3",
-          name: "موقع أرقام تيليجرام 3 (SMS-Activate)",
-          baseUrl: process.env.SMS3_BASE_URL || "https://api.sms-activate.org/stubs/handler_api.php",
-          apiKey: process.env.SMS3_API_KEY || "",
-          enabled: false,
+      },
+      waReadyProviders: {
+        wa_server1: {
+          key: "wa_server1",
+          name: "واتساب 1 (HeroSMS)",
+          baseUrl: process.env.HERO_BASE_URL || "https://hero-sms.com/stubs/handler_api.php",
+          apiKey: process.env.HERO_SMS_API_KEY || process.env.HERO_API_KEY || "",
+          enabled: true,
         },
-        tg_server4: {
-          key: "tg_server4",
-          name: "موقع أرقام تيليجرام 4 (5SIM)",
-          baseUrl: process.env.SMS4_BASE_URL || "https://api1.5sim.net/stubs/handler_api.php",
-          apiKey: process.env.SMS4_API_KEY || "",
-          enabled: false,
+        wa_server2: {
+          key: "wa_server2",
+          name: "واتساب 2 (Grizzly)",
+          baseUrl: process.env.GRIZZLY_BASE_URL || "https://api.grizzlysms.com/stubs/handler_api.php",
+          apiKey: process.env.GRIZZLY_API_KEY || "",
+          enabled: true,
+        },
+      },
+      serviceSettings: {
+        whatsapp_ready: {
+          enabled: true,
+          profitMarginPercent: 30,
+          exchangeRateRubPerUsd: Number(process.env.RUB_PER_USD || 85),
+          maintenanceMessage: "",
+        },
+        telegram_ready: {
+          enabled: true,
+          profitMarginPercent: 30,
+          exchangeRateRubPerUsd: Number(process.env.RUB_PER_USD || 85),
+          maintenanceMessage: "",
+        },
+        social_boost: {
+          enabled: true,
+          profitMarginPercent: 30,
+          exchangeRateRubPerUsd: Number(process.env.USD_TO_RUB_RATE || 30),
+          maintenanceMessage: "",
         },
       },
     };
@@ -146,6 +168,24 @@ class AppStore {
       tgReadyProviders: {
         ...defaults.tgReadyProviders,
         ...(loaded.tgReadyProviders || {}),
+      },
+      waReadyProviders: {
+        ...defaults.waReadyProviders,
+        ...(loaded.waReadyProviders || {}),
+      },
+      serviceSettings: {
+        whatsapp_ready: {
+          ...defaults.serviceSettings.whatsapp_ready,
+          ...(loaded.serviceSettings?.whatsapp_ready || {}),
+        },
+        telegram_ready: {
+          ...defaults.serviceSettings.telegram_ready,
+          ...(loaded.serviceSettings?.telegram_ready || {}),
+        },
+        social_boost: {
+          ...defaults.serviceSettings.social_boost,
+          ...(loaded.serviceSettings?.social_boost || {}),
+        },
       },
       smmProviders: Array.isArray(loaded.smmProviders) && loaded.smmProviders.length > 0
         ? loaded.smmProviders
@@ -730,6 +770,203 @@ class AppStore {
       return providers[providerKey];
     }
     return null;
+  }
+
+  // --- Ready WhatsApp Providers (100% Isolated CRUD) ---
+  getWaReadyProviders() {
+    return this.config.waReadyProviders || {};
+  }
+
+  getWaReadyProvider(providerKey) {
+    return this.getWaReadyProviders()[providerKey] || null;
+  }
+
+  updateWaReadyProvider(providerKey, updates = {}) {
+    const providers = { ...this.getWaReadyProviders() };
+    if (!providers[providerKey]) {
+      providers[providerKey] = { key: providerKey, name: providerKey, enabled: true };
+    }
+    providers[providerKey] = {
+      ...providers[providerKey],
+      ...updates,
+    };
+    this.config.waReadyProviders = providers;
+    this.persistAll();
+    return providers[providerKey];
+  }
+
+  addWaReadyProvider({ name, baseUrl, apiKey }) {
+    const providers = { ...this.getWaReadyProviders() };
+    const key = `wa_custom_${Date.now()}`;
+    const newProvider = {
+      key,
+      name: String(name || "موقع أرقام واتساب").trim(),
+      baseUrl: String(baseUrl || "https://hero-sms.com/stubs/handler_api.php").trim(),
+      apiKey: String(apiKey || "").trim(),
+      enabled: true,
+    };
+    providers[key] = newProvider;
+    this.config.waReadyProviders = providers;
+    this.persistAll();
+    return newProvider;
+  }
+
+  deleteWaReadyProvider(providerKey) {
+    const providers = { ...this.getWaReadyProviders() };
+    if (providers[providerKey]) {
+      delete providers[providerKey];
+      this.config.waReadyProviders = providers;
+      this.persistAll();
+      return true;
+    }
+    return false;
+  }
+
+  toggleWaReadyProvider(providerKey) {
+    const providers = { ...this.getWaReadyProviders() };
+    if (providers[providerKey]) {
+      providers[providerKey].enabled = !providers[providerKey].enabled;
+      this.config.waReadyProviders = providers;
+      this.persistAll();
+      return providers[providerKey];
+    }
+    return null;
+  }
+
+  // --- Isolated Per-Service Settings ---
+  getServiceSetting(serviceKey) {
+    const defaults = this.getDefaultConfig().serviceSettings;
+    const all = this.config.serviceSettings || {};
+    const def = defaults[serviceKey] || { enabled: true, profitMarginPercent: 30, exchangeRateRubPerUsd: 85, maintenanceMessage: "" };
+    return {
+      ...def,
+      ...(all[serviceKey] || {}),
+    };
+  }
+
+  updateServiceSetting(serviceKey, updates = {}) {
+    const current = this.getServiceSetting(serviceKey);
+    const next = { ...current, ...updates };
+    this.config.serviceSettings = {
+      ...(this.config.serviceSettings || {}),
+      [serviceKey]: next,
+    };
+    if (this.config.services && this.config.services[serviceKey] && updates.enabled !== undefined) {
+      this.config.services[serviceKey].enabled = Boolean(updates.enabled);
+    }
+    this.persistAll();
+    return next;
+  }
+
+  // --- Owner Command Center Financial & Orders Analytics ---
+  getCustomerFinancialSummary() {
+    const rubRate = Number(process.env.RUB_PER_USD || 85);
+    const users = this.users || [];
+    let totalRub = 0;
+    let totalUsdDirect = 0;
+    let totalDepositsRub = 0;
+    let activeUsersCount = 0;
+    let usersWithBalanceCount = 0;
+
+    for (const u of users) {
+      const bal = Number(u.balance || 0);
+      const usd = Number(u.usdBalance || 0);
+      totalRub += bal;
+      totalUsdDirect += usd;
+      totalDepositsRub += Number(u.totalDeposits || 0);
+      if (bal > 0 || usd > 0) usersWithBalanceCount += 1;
+      if (Number(u.transactionsCount || 0) > 0) activeUsersCount += 1;
+    }
+
+    const totalLiabilityUsd = totalUsdDirect + totalRub / rubRate;
+    const topUsers = [...users]
+      .map((u) => ({
+        userId: u.userId,
+        name: u.firstName || u.username || String(u.userId),
+        username: u.username || "",
+        rub: Number(u.balance || 0),
+        usd: Number(u.usdBalance || 0),
+        totalUsd: Number((Number(u.usdBalance || 0) + Number(u.balance || 0) / rubRate).toFixed(2)),
+      }))
+      .filter((u) => u.totalUsd > 0)
+      .sort((a, b) => b.totalUsd - a.totalUsd)
+      .slice(0, 5);
+
+    const today = new Date().toISOString().slice(0, 10);
+    const todayProfits = this.config.botStats?.todayDate === today
+      ? Number(this.config.botStats?.todayProfits || 0)
+      : 0;
+
+    return {
+      totalUsers: users.length,
+      activeUsersCount,
+      usersWithBalanceCount,
+      totalRub: Number(totalRub.toFixed(2)),
+      totalUsdDirect: Number(totalUsdDirect.toFixed(2)),
+      totalLiabilityUsd: Number(totalLiabilityUsd.toFixed(2)),
+      totalDepositsRub: Number(totalDepositsRub.toFixed(2)),
+      totalProfitsRub: Number(this.config.botStats?.totalProfits || 0),
+      todayProfitsRub: Number(todayProfits.toFixed(2)),
+      rubPerUsd: rubRate,
+      topUsers,
+    };
+  }
+
+  getServiceOrdersSummary(filter = "all", limit = 10) {
+    const txs = this.transactions || [];
+    const matchFilter = (tx) => {
+      if (filter === "all") return true;
+      const type = String(tx.type || "").toLowerCase();
+      const svc = String(tx.serviceKey || tx.details?.service || "").toLowerCase();
+      if (filter === "wa" || filter === "whatsapp_ready") {
+        return type.includes("wa_ready") || svc === "whatsapp_ready" || svc === "wa" || tx.serviceCode === "wa";
+      }
+      if (filter === "tg" || filter === "telegram_ready") {
+        return type.includes("tg_ready") || svc === "telegram_ready" || svc === "tg" || tx.serviceCode === "tg";
+      }
+      if (filter === "smm" || filter === "social_boost") {
+        return type.includes("smm") || type.includes("social_boost") || svc === "social_boost";
+      }
+      return true;
+    };
+
+    const filtered = txs.filter(matchFilter);
+    let completed = 0;
+    let pending = 0;
+    let cancelled = 0;
+    let failed = 0;
+    let volumeRub = 0;
+
+    for (const tx of filtered) {
+      const st = String(tx.status || "completed").toLowerCase();
+      const amt = Number(tx.amount || 0);
+      if (st.includes("pend") || st.includes("wait")) pending += 1;
+      else if (st.includes("cancel") || st.includes("refund")) cancelled += 1;
+      else if (st.includes("fail") || st.includes("err")) failed += 1;
+      else {
+        completed += 1;
+        volumeRub += amt;
+      }
+    }
+
+    return {
+      total: filtered.length,
+      completed,
+      pending,
+      cancelled,
+      failed,
+      volumeRub: Number(volumeRub.toFixed(2)),
+      recent: filtered.slice(-limit).reverse(),
+    };
+  }
+
+  findUserByQuery(query) {
+    const q = String(query || "").trim().replace(/^@/, "").toLowerCase();
+    if (!q) return null;
+    if (/^\d+$/.test(q)) {
+      return this.findUserById(Number(q)) || null;
+    }
+    return this.users.find((u) => String(u.username || "").toLowerCase() === q) || null;
   }
 }
 
