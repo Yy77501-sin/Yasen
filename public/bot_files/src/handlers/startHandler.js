@@ -1,4 +1,4 @@
-const { ADMIN_ID, LOG_CHANNEL_ID } = require("../config");
+const { ADMIN_ID, LOG_CHANNEL_ID, isAdminUser } = require("../config");
 const { getLanguageKeyboard } = require("../keyboards/languageKeyboard");
 const { sendMainMenu, sendPersistentHomeBar } = require("../services/profileService");
 const { setUserState, getUserState, clearUserState } = require("../services/stateStore");
@@ -7,6 +7,7 @@ const { logBotError } = require("../services/errorLogger");
 const { escapeHtml, getDisplayName, getDisplayUsername } = require("../utils/formatters");
 const { getUserLang, t } = require("../locales");
 const { ensureUserSubscribed } = require("../services/channelService");
+const { generateCaptchaPng } = require("../utils/captchaImage");
 
 function generateCaptchaCode() {
   return String(Math.floor(10000 + Math.random() * 90000));
@@ -27,20 +28,27 @@ async function notifyAdmin(bot, text) {
 
 async function sendLanguageMenu(bot, chatId, messageId) {
   try {
-    const text = t("ar", "start_language_prompt");
+    const text = [
+      "<b>🌐 مرحباً بك في TopSIM | Welcome to TopSIM</b>",
+      "━━━━━━━━━━━━━━━━━━━━",
+      t("ar", "start_language_prompt"),
+    ].join("\n");
     const payload = {
       parse_mode: "HTML",
       reply_markup: getLanguageKeyboard(),
     };
 
     if (messageId) {
-      return await safeTelegramCall("sendLanguageMenu.edit", () =>
+      const edited = await safeTelegramCall("sendLanguageMenu.edit", () =>
         bot.editMessageText(text, {
           chat_id: chatId,
           message_id: messageId,
           ...payload,
         })
       );
+      if (edited) {
+        return edited;
+      }
     }
 
     return await safeTelegramCall("sendLanguageMenu.send", () => bot.sendMessage(chatId, text, payload));
@@ -50,16 +58,70 @@ async function sendLanguageMenu(bot, chatId, messageId) {
   }
 }
 
-async function sendCaptchaChallenge(bot, chatId, userId, lang = "ar") {
+async function sendCaptchaChallenge(bot, chatId, userId, lang = "ar", options = {}) {
   try {
+    const existingState = getUserState(userId);
+    const pendingPayload = options.pendingPayload !== undefined
+      ? options.pendingPayload
+      : (existingState?.name === "AWAITING_CAPTCHA" ? existingState.pendingPayload || null : null);
     const captchaCode = generateCaptchaCode();
-    setUserState(userId, "AWAITING_CAPTCHA", { captchaCode });
+    const attempts = options.resetAttempts
+      ? 0
+      : Number(existingState?.name === "AWAITING_CAPTCHA" ? existingState.attempts || 0 : 0);
 
-    return await safeTelegramCall("sendCaptchaChallenge", () =>
+    setUserState(userId, "AWAITING_CAPTCHA", {
+      captchaCode,
+      attempts,
+      pendingPayload,
+      createdAt: Date.now(),
+    });
+
+    const isAr = lang === "ar";
+    const caption = [
+      `<b>${t(lang, "start_captcha_title")}</b>`,
+      "━━━━━━━━━━━━━━━━━━━━",
+      t(lang, "start_captcha_prompt"),
+      "",
+      isAr
+        ? "✍️ أرسل الأرقام الـ 5 كرسالة نصية الآن:"
+        : "✍️ Send the 5 digits as a text message now:",
+    ].join("\n");
+    const reply_markup = {
+      inline_keyboard: [
+        [
+          {
+            text: isAr ? "🔄 تغيير الصورة" : "🔄 New Image",
+            callback_data: "captcha:refresh",
+          },
+        ],
+      ],
+    };
+
+    if (typeof bot.sendPhoto === "function") {
+      try {
+        const pngBuffer = generateCaptchaPng(captchaCode);
+        const sent = await safeTelegramCall("sendCaptchaChallenge.photo", () =>
+          bot.sendPhoto(
+            chatId,
+            pngBuffer,
+            { caption, parse_mode: "HTML", reply_markup },
+            { filename: "topsim-captcha.png", contentType: "image/png" }
+          )
+        );
+        if (sent) {
+          return sent;
+        }
+      } catch (imgErr) {
+        logBotError("sendCaptchaChallenge.png", imgErr, { chatId, userId });
+      }
+    }
+
+    // Fallback to text code only if image sending is unavailable
+    return await safeTelegramCall("sendCaptchaChallenge.text", () =>
       bot.sendMessage(
         chatId,
         [`<b>${t(lang, "start_captcha_title")}</b>`, "", `${t(lang, "start_captcha_prompt")} <code>${captchaCode}</code>`].join("\n"),
-        { parse_mode: "HTML" }
+        { parse_mode: "HTML", reply_markup }
       )
     );
   } catch (error) {
@@ -68,10 +130,99 @@ async function sendCaptchaChallenge(bot, chatId, userId, lang = "ar") {
   }
 }
 
+async function handleCaptchaRefresh(bot, query, appStore) {
+  try {
+    const userId = query.from?.id;
+    const chatId = query.message?.chat?.id || userId;
+    const user = appStore.getOrCreateUser(query.from);
+    const lang = getUserLang(user);
+
+    try {
+      await bot.answerCallbackQuery(query.id, {
+        text: lang === "ar" ? "🔄 تم تحديث صورة التحقق" : "🔄 Captcha image refreshed",
+      });
+    } catch (_) {}
+
+    await sendCaptchaChallenge(bot, chatId, userId, lang);
+    return true;
+  } catch (error) {
+    logBotError("handleCaptchaRefresh", error, { userId: query.from?.id });
+    return false;
+  }
+}
+
+async function sendVnBuyPayloadPrompt(bot, chatId, payload, lang) {
+  const parts = String(payload || "").split("_");
+  if (parts.length < 5) {
+    return false;
+  }
+  const serverKey = parts[2];
+  const appKey = parts[3];
+  const countryId = parts.slice(4).join("_");
+  await safeTelegramCall("handleStart.vnBuyPayload", () =>
+    bot.sendMessage(
+      chatId,
+      lang === "ar"
+        ? "⚡ تم فتح الطلب من قناة التفعيلات\nاضغط للمتابعة بنفس السيرفر."
+        : "⚡ Request opened from activations channel.\nTap to continue with the same server.",
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: lang === "ar" ? "🧩 متابعة الشراء" : "🧩 Continue Purchase", callback_data: `vnm:country:${serverKey}:${appKey}:${countryId}:0` }],
+            [{ text: t(lang, "common_back_main"), callback_data: "menu:main" }],
+          ],
+        },
+      }
+    )
+  );
+  return true;
+}
+
+/**
+ * Enforce the full 3-step onboarding for non-admin users:
+ * 1) Explicit language selection
+ * 2) Mandatory subscription to the 3 TopSIM channels
+ * 3) Security image captcha
+ * Returns true if onboarding is complete and the user may proceed.
+ */
+async function ensureOnboardingComplete(bot, chatId, user, options = {}) {
+  if (!user) {
+    return false;
+  }
+  if (isAdminUser(user.userId)) {
+    return true;
+  }
+
+  const lang = getUserLang(user);
+
+  if (!user.languageSelected) {
+    await sendLanguageMenu(bot, chatId, options.messageId);
+    return false;
+  }
+
+  const joined = await ensureUserSubscribed(bot, chatId, user.userId, {
+    lang,
+    messageId: options.messageId,
+    force: Boolean(options.forceSubCheck),
+  });
+  if (!joined) {
+    return false;
+  }
+
+  if (!user.isVerified) {
+    await sendCaptchaChallenge(bot, chatId, user.userId, lang, {
+      pendingPayload: options.pendingPayload,
+    });
+    return false;
+  }
+
+  return true;
+}
+
 async function logRegistration(bot, user) {
   try {
     const text = [
-      "<b>=== New Verified User ===</b>",
+      "<b>=== New Verified User (TopSIM) ===</b>",
       "",
       `👤 ${escapeHtml(getDisplayName(user))}`,
       `🆔 <code>${user.userId}</code>`,
@@ -133,55 +284,29 @@ async function applyReferralReward(bot, user, appStore) {
 
 async function handleStart(bot, msg, appStore) {
   try {
-    const payload = msg.text.split(/\s+/)[1];
+    const rawText = String(msg.text || "");
+    const payload = rawText.split(/\s+/)[1] || null;
     const invitedBy = payload && /^\d+$/.test(payload) && Number(payload) !== msg.from.id ? payload : null;
     const user = appStore.getOrCreateUser(msg.from, { invitedBy });
+    const pendingPayload = payload && payload.startsWith("vn_buy_") ? payload : null;
 
-    if (!user.language) {
-      await sendLanguageMenu(bot, msg.chat.id);
-      return;
-    }
-
-    if (!user.isVerified) {
-      appStore.updateUser(user.userId, { isVerified: true });
-    }
-
-    const joined = await ensureUserSubscribed(bot, msg.chat.id, user.userId, {
-      lang: getUserLang(user),
+    const ready = await ensureOnboardingComplete(bot, msg.chat.id, user, {
+      pendingPayload,
     });
-    if (!joined) {
+    if (!ready) {
       return;
     }
 
-    if (payload && payload.startsWith("vn_buy_")) {
-      const parts = payload.split("_");
-      if (parts.length >= 5) {
-        const serverKey = parts[2];
-        const appKey = parts[3];
-        const countryId = parts.slice(4).join("_");
-        const lang = getUserLang(user);
-        await safeTelegramCall("handleStart.vnBuyPayload", () =>
-          bot.sendMessage(
-            msg.chat.id,
-            lang === "ar"
-              ? "⚡ تم فتح الطلب من قناة التفعيلات\nاضغط للمتابعة بنفس السيرفر."
-              : "⚡ Request opened from activations channel.\nTap to continue with the same server.",
-            {
-              reply_markup: {
-                inline_keyboard: [
-                  [{ text: lang === "ar" ? "🧩 متابعة الشراء" : "🧩 Continue Purchase", callback_data: `vnm:country:${serverKey}:${appKey}:${countryId}:0` }],
-                  [{ text: t(lang, "common_back_main"), callback_data: "menu:main" }],
-                ],
-              },
-            }
-          )
-        );
+    const lang = getUserLang(user);
+    if (pendingPayload) {
+      const handled = await sendVnBuyPayloadPrompt(bot, msg.chat.id, pendingPayload, lang);
+      if (handled) {
         return;
       }
     }
 
     clearUserState(user.userId);
-    await sendPersistentHomeBar(bot, msg.chat.id, getUserLang(user));
+    await sendPersistentHomeBar(bot, msg.chat.id, lang);
     await sendMainMenu(bot, msg.chat.id, user);
   } catch (error) {
     logBotError("handleStart", error, { userId: msg.from?.id });
@@ -204,22 +329,31 @@ async function handleLanguageSelection(bot, query, appStore) {
     const user = appStore.getOrCreateUser(query.from);
     const updatedUser = appStore.updateUser(user.userId, {
       language: selectedLanguage,
-      isVerified: true,
+      languageSelected: true,
     });
 
     if (!updatedUser) {
       return;
     }
 
-    clearUserState(user.userId);
-    const joined = await ensureUserSubscribed(bot, chatId, updatedUser.userId, {
-      lang: selectedLanguage,
-      messageId,
-    });
-    if (!joined) {
-      return;
+    if (!isAdminUser(updatedUser.userId)) {
+      const joined = await ensureUserSubscribed(bot, chatId, updatedUser.userId, {
+        lang: selectedLanguage,
+        messageId,
+      });
+      if (!joined) {
+        return;
+      }
+
+      if (!updatedUser.isVerified) {
+        await sendCaptchaChallenge(bot, chatId, updatedUser.userId, selectedLanguage, {
+          resetAttempts: true,
+        });
+        return;
+      }
     }
 
+    clearUserState(user.userId);
     await sendPersistentHomeBar(bot, chatId, selectedLanguage);
     await sendMainMenu(bot, chatId, updatedUser, { messageId });
   } catch (error) {
@@ -229,23 +363,35 @@ async function handleLanguageSelection(bot, query, appStore) {
 
 async function handleCaptchaInput(bot, msg, appStore) {
   try {
-    const state = getUserState(msg.from.id);
-    const user = appStore.findUserById(msg.from.id);
+    const userId = msg.from?.id;
+    const state = getUserState(userId);
+    const user = appStore.findUserById(userId);
 
     if (!state || state.name !== "AWAITING_CAPTCHA" || !user) {
       return false;
     }
 
     const lang = getUserLang(user);
+    const submitted = String(msg.text || "").trim().replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 
-    if (msg.text.trim() !== state.captchaCode) {
-      await safeTelegramCall("handleCaptchaInput.invalid", () => bot.sendMessage(msg.chat.id, t(lang, "start_captcha_invalid")));
-      await sendCaptchaChallenge(bot, msg.chat.id, msg.from.id, lang);
+    if (!submitted || submitted !== String(state.captchaCode || "")) {
+      const nextAttempts = Number(state.attempts || 0) + 1;
+      setUserState(userId, "AWAITING_CAPTCHA", {
+        ...state,
+        attempts: nextAttempts,
+      });
+      await safeTelegramCall("handleCaptchaInput.invalid", () =>
+        bot.sendMessage(msg.chat.id, t(lang, "start_captcha_invalid"))
+      );
+      await sendCaptchaChallenge(bot, msg.chat.id, userId, lang, {
+        pendingPayload: state.pendingPayload || null,
+      });
       return true;
     }
 
-    let updatedUser = appStore.updateUser(msg.from.id, { isVerified: true });
-    clearUserState(msg.from.id);
+    const pendingPayload = state.pendingPayload || null;
+    let updatedUser = appStore.updateUser(userId, { isVerified: true, languageSelected: true });
+    clearUserState(userId);
 
     await safeTelegramCall("handleCaptchaInput.success", () =>
       bot.sendMessage(msg.chat.id, t(lang, "start_captcha_success"), { parse_mode: "HTML" })
@@ -254,6 +400,13 @@ async function handleCaptchaInput(bot, msg, appStore) {
     if (!user.isVerified) {
       await logRegistration(bot, updatedUser);
       updatedUser = await applyReferralReward(bot, updatedUser, appStore);
+    }
+
+    if (pendingPayload) {
+      const handled = await sendVnBuyPayloadPrompt(bot, msg.chat.id, pendingPayload, lang);
+      if (handled) {
+        return true;
+      }
     }
 
     await sendPersistentHomeBar(bot, msg.chat.id, lang);
@@ -269,6 +422,9 @@ module.exports = {
   handleStart,
   handleLanguageSelection,
   handleCaptchaInput,
+  handleCaptchaRefresh,
   sendLanguageMenu,
+  sendCaptchaChallenge,
+  ensureOnboardingComplete,
   notifyAdmin,
 };

@@ -10,6 +10,11 @@ const {
   publishActivationSuccess,
 } = require("../services/channelService");
 const {
+  sendLanguageMenu,
+  sendCaptchaChallenge,
+  handleCaptchaRefresh,
+} = require("./startHandler");
+const {
   sendMainMenu,
   sendApiKeyMenu,
   sendPolicyMenu,
@@ -82,7 +87,6 @@ const { getTempEmailActionsKeyboard } = require("../keyboards/serviceMenusKeyboa
 const { setUserState, getUserState, clearUserState } = require("../services/stateStore");
 const { safeTelegramCall } = require("../services/telegramSafe");
 const { getRecentErrors, logBotError, clearBotErrors } = require("../services/errorLogger");
-const { sendLanguageMenu } = require("./startHandler");
 const { exportUsersList } = require("./messageHandler");
 const {
   handleTemporaryEmailCallback,
@@ -228,7 +232,7 @@ async function handleAdminCallbacks(bot, query, appStore) {
           bot.sendMessage(chatId, "🩺 جاري فحص وتشخيص جميع الأقسام والمواقع والأخطاء...")
         );
         try {
-          const report = await buildDiagnosticsReport(appStore);
+          const report = await buildDiagnosticsReport(appStore, bot);
           if (waitMsg?.message_id) {
             await safeTelegramCall("admin.diag.edit", () =>
               bot.editMessageText(report.text, {
@@ -1285,6 +1289,10 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
       return false;
     }
 
+    if (query.data === "captcha:refresh") {
+      return await handleCaptchaRefresh(bot, query, appStore);
+    }
+
     if (query.data === "sub:verify") {
       const chatIdV = query.message?.chat?.id || query.from?.id;
       const msgIdV = query.message?.message_id;
@@ -1308,20 +1316,43 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         return true;
       }
 
+      if (!isAdminUser(subUser.userId)) {
+        if (!subUser.languageSelected) {
+          await sendLanguageMenu(bot, chatIdV, msgIdV);
+          return true;
+        }
+        if (!subUser.isVerified) {
+          await sendCaptchaChallenge(bot, chatIdV, subUser.userId, subLang, {
+            resetAttempts: true,
+          });
+          return true;
+        }
+      }
+
       const { sendPersistentHomeBar } = require("../services/profileService");
       await sendPersistentHomeBar(bot, chatIdV, subLang);
       await sendMainMenu(bot, chatIdV, subUser, { messageId: msgIdV });
       return true;
     }
 
-    // Fast cached forced-join gate (0ms for already-verified users, admins bypass)
-    const gateUser = appStore.findUserById(query.from?.id);
+    // Fast onboarding + forced-join gate (admins bypass)
+    const gateUser = appStore.getOrCreateUser(query.from);
     const gateChatId = query.message?.chat?.id || query.from?.id;
-    const gateOk = await ensureUserSubscribed(bot, gateChatId, query.from?.id, {
-      lang: getUserLang(gateUser),
-    });
-    if (!gateOk) {
-      return true;
+    if (!isAdminUser(query.from?.id)) {
+      if (!gateUser.languageSelected) {
+        await sendLanguageMenu(bot, gateChatId);
+        return true;
+      }
+      const gateOk = await ensureUserSubscribed(bot, gateChatId, query.from?.id, {
+        lang: getUserLang(gateUser),
+      });
+      if (!gateOk) {
+        return true;
+      }
+      if (!gateUser.isVerified) {
+        await sendCaptchaChallenge(bot, gateChatId, gateUser.userId, getUserLang(gateUser));
+        return true;
+      }
     }
 
     const proHandled = await handleProAccountsCallback(bot, query, appStore);

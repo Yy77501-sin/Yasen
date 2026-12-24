@@ -1,5 +1,6 @@
 const { checkSmsProviderBalance, checkSmmProviderBalance } = require("./providerManagementService");
 const { getRecentErrors } = require("./errorLogger");
+const { checkChannelsBotAdminStatus } = require("./channelService");
 const { escapeHtml, formatRuble, formatUsd, RUB_PER_USD } = require("../utils/formatters");
 const fs = require("fs");
 const path = require("path");
@@ -433,11 +434,20 @@ async function buildFinancialCenterReport(appStore) {
 /**
  * Full Diagnostics & Problem Finder
  */
-async function buildDiagnosticsReport(appStore) {
+async function buildDiagnosticsReport(appStore, bot = null) {
   const checked = await checkAllThreeServicesProviders(appStore);
   const errors = getRecentErrors(8) || [];
   const allOrders = appStore.getServiceOrdersSummary("all", 5);
   const issues = [];
+  const channelChecks = bot ? await checkChannelsBotAdminStatus(bot) : [];
+
+  for (const ch of channelChecks) {
+    if (!ch.ok) {
+      issues.push(
+        `📢 قناة <b>${escapeHtml(ch.channel.chatId)}</b>: البوت ليس <b>مشرفاً (Admin)</b> فيها أو لا يمكن الوصول إليها (${escapeHtml(ch.error || ch.status)}) — الاشتراك الإجباري والنشر سيتخطاها حتى يتم رفعه مشرفاً!`
+      );
+    }
+  }
 
   const auditGroup = (groupLabel, serviceKey, items, isUsdDefault = false) => {
     const cfg = appStore.getServiceSetting(serviceKey);

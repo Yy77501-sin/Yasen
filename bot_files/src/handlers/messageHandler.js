@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const { ADMIN_ID, ADMIN_IDS, USERS_EXPORT_PATH } = require("../config");
+const { ADMIN_ID, ADMIN_IDS, USERS_EXPORT_PATH, isAdminUser } = require("../config");
 const { clearUserState, getUserState, setUserState } = require("../services/stateStore");
 const {
   checkSmsProviderBalance,
@@ -25,7 +25,7 @@ const {
 const { safeTelegramCall } = require("../services/telegramSafe");
 const { logBotError } = require("../services/errorLogger");
 const { formatRuble, escapeHtml, getDisplayName } = require("../utils/formatters");
-const { notifyAdmin } = require("./startHandler");
+const { notifyAdmin, ensureOnboardingComplete } = require("./startHandler");
 const { getUserLang } = require("../locales");
 const { handleVirtualNumbersTextInput } = require("../services/virtualNumbersFlowService");
 const { handleSocialBoostTextInput } = require("../services/serviceMenusService");
@@ -1346,6 +1346,15 @@ async function handleAdminState(bot, msg, appStore) {
 async function handleTextMessage(bot, msg, appStore) {
   try {
     const rawText = String(msg.text || "").trim();
+    const user = appStore.getOrCreateUser(msg.from);
+
+    if (!isAdminUser(user.userId) && (!user.languageSelected || !user.isVerified)) {
+      const ready = await ensureOnboardingComplete(bot, msg.chat.id, user);
+      if (!ready) {
+        return;
+      }
+    }
+
     if (
       rawText === "الرئيسية 🏠" ||
       rawText === "🏠 الرئيسية" ||
@@ -1355,7 +1364,10 @@ async function handleTextMessage(bot, msg, appStore) {
       rawText === "Home"
     ) {
       clearUserState(msg.from.id);
-      const user = appStore.getOrCreateUser(msg.from);
+      const ready = await ensureOnboardingComplete(bot, msg.chat.id, user);
+      if (!ready) {
+        return;
+      }
       await sendMainMenu(bot, msg.chat.id, user);
       return;
     }

@@ -3,6 +3,7 @@ const { sendMainMenu, sendAccountMenu, sendSettingsMenu } = require("./profileSe
 const { sendTopupHome } = require("./topupService");
 const { safeTelegramCall } = require("./telegramSafe");
 const { PUBLIC_BASE_URL, TELEGRAM_WEBAPP_URL } = require("../config");
+const { ensureOnboardingComplete } = require("../handlers/startHandler");
 
 function resolveWebAppUrl(lang = "ar") {
   const version = String(process.env.WEBAPP_VERSION || "2026-04-28-2");
@@ -24,21 +25,25 @@ async function setupBotCommands(bot) {
 
 async function handleMenuCommand(bot, msg, appStore) {
   const user = appStore.getOrCreateUser(msg.from);
+  if (!(await ensureOnboardingComplete(bot, msg.chat.id, user))) return;
   await sendMainMenu(bot, msg.chat.id, user);
 }
 
 async function handleAccountCommand(bot, msg, appStore) {
   const user = appStore.getOrCreateUser(msg.from);
+  if (!(await ensureOnboardingComplete(bot, msg.chat.id, user))) return;
   await sendAccountMenu(bot, msg.chat.id, user);
 }
 
 async function handleAddFundsCommand(bot, msg, appStore) {
   const user = appStore.getOrCreateUser(msg.from);
+  if (!(await ensureOnboardingComplete(bot, msg.chat.id, user))) return;
   await sendTopupHome(bot, msg.chat.id, { lang: getUserLang(user), user });
 }
 
 async function handleSettingsCommand(bot, msg, appStore) {
   const user = appStore.getOrCreateUser(msg.from);
+  if (!(await ensureOnboardingComplete(bot, msg.chat.id, user))) return;
   await sendSettingsMenu(bot, msg.chat.id, { lang: getUserLang(user) });
 }
 
@@ -58,6 +63,7 @@ async function handleSupportCommand(bot, msg, appStore) {
 
 async function handleAppCommand(bot, msg, appStore) {
   const user = appStore.getOrCreateUser(msg.from);
+  if (!(await ensureOnboardingComplete(bot, msg.chat.id, user))) return;
   const lang = getUserLang(user);
   const url = resolveWebAppUrl(lang);
   if (!url) {

@@ -300,10 +300,56 @@ async function publishActivationSuccess(bot, payload = {}, appContext = null) {
   }
 }
 
+async function checkChannelsBotAdminStatus(bot) {
+  if (!bot || typeof bot.getMe !== "function" || typeof bot.getChatMember !== "function") {
+    return [];
+  }
+  let botId = null;
+  try {
+    const me = await bot.getMe();
+    botId = me?.id || null;
+  } catch (err) {
+    return REQUIRED_CHANNELS.map((ch) => ({
+      channel: ch,
+      ok: false,
+      status: "error",
+      error: String(err?.message || err),
+    }));
+  }
+  if (!botId) {
+    return [];
+  }
+
+  return Promise.all(
+    REQUIRED_CHANNELS.map(async (ch) => {
+      try {
+        const member = await bot.getChatMember(ch.chatId, botId);
+        const status = String(member?.status || "").toLowerCase();
+        const isAdmin = status === "administrator" || status === "creator";
+        return {
+          channel: ch,
+          ok: isAdmin,
+          status,
+          error: isAdmin ? "" : `status=${status || "unknown"}`,
+        };
+      } catch (err) {
+        const msg = String(err?.response?.body?.description || err?.message || err);
+        return {
+          channel: ch,
+          ok: false,
+          status: "inaccessible",
+          error: msg,
+        };
+      }
+    })
+  );
+}
+
 module.exports = {
   REQUIRED_CHANNELS,
   maskPhoneNumber,
   checkAllRequiredChannels,
+  checkChannelsBotAdminStatus,
   buildForceJoinPayload,
   ensureUserSubscribed,
   publishActivationSuccess,

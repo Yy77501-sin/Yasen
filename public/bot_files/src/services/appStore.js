@@ -276,6 +276,7 @@ class AppStore {
         : "USD",
       level: user.level || "Newbie",
       language: user.language || "ar",
+      languageSelected: user.languageSelected !== undefined ? Boolean(user.languageSelected) : Boolean(user.isVerified),
       role: user.role || (Number(user.userId) === ADMIN_ID ? "admin" : "user"),
       isActive: user.isActive !== false,
       isVerified: Boolean(user.isVerified),
@@ -312,6 +313,8 @@ class AppStore {
       username: telegramUser.username || "",
       firstName: telegramUser.first_name || "",
       invitedBy,
+      languageSelected: false,
+      isVerified: false,
     });
 
     this.users.push(user);
