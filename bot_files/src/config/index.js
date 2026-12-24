@@ -27,10 +27,28 @@ function parseChannelId(envVal, defaultVal = null) {
   return Number.isFinite(num) ? num : null;
 }
 
+function parseChannelTarget(envVal, defaultVal = null) {
+  const str = String(envVal !== undefined && envVal !== null ? envVal : (defaultVal || "")).trim();
+  if (!str || str === "-1000000000000" || str === "0" || str === "null" || str === "undefined") {
+    return null;
+  }
+  if (str.startsWith("@")) {
+    return str;
+  }
+  if (str.startsWith("https://t.me/")) {
+    const handle = str.replace("https://t.me/", "").replace(/[/?].*$/, "").trim();
+    return handle ? `@${handle}` : null;
+  }
+  const num = Number(str);
+  return Number.isFinite(num) ? num : str;
+}
+
 const LOG_CHANNEL_ID = parseChannelId(process.env.LOG_CHANNEL_ID, null);
-const ACTIVATIONS_CHANNEL_ID = parseChannelId(process.env.ACTIVATIONS_CHANNEL_ID, -1003311851705);
-const PRO_ACCOUNTS_CHANNEL_ID = parseChannelId(process.env.PRO_ACCOUNTS_CHANNEL_ID, -1003869626536);
-const ADMIN_CHANNEL_ID = parseChannelId(process.env.ADMIN_CHANNEL_ID, PRO_ACCOUNTS_CHANNEL_ID);
+const ACTIVATIONS_CHANNEL_ID = parseChannelTarget(process.env.ACTIVATIONS_CHANNEL_ID, "@TopSiMMM");
+const OFFICIAL_CHANNEL_ID = parseChannelTarget(process.env.OFFICIAL_CHANNEL_ID, "@TopSIMcom");
+const INSTRUCTIONS_CHANNEL_ID = parseChannelTarget(process.env.INSTRUCTIONS_CHANNEL_ID, "@TOPSIMN");
+const PRO_ACCOUNTS_CHANNEL_ID = parseChannelId(process.env.PRO_ACCOUNTS_CHANNEL_ID, null);
+const ADMIN_CHANNEL_ID = parseChannelTarget(process.env.ADMIN_CHANNEL_ID, PRO_ACCOUNTS_CHANNEL_ID);
 
 function isAdminUser(userId) {
   const num = Number(userId);
@@ -55,6 +73,8 @@ module.exports = {
   BINANCE_EMAIL_FROM,
   LOG_CHANNEL_ID,
   ACTIVATIONS_CHANNEL_ID,
+  OFFICIAL_CHANNEL_ID,
+  INSTRUCTIONS_CHANNEL_ID,
   PRO_ACCOUNTS_CHANNEL_ID,
   ADMIN_CHANNEL_ID,
   USERS_DB_PATH: path.join(__dirname, "..", "..", "data", "users.json"),

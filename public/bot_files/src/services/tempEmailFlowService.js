@@ -1,4 +1,4 @@
-﻿const { safeTelegramCall } = require("./telegramSafe");
+const { safeTelegramCall } = require("./telegramSafe");
 const { getUserLang } = require("../locales");
 const { escapeHtml, getDisplayName } = require("../utils/formatters");
 const { getUserState, setUserState, clearUserState } = require("./stateStore");
@@ -17,7 +17,7 @@ function labelByLang(lang, option) {
 function buildListCard(lang) {
   if (lang === "ar") {
     return [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ قـائـمـــة الإيـمـيـلـات الـجـاهـــزة ❩ ♦️",
       "💡 تصفح قائمة الإيميلات المتوفرة لدينا حالياً.",
@@ -29,7 +29,7 @@ function buildListCard(lang) {
   }
 
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     "━━━━━━━━━━━━━━━━━━",
     "♦️ ❨ R E A D Y  E M A I L  L I S T ❩ ♦️",
     "💡 Browse currently available email accounts.",
@@ -43,7 +43,7 @@ function buildListCard(lang) {
 function buildConfirmCard(lang, email, price) {
   if (lang === "ar") {
     return [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ تـأكـيـــد اخـتـيـــار الإيـمـيـــل ❩ ♦️",
       `📧 الإيميل المختار: ${escapeHtml(email)}`,
@@ -55,7 +55,7 @@ function buildConfirmCard(lang, email, price) {
   }
 
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     "━━━━━━━━━━━━━━━━━━",
     "♦️ ❨ E M A I L  S E L E C T I O N  C O N F I R M A T I O N ❩ ♦️",
     `📧 Selected email: ${escapeHtml(email)}`,
@@ -69,7 +69,7 @@ function buildConfirmCard(lang, email, price) {
 function buildDeliveryCard(lang, email, password) {
   if (lang === "ar") {
     return [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ تـــم تـسـلـيـــم الإيـمـيـــل ❩ ♦️",
       "💡 مبروك! تمت عملية الشراء بنجاح تام.",
@@ -80,7 +80,7 @@ function buildDeliveryCard(lang, email, password) {
   }
 
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     "━━━━━━━━━━━━━━━━━━",
     "♦️ ❨ E M A I L  D E L I V E R E D ❩ ♦️",
     "💡 Purchase completed successfully.",
@@ -93,7 +93,7 @@ function buildDeliveryCard(lang, email, password) {
 function buildCustomPromptCard(lang) {
   if (lang === "ar") {
     return [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ إنـشـــاء إيـمـيـــل مـخـصـص ❩ ♦️",
       "💡 احصل على إيميل دائم بالاسم الذي تختاره.",
@@ -105,7 +105,7 @@ function buildCustomPromptCard(lang) {
   }
 
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     "━━━━━━━━━━━━━━━━━━",
     "♦️ ❨ C R E A T E  C U S T O M  E M A I L ❩ ♦️",
     "💡 Get a permanent mailbox with your chosen name.",
@@ -120,7 +120,7 @@ function buildCustomConfirmCard(lang, localName, price) {
   const email = `${localName}@vaultx.net`;
   if (lang === "ar") {
     return [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ تـأكـيـــد إنـشـــاء الإيـمـيـــل ❩ ♦️",
       `📧 الإيميل المطلوب: ${escapeHtml(email)}`,
@@ -132,7 +132,7 @@ function buildCustomConfirmCard(lang, localName, price) {
   }
 
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     "━━━━━━━━━━━━━━━━━━",
     "♦️ ❨ C O N F I R M  E M A I L  C R E A T I O N ❩ ♦️",
     `📧 Requested email: ${escapeHtml(email)}`,
@@ -473,7 +473,7 @@ async function handleTemporaryEmailTextInput(bot, msg, appStore) {
 function buildAdminUploadRootText(lang) {
   if (lang === "ar") {
     return [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ رفـــع بـيـانـــات الـخـدمـــات ❩ ♦️",
       "💡 اختر القسم المطلوب لرفع البيانات المخزنة محلياً.",
@@ -484,7 +484,7 @@ function buildAdminUploadRootText(lang) {
   }
 
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     "━━━━━━━━━━━━━━━━━━",
     "♦️ ❨ U P L O A D  S E R V I C E  D A T A ❩ ♦️",
     "💡 Select the section for local stock upload.",
@@ -497,7 +497,7 @@ function buildAdminUploadRootText(lang) {
 function buildAdminUploadInputText(lang, option) {
   if (lang === "ar") {
     return [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ رفـــع حـســـاب جـديـــد ❩ ♦️",
       `📌 الخدمة المختارة: ${option.arName} (${option.price}$)`,
@@ -510,7 +510,7 @@ function buildAdminUploadInputText(lang, option) {
   }
 
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     "━━━━━━━━━━━━━━━━━━",
     "♦️ ❨ U P L O A D  N E W  A C C O U N T ❩ ♦️",
     `📌 Selected service: ${option.enName} (${option.price}$)`,

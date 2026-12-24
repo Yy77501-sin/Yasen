@@ -11,7 +11,7 @@ const FRAME = "━━━━━━━━━━━━━━━━━━━";
 
 function vaultCard(title, lines, footer) {
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     FRAME,
     title,
     ...lines,
@@ -358,7 +358,7 @@ function getDurationCard(lang) {
       [
         "💡 تختلف الأسعار باختلاف مدة الاشتراك المطلوبة.",
         "💡 الاشتراكات الطويلة توفر لك خصومات ممتازة.",
-        "💡 الأسعار شاملة لضمان VaultX طوال فترة الاستخدام.",
+        "💡 الأسعار شاملة لضمان TopSIM طوال فترة الاستخدام.",
       ],
       "⬇️ يرجى الضغط على المدة والسعر المناسب لك ⬇️"
     );
@@ -368,7 +368,7 @@ function getDurationCard(lang) {
     [
       "💡 Prices vary depending on subscription duration.",
       "💡 Longer durations provide better discounts.",
-      "💡 Prices include VaultX warranty during usage.",
+      "💡 Prices include TopSIM warranty during usage.",
     ],
     "⬇️ Please press the suitable duration and price ⬇️"
   );

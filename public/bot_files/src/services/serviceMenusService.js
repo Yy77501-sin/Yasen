@@ -1,4 +1,4 @@
-﻿const {
+const {
   getVirtualNumbersKeyboard,
   getVirtualNumbersServerSelectionKeyboard,
   getVirtualNumbersProviderAppsKeyboard,
@@ -23,7 +23,7 @@ const { sendOrEditMessage } = require("./profileService");
 const { safeTelegramCall } = require("./telegramSafe");
 const { logBotError } = require("./errorLogger");
 const { getGrizzlyVirtualNumberCatalog, paginateVirtualNumberCountries, getServicePrices, extractPrice } = require("./grizzlyService");
-const { getCachedSmmServiceById, createSmmOrder } = require("./smmCacheService");
+const { getCachedSmmServiceById, getCachedSmmServices, createSmmOrder } = require("./smmCacheService");
 const { smmServices, getPlatform, getCategory, getServiceInfo } = require("../constants/smmServices");
 const { getUserLang, getArray, t } = require("../locales");
 const { escapeHtml, formatRuble } = require("../utils/formatters");
@@ -32,7 +32,7 @@ const { buildVaultxServiceCard } = require("../utils/serviceHeroCards");
 
 function buildCard(frame, title, lines, footer) {
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     frame,
     title,
     ...lines,
@@ -332,17 +332,55 @@ async function sendSocialBoostMenu(bot, chatId, user, options = {}) {
 
 async function sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, options = {}) {
   const lang = getUserLang(user);
-  const platform = getPlatform(platformKey);
+  let platform = getPlatform(platformKey);
 
   if (!platform) {
-    return sendOrEditMessage(bot, chatId, t(lang, "smm_invalid_platform"), { inline_keyboard: [[{ text: t(lang, "socialBoost_btn_back"), callback_data: "service:social_boost" }]] }, options.messageId, "sendSocialBoostCategoriesMenu.error");
+    platform = { key: platformKey, label_ar: platformKey, label_en: platformKey, categories: [] };
   }
+
+  // Get dynamic categories from cached provider services
+  const allCached = typeof getCachedSmmServices === "function" ? getCachedSmmServices() : [];
+  const platformCached = allCached.filter((item) => item.platformKey === platformKey);
+
+  const categoriesMap = new Map();
+  // 1. Add curated static categories
+  (platform.categories || []).forEach((cat) => {
+    categoriesMap.set(cat.key, {
+      key: cat.key,
+      label_ar: cat.label_ar,
+      label_en: cat.label_en,
+    });
+  });
+
+  // 2. Add dynamic categories found in cached provider services
+  platformCached.forEach((item) => {
+    const catKey = item.categoryKey || "general";
+    if (!categoriesMap.has(catKey)) {
+      categoriesMap.set(catKey, {
+        key: catKey,
+        label_ar: item.categoryLabelAr || item.categoryKey || "خدمات عامة",
+        label_en: item.categoryLabelEn || item.categoryKey || "General Services",
+      });
+    }
+  });
+
+  // 3. Add "All Services" category if dynamic services exist
+  if (platformCached.length > 0 && !categoriesMap.has("all")) {
+    categoriesMap.set("all", {
+      key: "all",
+      label_ar: "إظهار كافة الخدمات 🚀",
+      label_en: "All Available Services 🚀",
+    });
+  }
+
+  const mergedCategories = Array.from(categoriesMap.values());
+  const updatedPlatform = { ...platform, categories: mergedCategories };
 
   return sendOrEditMessage(
     bot,
     chatId,
-    buildSocialBoostCategoriesText(lang, platform),
-    getSocialBoostCategoriesKeyboard(platform, lang),
+    buildSocialBoostCategoriesText(lang, updatedPlatform),
+    getSocialBoostCategoriesKeyboard(updatedPlatform, lang),
     options.messageId,
     "sendSocialBoostCategoriesMenu"
   );
@@ -350,31 +388,69 @@ async function sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, opt
 
 async function sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, options = {}) {
   const lang = getUserLang(user);
-  const platform = getPlatform(platformKey);
-  const category = getCategory(platformKey, categoryKey);
+  let platform = getPlatform(platformKey);
+  let category = getCategory(platformKey, categoryKey);
 
-  if (!platform || !category) {
-    return sendOrEditMessage(bot, chatId, t(lang, "smm_invalid_category"), { inline_keyboard: [[{ text: t(lang, "socialBoost_btn_back"), callback_data: `service_menu:social_boost:platform:${platformKey}` }]] }, options.messageId, "sendSocialBoostServicesMenu.error");
+  if (!platform) {
+    platform = { key: platformKey, label_ar: platformKey, label_en: platformKey, categories: [] };
+  }
+  if (!category) {
+    category = {
+      key: categoryKey,
+      label_ar: categoryKey === "all" ? "كافة الخدمات" : categoryKey,
+      label_en: categoryKey === "all" ? "All Services" : categoryKey,
+      services: [],
+    };
   }
 
-  const serviceButtons = category.services.map((service) => {
-    const serviceInfo = getServiceInfo(service.id);
-    const cached = getCachedSmmServiceById(service.id);
-    if (!serviceInfo || !cached) return null;
+  // Retrieve all services cached dynamically from provider(s)
+  const allCached = typeof getCachedSmmServices === "function" ? getCachedSmmServices() : [];
+  const dynamicServices = allCached.filter((item) => {
+    if (item.platformKey !== platformKey) return false;
+    if (categoryKey === "all") return true;
+    return item.categoryKey === categoryKey;
+  });
 
-    const serviceName = getSocialBoostServiceName(lang, serviceInfo, cached);
-    const unitPrice = cached.pricePerUnitRubFormatted || (Number.isFinite(cached.pricePerUnitRub) ? Number(cached.pricePerUnitRub).toFixed(4) : null);
-    if (!unitPrice) return null;
+  // Combine curated services with provider dynamic services without duplicates
+  const serviceMap = new Map();
 
-    return {
-      text: `🟢 ${serviceName} < ( ${unitPrice} ₽ )`,
-      callback_data: `service_menu:social_boost:service:${platformKey}:${categoryKey}:${service.id}`,
-    };
-  }).filter(Boolean);
+  if (Array.isArray(category.services)) {
+    category.services.forEach((service) => {
+      const serviceInfo = getServiceInfo(service.id);
+      const cached = getCachedSmmServiceById(service.id);
+      if (cached) {
+        const sName = getSocialBoostServiceName(lang, serviceInfo, cached);
+        const unitPrice = cached.pricePerUnitRubFormatted || (Number.isFinite(cached.pricePerUnitRub) ? Number(cached.pricePerUnitRub).toFixed(4) : "0.01");
+        serviceMap.set(String(service.id), {
+          id: String(service.id),
+          name: sName,
+          price: unitPrice,
+          cached,
+        });
+      }
+    });
+  }
 
-  if (!serviceButtons.length) {
+  // Add all dynamic services from providers
+  dynamicServices.forEach((cached) => {
+    const idStr = String(cached.serviceId || cached.service);
+    if (!serviceMap.has(idStr)) {
+      const sName = lang === "ar" ? (cached.nameAr || cached.name) : (cached.nameEn || cached.name);
+      const unitPrice = cached.pricePerUnitRubFormatted || (Number.isFinite(cached.pricePerUnitRub) ? Number(cached.pricePerUnitRub).toFixed(4) : "0.01");
+      serviceMap.set(idStr, {
+        id: idStr,
+        name: sName,
+        price: unitPrice,
+        cached,
+      });
+    }
+  });
+
+  const availableServices = Array.from(serviceMap.values());
+
+  if (!availableServices.length) {
     const emptyText = lang === "ar"
-      ? "لا توجد خدمات مضافة لهذه الفئة بعد.\nيمكنك إضافتها لاحقًا من المزود."
+      ? "لا توجد خدمات مضافة لهذه الفئة حالياً.\nيمكنك الضغط على زر التحديث في لوحة التحكم لجلب الخدمات من المزود."
       : "No services are configured for this category yet.\nYou can add them later.";
     return sendOrEditMessage(
       bot,
@@ -391,16 +467,66 @@ async function sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categ
     );
   }
 
-  return sendOrEditMessage(bot, chatId, buildSocialBoostServicesText(lang, platform, category), getSocialBoostServicesKeyboard(serviceButtons, platformKey, categoryKey, lang), options.messageId, "sendSocialBoostServicesMenu");
+  // Pagination support (6 services per page)
+  const PAGE_SIZE = 6;
+  const currentPage = Math.max(1, Number(options.page || 1));
+  const totalPages = Math.ceil(availableServices.length / PAGE_SIZE) || 1;
+  const pageServices = availableServices.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  const serviceButtons = pageServices.map((service) => {
+    let cleanName = String(service.name || "").trim();
+    if (lang === "ar") {
+      // Strip any lingering English letters (a-z, A-Z) to guarantee 100% Arabic UI
+      cleanName = cleanName
+        .replace(/[a-zA-Z]/g, "")
+        .replace(/[\[\]\(\)\{\}\_\-\|\:\,\/\\]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!cleanName || cleanName.length < 2) {
+        cleanName = "خدمة رشق ممتازة";
+      }
+    }
+    return {
+      text: lang === "ar"
+        ? `🟢 ${cleanName}\n💰 ( ${service.price} ₽ لكل 1 )`
+        : `🟢 ${cleanName} (${service.price} ₽)`,
+      callback_data: `service_menu:social_boost:service:${platformKey}:${categoryKey}:${service.id}`,
+    };
+  });
+
+  const pagination = totalPages > 1 ? { currentPage, totalPages } : null;
+
+  return sendOrEditMessage(
+    bot,
+    chatId,
+    buildSocialBoostServicesText(lang, platform, category),
+    getSocialBoostServicesKeyboard(serviceButtons, platformKey, categoryKey, lang, pagination),
+    options.messageId,
+    "sendSocialBoostServicesMenu"
+  );
 }
 
 async function sendSocialBoostServiceDetails(bot, chatId, user, platformKey, categoryKey, serviceId, options = {}) {
   const lang = getUserLang(user);
-  const serviceInfo = getServiceInfo(serviceId);
+  let serviceInfo = getServiceInfo(serviceId);
   const cached = getCachedSmmServiceById(serviceId);
 
-  if (!serviceInfo || !cached) {
+  if (!cached) {
     return sendOrEditMessage(bot, chatId, t(lang, "smm_service_not_found"), { inline_keyboard: [[{ text: t(lang, "socialBoost_btn_back"), callback_data: `service_menu:social_boost:category:${platformKey}:${categoryKey}` }]] }, options.messageId, "sendSocialBoostServiceDetails.error");
+  }
+
+  if (!serviceInfo) {
+    const platform = getPlatform(platformKey) || { key: platformKey, label_ar: cached.platformLabelAr || platformKey, label_en: cached.platformLabelEn || platformKey };
+    const category = getCategory(platformKey, categoryKey) || { key: categoryKey, label_ar: cached.categoryLabelAr || categoryKey, label_en: cached.categoryLabelEn || categoryKey };
+    serviceInfo = {
+      platform,
+      category,
+      service: {
+        id: String(serviceId),
+        name_ar: cached.nameAr || cached.name,
+        name_en: cached.nameEn || cached.name,
+      },
+    };
   }
 
   const serviceName = getSocialBoostServiceName(lang, serviceInfo, cached);
@@ -442,7 +568,8 @@ async function sendSocialBoostServiceDetails(bot, chatId, user, platformKey, cat
 
 function isValidBoostLink(value) {
   const text = String(value || "").trim();
-  return /^https?:\/\/\S+$/i.test(text) || /^@\w{3,}$/i.test(text);
+  if (!text || text.length < 2) return false;
+  return /^https?:\/\/\S+$/i.test(text) || /^@?[\w.-]{3,}$/i.test(text) || /^(t\.me|instagram\.com|tiktok\.com|youtube\.com|facebook\.com|x\.com|twitter\.com)\/\S+$/i.test(text);
 }
 
 function buildAwaitQuantityText(lang, payload) {
@@ -564,13 +691,25 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
 
       const quantity = Number(text);
       const cached = getCachedSmmServiceById(state.serviceId);
-      const serviceInfo = getServiceInfo(state.serviceId);
-      if (!cached || !serviceInfo) {
+      if (!cached) {
         clearUserState(user.userId);
         await safeTelegramCall("handleSocialBoostTextInput.missingService", () =>
           bot.sendMessage(msg.chat.id, lang === "ar" ? "الخدمة غير متاحة الآن." : "Service is unavailable now.")
         );
         return true;
+      }
+
+      let serviceInfo = getServiceInfo(state.serviceId);
+      if (!serviceInfo) {
+        serviceInfo = {
+          platform: { key: cached.platformKey || "other", label_ar: cached.platformLabelAr || "عام", label_en: cached.platformLabelEn || "General" },
+          category: { key: cached.categoryKey || "other", label_ar: cached.categoryLabelAr || "عام", label_en: cached.categoryLabelEn || "General" },
+          service: {
+            id: String(state.serviceId),
+            name_ar: cached.nameAr || cached.name,
+            name_en: cached.nameEn || cached.name,
+          },
+        };
       }
 
       const min = Number(cached.min || 1);
@@ -614,13 +753,47 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
         return true;
       }
 
+function explainSmmError(rawError, lang = "ar") {
+  const err = String(rawError || "").toLowerCase();
+  if (err.includes("not enough balance") || err.includes("insufficient balance") || err.includes("low balance")) {
+    return lang === "ar"
+      ? "❌ فشل التنفيذ: رصيد الموقع المزود (سيرفر الرشق) غير كافٍ حالياً."
+      : "❌ Order failed: Insufficient provider balance.";
+  }
+  if (err.includes("incorrect service") || err.includes("service not found") || err.includes("disabled")) {
+    return lang === "ar"
+      ? "❌ فشل التنفيذ: الخدمة غير متوفرة أو موقفة حالياً لدى سيرفر المزود."
+      : "❌ Order failed: Service unavailable at provider.";
+  }
+  if (err.includes("min") || err.includes("max") || err.includes("quantity")) {
+    return lang === "ar"
+      ? `❌ فشل التنفيذ: العدد المطلوب لا يتوافق مع حدود المزود (${rawError}).`
+      : `❌ Order failed: Quantity requirement mismatch (${rawError}).`;
+  }
+  if (err.includes("link") || err.includes("url")) {
+    return lang === "ar"
+      ? "❌ فشل التنفيذ: الرابط غير صالح أو القناة/المنشور خاص (Private)."
+      : "❌ Order failed: Invalid link or private post.";
+  }
+  if (err.includes("missing_env") || err.includes("key")) {
+    return lang === "ar"
+      ? "❌ فشل التنفيذ: مفتاح API الخاص بمزود الخدمة غير مضبوط."
+      : "❌ Order failed: Provider API key issue.";
+  }
+  return lang === "ar"
+    ? `❌ فشل تنفيذ العملية من المزود، حاول مرة أخرى (${rawError || "خطأ اتصال"}).`
+    : `❌ Provider failed to place order (${rawError || "Network error"}).`;
+}
+
       const order = await createSmmOrder({
         serviceId: state.serviceId,
         link: state.link,
         quantity,
+        appStore,
       });
 
       if (!order.success) {
+        const errorReasonText = explainSmmError(order.error, lang);
         await safeTelegramCall("handleSocialBoostTextInput.providerError", () =>
           bot.sendMessage(
             msg.chat.id,
@@ -632,7 +805,7 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
               total: formatRuble(total),
               currentBalance: formatRuble(currentBalance),
               afterBalance: formatRuble(currentBalance),
-              statusLine: lang === "ar" ? "❌ فشل تنفيذ العملية من المزود، حاول مرة أخرى." : "❌ Provider failed to place order.",
+              statusLine: errorReasonText,
             }),
             {
               reply_markup: {

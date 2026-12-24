@@ -3,6 +3,7 @@ const { getSmsProvider } = require("../constants/smsProviders");
 const { getAllTgReadyProviders, getTgReadyProvider } = require("../constants/tgReadyProviders");
 const { logBotError } = require("./errorLogger");
 const { safeTelegramCall } = require("./telegramSafe");
+const { publishActivationSuccess } = require("./channelService");
 
 // Ruble to USD exchange rate and multi-currency formatting helpers
 const {
@@ -21,7 +22,7 @@ const READY_SERVICES = {
     itemAr: "رقم تيليجرام",
     appNameAr: "تيليجرام (Telegram) ✈️",
     appShortAr: "تيليجرام",
-    bannerAr: "𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  |  𝐓𝐆 𝐑𝐞𝐚𝐝𝐲",
+    bannerAr: "𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  |  𝐓𝐆 𝐑𝐞𝐚𝐝𝐲",
     buyMoreTextAr: "⚡ شراء رقم تيليجرام آخر",
     txType: "tg_ready_purchase",
     headerBadgeAr: "شراء رقم تيليجرام جاهز ومضمون",
@@ -34,7 +35,7 @@ const READY_SERVICES = {
     itemAr: "رقم واتساب",
     appNameAr: "واتساب (WhatsApp) 🟢",
     appShortAr: "واتساب",
-    bannerAr: "𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  |  𝐖𝐀 𝐑𝐞𝐚𝐝𝐲",
+    bannerAr: "𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  |  𝐖𝐀 𝐑𝐞𝐚𝐝𝐲",
     buyMoreTextAr: "⚡ شراء رقم واتساب آخر",
     txType: "wa_ready_purchase",
     headerBadgeAr: "شراء رقم واتساب جاهز ومضمون",
@@ -521,7 +522,7 @@ async function handleReadySearch(bot, chatId, user, queryText) {
 /**
  * Execute Purchase of a Ready Number (Telegram or WhatsApp)
  */
-async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, serviceCode = "tg") {
+async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, serviceCode = "tg", appContext = null) {
   const meta = getReadyServiceMeta(serviceCode);
   const svcConfig = getReadyServiceConfig(meta.code, appStore);
   if (svcConfig.enabled === false) {
@@ -706,20 +707,21 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     reply_markup: orderMarkup,
   });
 
-  startSmsPoller(bot, chatId, user.userId, chosenProvider, activationId, phoneNumber, country, sentOrderMsg?.message_id, appStore, meta.code, purchaseTx?.id);
+  startSmsPoller(bot, chatId, user.userId, chosenProvider, activationId, phoneNumber, country, sentOrderMsg?.message_id, appStore, meta.code, purchaseTx?.id, appContext, displayPrice);
 
   return true;
 }
 
-async function executeReadyTelegramBuy(bot, chatId, user, countryId, page, appStore) {
-  return executeReadyBuy(bot, chatId, user, countryId, page, appStore, "tg");
+async function executeReadyTelegramBuy(bot, chatId, user, countryId, page, appStore, appContext = null) {
+  return executeReadyBuy(bot, chatId, user, countryId, page, appStore, "tg", appContext);
 }
 
 /**
  * Background SMS Polling Loop for TG or WA Code
  */
-function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNumber, country, messageId, appStore, serviceCode = "tg", txId = null) {
+function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNumber, country, messageId, appStore, serviceCode = "tg", txId = null, appContext = null, priceLabel = null) {
   const meta = getReadyServiceMeta(serviceCode);
+  const createdAt = new Date();
   let attempts = 0;
   const maxAttempts = 120; // 120 * 5s = 10 minutes
 
@@ -748,6 +750,23 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
             }
           }
         }
+
+        // Publish exact TopSIM activation success card to @TopSiMMM (deduped by activationId)
+        publishActivationSuccess(bot, {
+          activationId,
+          serviceCode: meta.code,
+          platformName: meta.code === "wa" ? "WhatsApp" : "Telegram",
+          serverLabel: meta.code === "wa" ? "عروض WhatsApp" : "عروض Telegram",
+          phoneNumber,
+          countryName: country?.name_ar || "غير محدد",
+          countryFlag: country?.flag || "🌍",
+          userId,
+          priceLabel: priceLabel || `${country?.priceRub || 0} ₽`,
+          code,
+          createdAt,
+          finishedAt: new Date(),
+          activationType: "تلقائي",
+        }, appContext).catch(() => {});
 
         await bot.sendMessage(
           chatId,
@@ -809,7 +828,7 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
 /**
  * Handle Manual SMS Check
  */
-async function handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, serviceCode = "tg") {
+async function handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, serviceCode = "tg", appContext = null) {
   const meta = getReadyServiceMeta(serviceCode);
   try {
     const statusRes = await getSmsStatus(activationId, providerKey);
@@ -817,6 +836,27 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
 
     if (resText.startsWith("STATUS_OK:")) {
       const code = resText.split(":")[1]?.trim();
+      const tx = appStore && typeof appStore.getLatestTransactionByActivationId === "function"
+        ? appStore.getLatestTransactionByActivationId(activationId)
+        : null;
+      if (tx?.id && typeof appStore.updateTransactionById === "function") {
+        appStore.updateTransactionById(tx.id, { status: "completed", code });
+      }
+      publishActivationSuccess(bot, {
+        activationId,
+        serviceCode: meta.code,
+        platformName: meta.code === "wa" ? "WhatsApp" : "Telegram",
+        serverLabel: meta.code === "wa" ? "عروض WhatsApp" : "عروض Telegram",
+        phoneNumber: tx?.number || tx?.details?.number || "",
+        countryName: tx?.details?.countryName || "غير محدد",
+        countryFlag: tx?.details?.flag || "🌍",
+        userId: tx?.userId || query.from?.id || 0,
+        priceLabel: `${Number(tx?.amount || priceRub || 0)} ₽`,
+        code,
+        createdAt: tx?.createdAt || new Date(),
+        finishedAt: new Date(),
+        activationType: "تلقائي",
+      }, appContext).catch(() => {});
       await safeTelegramCall("handleCheckSms.ok", () =>
         bot.answerCallbackQuery(query.id, {
           text: `🎉 وصل الكود: ${code}`,

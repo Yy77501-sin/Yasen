@@ -37,7 +37,7 @@ const FRAME = "━━━━━━━━━━━━━━━━━━━";
 
 function vaultCard(title, lines, footer) {
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     FRAME,
     title,
     ...lines,
@@ -82,7 +82,7 @@ function buildMainMenuText(user) {
       `• <code>${user.userId}</code> : 👤`,
       `• <u>${formattedBal}</u> : 💰`,
       "",
-      "♠ VaultX Pro | API ♠",
+      "♠ TopSIM | API ♠",
     ].join("\n");
   }
 
@@ -93,7 +93,7 @@ function buildMainMenuText(user) {
     `• <code>${user.userId}</code> : 👤`,
     `• <u>${formattedBal}</u> : 💰`,
     "",
-    "♠ VaultX Pro | API ♠",
+    "♠ TopSIM | API ♠",
   ].join("\n");
 }
 
@@ -549,7 +549,7 @@ module.exports = {
     safeTelegramCall("sendPersistentHomeBar", () =>
       bot.sendMessage(
         chatId,
-        "♠ VaultX Pro | API ♠",
+        "♠ TopSIM | API ♠",
         { reply_markup: getPersistentHomeReplyKeyboard(lang) }
       )
     ),

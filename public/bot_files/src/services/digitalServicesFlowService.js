@@ -1,4 +1,4 @@
-﻿const { ADMIN_CHANNEL_ID, ADMIN_IDS } = require("../config");
+const { ADMIN_CHANNEL_ID, ADMIN_IDS } = require("../config");
 const { sendOrEditMessage } = require("./profileService");
 const { safeTelegramCall } = require("./telegramSafe");
 const { logBotError } = require("./errorLogger");
@@ -15,12 +15,12 @@ const DIGITAL_CATALOG = {
     card_title_ar: "♦️ ❨ بـرمـجـــة الـبـوتـــات ❩ ♦️",
     card_title_en: "♦️ ❨ BOT DEVELOPMENT ❩ ♦️",
     lines_ar: [
-      "💡 نبرمج لك بوتات تليجرام ذكية واحترافية (مثل VaultX).",
+      "💡 نبرمج لك بوتات تليجرام ذكية واحترافية (مثل TopSIM).",
       "💡 بوتات للمتاجر، الإدارة، الرد الآلي، أو ربط الـ APIs.",
       "💡 أداء سريع بدون توقف مع لوحات تحكم متكاملة.",
     ],
     lines_en: [
-      "💡 We build smart and professional Telegram bots (like VaultX).",
+      "💡 We build smart and professional Telegram bots (like TopSIM).",
       "💡 Bots for stores, management, automation, and API integrations.",
       "💡 Fast stable performance with complete admin dashboards.",
     ],
@@ -187,7 +187,7 @@ function txt(lang, ar, en) {
 
 function buildCard(title, lines, footer) {
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     FRAME,
     title,
     "",

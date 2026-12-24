@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: vaultx-bot
+    name: topsim-bot
     runtime: node
     plan: free
     autoDeploy: true

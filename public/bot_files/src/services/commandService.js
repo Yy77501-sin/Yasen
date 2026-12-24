@@ -65,8 +65,8 @@ async function handleAppCommand(bot, msg, appStore) {
       bot.sendMessage(
         msg.chat.id,
         lang === "ar"
-          ? "رابط تطبيق VaultX Pro غير مضبوط بعد. أضف PUBLIC_BASE_URL أو TELEGRAM_WEBAPP_URL."
-          : "VaultX Pro URL is not configured yet. Set PUBLIC_BASE_URL or TELEGRAM_WEBAPP_URL."
+          ? "رابط تطبيق TopSIM غير مضبوط بعد. أضف PUBLIC_BASE_URL أو TELEGRAM_WEBAPP_URL."
+          : "TopSIM URL is not configured yet. Set PUBLIC_BASE_URL or TELEGRAM_WEBAPP_URL."
       )
     );
     return;
@@ -75,10 +75,10 @@ async function handleAppCommand(bot, msg, appStore) {
   await safeTelegramCall("handleAppCommand.send", () =>
     bot.sendMessage(
       msg.chat.id,
-      lang === "ar" ? "🚀 افتح تطبيق VaultX Pro من الزر أدناه:" : "🚀 Open VaultX Pro from the button below:",
+      lang === "ar" ? "🚀 افتح تطبيق TopSIM من الزر أدناه:" : "🚀 Open TopSIM from the button below:",
       {
         reply_markup: {
-          inline_keyboard: [[{ text: "🚀 VaultX Pro App", web_app: { url } }]],
+          inline_keyboard: [[{ text: "🚀 TopSIM App", web_app: { url } }]],
         },
       }
     )

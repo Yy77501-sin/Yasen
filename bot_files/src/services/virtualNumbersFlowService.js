@@ -797,7 +797,7 @@ function buildMainMenuKeyboard(lang) {
 function buildMainMenuText(lang, user) {
   if (lang === "ar") {
     return [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ الأرقـــام الـوهـمـيـــة (الـتـطـبـيـق) ❩ ♦️",
       "💡 نوفر أرقاماً دولية لتفعيل كافة تطبيقات التواصل.",
@@ -808,7 +808,7 @@ function buildMainMenuText(lang, user) {
     ].join("\n");
   }
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     "━━━━━━━━━━━━━━━━━━━",
     "♦️ ❨ V I R T U A L  N U M B E R S (A P P) ❩ ♦️",
     "💡 International numbers for social app activation.",
@@ -823,7 +823,7 @@ function buildCountriesHeaderText(lang, appKey) {
   const appLabel = getAppLabel(lang, appKey);
   if (lang === "ar") {
     return [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ اخـتـيـــار دولـــة الـرقـــم ❩ ♦️",
       `📱 التطبيق المختار: ${appLabel}`,
@@ -835,7 +835,7 @@ function buildCountriesHeaderText(lang, appKey) {
     ].join("\n");
   }
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     "━━━━━━━━━━━━━━━━━━━",
     "♦️ ❨ C H O O S E  N U M B E R  C O U N T R Y ❩ ♦️",
     `📱 Selected app: ${appLabel}`,
@@ -1515,7 +1515,7 @@ async function handleVirtualNumbersCallback(bot, query, appStore) {
       const safePage = Math.min(page, totalPages - 1);
       const items = countries.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
       const body = [
-        "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+        "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
         "━━━━━━━━━━━━━━━━━━━",
         lang === "ar" ? "♦️ ❨ الـدول الأكـثـــر تـوفـــراً 📦 ❩ ♦️" : "♦️ ❨ M O S T  A V A I L A B L E  C O U N T R I E S 📦 ❩ ♦️",
         `${lang === "ar" ? "📱 التطبيق المختار" : "📱 Selected app"}: ${getAppLabel(lang, appKey)}`,
@@ -1561,7 +1561,7 @@ async function handleVirtualNumbersCallback(bot, query, appStore) {
       }
       const country = getCountryLabel(lang, countryId);
       const body = [
-        "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+        "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
         "━━━━━━━━━━━━━━━━━━━",
         lang === "ar" ? "♦️ ❨ فـئـــة الـرقـــم والـسـعـــر ❩ ♦️" : "♦️ ❨ N U M B E R  T I E R  &  P R I C E ❩ ♦️",
         `📱 ${lang === "ar" ? "التطبيق" : "App"}: ${getAppLabel(lang, appKey)} | 🌍 ${lang === "ar" ? "الدولة" : "Country"}: ${country.flag} ${country.name}`,
@@ -1594,7 +1594,7 @@ async function handleVirtualNumbersCallback(bot, query, appStore) {
         return true;
       }
       const body = [
-        "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+        "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
         "━━━━━━━━━━━━━━━━━━━",
         lang === "ar" ? "♦️ ❨ فـئـــة الـرقـــم والـسـعـــر ❩ ♦️" : "♦️ ❨ N U M B E R  T I E R  &  P R I C E ❩ ♦️",
         `📱 ${lang === "ar" ? "التطبيق" : "App"}: ${getAppLabel(lang, appKey)} | 🌍 ${lang === "ar" ? "الدولة" : "Country"}: ${country.flag} ${country.name}`,
@@ -1622,7 +1622,7 @@ async function handleVirtualNumbersCallback(bot, query, appStore) {
       let body;
       if (appKey === "wa" && lang === "ar") {
         body = [
-          "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+          "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
           "━━━━━━━━━━━━━━━━━━━",
           "♦️ ❨ عـــروض واتـســـاب 🔥 ❩ ♦️",
           "💡 قائمة بأفضل الدول والأكثر طلباً لتفعيل الواتساب.",
@@ -1634,7 +1634,7 @@ async function handleVirtualNumbersCallback(bot, query, appStore) {
         ].join("\n");
       } else if (appKey === "tg" && lang === "ar") {
         body = [
-          "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+          "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
           "━━━━━━━━━━━━━━━━━━━",
           "♦️ ❨ عـــروض تـلـيـجـــرام ✈️ ❩ ♦️",
           "💡 الدول الأفضل والأرخص لتفعيل حسابات تليجرام.",
@@ -1646,7 +1646,7 @@ async function handleVirtualNumbersCallback(bot, query, appStore) {
         ].join("\n");
       } else if (appKey === "wa") {
         body = [
-          "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+          "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
           "━━━━━━━━━━━━━━━━━━━",
           "♦️ ❨ W H A T S A P P  O F F E R S 🔥 ❩ ♦️",
           "💡 Top countries with the best WhatsApp activation demand.",
@@ -1658,7 +1658,7 @@ async function handleVirtualNumbersCallback(bot, query, appStore) {
         ].join("\n");
       } else {
         body = [
-          "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+          "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
           "━━━━━━━━━━━━━━━━━━━",
           "♦️ ❨ T E L E G R A M  O F F E R S ✈️ ❩ ♦️",
           "💡 Best low-cost countries for Telegram activations.",
@@ -1719,7 +1719,7 @@ async function handleVirtualNumbersCallback(bot, query, appStore) {
 
       const country = getCountryLabel(lang, countryId);
       const body = [
-        "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+        "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
         "━━━━━━━━━━━━━━━━━━━",
         lang === "ar" ? "♦️ ❨ فـئـــة الـرقـــم والـسـعـــر ❩ ♦️" : "♦️ ❨ N U M B E R  T I E R  &  P R I C E ❩ ♦️",
         `📱 ${lang === "ar" ? "التطبيق" : "App"}: ${getAppLabel(lang, appKey)} | 🌍 ${lang === "ar" ? "الدولة" : "Country"}: ${country.flag} ${country.name}`,

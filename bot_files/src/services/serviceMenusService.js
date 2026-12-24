@@ -32,7 +32,7 @@ const { buildVaultxServiceCard } = require("../utils/serviceHeroCards");
 
 function buildCard(frame, title, lines, footer) {
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     frame,
     title,
     ...lines,

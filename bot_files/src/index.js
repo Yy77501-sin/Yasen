@@ -120,7 +120,7 @@ const appStore = new AppStore();
 setSmsProviderAppStore(appStore);
 setTgReadyProviderAppStore(appStore);
 const appContext = {
-  botUsername: "VaultX",
+  botUsername: "TopSIM",
 };
 let pollingRestartTimer = null;
 let pollingRestartDelayMs = 5000;
@@ -1715,7 +1715,7 @@ async function bootstrap() {
         bot.setChatMenuButton({
           menu_button: {
             type: "web_app",
-            text: "VaultX Pro",
+            text: "TopSIM",
             web_app: { url: webAppUrl },
           },
         })
@@ -1724,11 +1724,11 @@ async function bootstrap() {
         await safeTelegramCall("bootstrap.sendProAppLaunch", () =>
           bot.sendMessage(
             ADMIN_CHANNEL_ID,
-            "VaultX Pro menu button configured.",
+            "TopSIM menu button configured.",
             {
               disable_web_page_preview: true,
               reply_markup: {
-                inline_keyboard: [[{ text: "Open VaultX Pro", web_app: { url: webAppUrl } }]],
+                inline_keyboard: [[{ text: "Open TopSIM", web_app: { url: webAppUrl } }]],
               },
             }
           )
@@ -1752,5 +1752,5 @@ async function bootstrap() {
 
 bootstrap();
 
-console.log("ًں¤– VaultX Bot is running and Grizzly cache is loaded...");
+console.log("🤖 TopSIM Bot is running and ready...");
 

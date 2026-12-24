@@ -268,7 +268,7 @@ async function sendTopupHome(bot, chatId, options = {}) {
   const balanceUsd = rubToUsd(balanceRub);
   const text = lang === "ar"
     ? [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ الـمـحـفـظـــة والـرصـيـــد ❩ ♦️",
       `💵 رصيد المستخدم بالدولار: ${balanceUsd.toFixed(2)}$`,
@@ -279,7 +279,7 @@ async function sendTopupHome(bot, chatId, options = {}) {
       "⬇️ يرجى اختيار طريقة الدفع لإيداع الرصيد ⬇️",
     ].join("\n")
     : [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ W A L L E T   &   B A L A N C E ❩ ♦️",
       `💵 User USD balance: ${balanceUsd.toFixed(2)}$`,
@@ -389,7 +389,7 @@ async function sendCryptomusUsdPrompt(bot, chatId, options = {}) {
   const lang = options.lang || "ar";
   const text = lang === "ar"
     ? [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ تـحـديـــد مـبـلـــغ الإيـــداع ❩ ♦️",
       "💡 الدفع يتم عبر بوابة Cryptomus العالمية والآمنة.",
@@ -399,7 +399,7 @@ async function sendCryptomusUsdPrompt(bot, chatId, options = {}) {
       "⬇️ يرجى إرسال المبلغ بالدولار ($) في رسالة الآن ⬇️",
     ].join("\n")
     : [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ D E P O S I T   A M O U N T ❩ ♦️",
       "💡 Payment is processed via secure Cryptomus gateway.",
@@ -423,7 +423,7 @@ async function sendCryptomusInvoiceCard(bot, chatId, payload, options = {}) {
   const lang = options.lang || "ar";
   const text = lang === "ar"
     ? [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ فـاتـــورة الإيـــداع (الـكـريـبـتـو) ❩ ♦️",
       `💰 المبلغ المطلوب: ${payload.amountUsd.toFixed(2)}$`,
@@ -434,7 +434,7 @@ async function sendCryptomusInvoiceCard(bot, chatId, payload, options = {}) {
       "⬇️ اضغط على الزر أدناه للانتقال لصفحة الدفع ⬇️",
     ].join("\n")
     : [
-      "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
       "━━━━━━━━━━━━━━━━━━━",
       "♦️ ❨ C R Y P T O   D E P O S I T   I N V O I C E ❩ ♦️",
       `💰 Required amount: ${payload.amountUsd.toFixed(2)}$`,

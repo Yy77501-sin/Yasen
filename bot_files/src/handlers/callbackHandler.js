@@ -4,6 +4,12 @@ const { getArray, t, getUserLang } = require("../locales");
 const { escapeHtml } = require("../utils/formatters");
 const { sendPlaceholderReply } = require("../services/menuService");
 const {
+  ensureUserSubscribed,
+  checkAllRequiredChannels,
+  buildForceJoinPayload,
+  publishActivationSuccess,
+} = require("../services/channelService");
+const {
   sendMainMenu,
   sendApiKeyMenu,
   sendPolicyMenu,
@@ -411,7 +417,7 @@ async function handleAdminCallbacks(bot, query, appStore) {
         const backupPayload = {
           version: "2.0",
           exportedAt: new Date().toISOString(),
-          botName: "VaultX",
+          botName: "TopSIM",
           usersCount: (appStore.users || []).length,
           users: appStore.users || [],
           config: appStore.config || {},
@@ -1278,6 +1284,45 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
       return false;
     }
 
+    if (query.data === "sub:verify") {
+      const chatIdV = query.message?.chat?.id || query.from?.id;
+      const msgIdV = query.message?.message_id;
+      const subUser = appStore.getOrCreateUser(query.from);
+      const subLang = getUserLang(subUser);
+      const check = await checkAllRequiredChannels(bot, query.from.id, { force: true });
+      if (!check.ok) {
+        const payload = buildForceJoinPayload(check.missing, subLang);
+        const stillText = subLang === "ar"
+          ? `${payload.text}\n\n⚠️ <i>لم يتم العثور على اشتراكك في القنوات أعلاه بعد. يرجى الانضمام ثم الضغط على التحقق مرة أخرى.</i>`
+          : `${payload.text}\n\n⚠️ <i>You haven't joined all channels above yet. Please join and tap Verify again.</i>`;
+        await safeTelegramCall("sub.verify.missing", () =>
+          bot.editMessageText(stillText, {
+            chat_id: chatIdV,
+            message_id: msgIdV,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            reply_markup: payload.reply_markup,
+          })
+        );
+        return true;
+      }
+
+      const { sendPersistentHomeBar } = require("../services/profileService");
+      await sendPersistentHomeBar(bot, chatIdV, subLang);
+      await sendMainMenu(bot, chatIdV, subUser, { messageId: msgIdV });
+      return true;
+    }
+
+    // Fast cached forced-join gate (0ms for already-verified users, admins bypass)
+    const gateUser = appStore.findUserById(query.from?.id);
+    const gateChatId = query.message?.chat?.id || query.from?.id;
+    const gateOk = await ensureUserSubscribed(bot, gateChatId, query.from?.id, {
+      lang: getUserLang(gateUser),
+    });
+    if (!gateOk) {
+      return true;
+    }
+
     const proHandled = await handleProAccountsCallback(bot, query, appStore);
     if (proHandled) {
       return true;
@@ -1729,6 +1774,21 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
             const countryData = require("../constants/grizzly").getGrizzlyCountryMeta(purchaseTx?.countryId);
             const appName = resolveGrizzlyAppLabel(lang, serviceCode);
             const verifyUrl = buildVerifyUrl(serviceCode, purchaseTx?.number || "");
+            publishActivationSuccess(bot, {
+              activationId,
+              serviceCode,
+              platformName: serviceCode === "tg" ? "Telegram" : "WhatsApp",
+              serverLabel: serviceCode === "tg" ? "عروض Telegram" : "عروض WhatsApp",
+              phoneNumber: purchaseTx?.number || "",
+              countryName: countryData?.name_ar || "غير محدد",
+              countryFlag: countryData?.flag || "🌍",
+              userId: purchaseTx?.userId || user.userId,
+              priceLabel: `${Number(purchaseTx?.amount || 0)} ₽`,
+              code: String(code),
+              createdAt: purchaseTx?.createdAt || new Date(),
+              finishedAt: new Date(),
+              activationType: "تلقائي",
+            }, appContext).catch(() => {});
             const text = buildPurchaseReceipt(lang, {
               number: String(purchaseTx?.number || ""),
               countryData,
@@ -1870,7 +1930,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         if (query.data.startsWith("tg_ready:buy:")) {
           const [, , countryId, pageStr] = query.data.split(":");
           const page = parseInt(pageStr, 10) || 0;
-          await executeReadyTelegramBuy(bot, chatId, user, countryId, page, appStore);
+          await executeReadyTelegramBuy(bot, chatId, user, countryId, page, appStore, appContext);
           return true;
         }
 
@@ -1891,7 +1951,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
         if (query.data.startsWith("tg_ready:check:")) {
           const [, , providerKey, activationId, priceRub] = query.data.split(":");
-          await handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, "tg");
+          await handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, "tg", appContext);
           return true;
         }
 
@@ -1944,7 +2004,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         if (query.data.startsWith("wa_ready:buy:")) {
           const [, , countryId, pageStr] = query.data.split(":");
           const page = parseInt(pageStr, 10) || 0;
-          await executeReadyBuy(bot, chatId, user, countryId, page, appStore, "wa");
+          await executeReadyBuy(bot, chatId, user, countryId, page, appStore, "wa", appContext);
           return true;
         }
 
@@ -1965,7 +2025,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
         if (query.data.startsWith("wa_ready:check:")) {
           const [, , providerKey, activationId, priceRub] = query.data.split(":");
-          await handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, "wa");
+          await handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, "wa", appContext);
           return true;
         }
 

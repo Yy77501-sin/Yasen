@@ -38,7 +38,7 @@ function truncate(value, max = 400) {
 
 function buildAdminMessage(user, payload) {
   const rows = [
-    "<b>VaultX WebApp Request</b>",
+    "<b>TopSIM WebApp Request</b>",
     `User: ${escapeHtml(user?.firstName || "-")} ${user?.username ? `(@${escapeHtml(user.username)})` : ""}`,
     `User ID: <code>${Number(user?.userId || 0)}</code>`,
     `Action: <code>${escapeHtml(payload.action || "unknown")}</code>`,
@@ -75,7 +75,7 @@ async function routeWebAppServiceAction(bot, chatId, user, routeKey, lang) {
   if (routeKey === "settings") return sendSettingsMenu(bot, chatId, { lang });
   if (routeKey === "referral") {
     const botInfo = await safeTelegramCall("handleVaultXWebAppData.getMe", () => bot.getMe());
-    const botUsername = botInfo?.username || "VaultX";
+    const botUsername = botInfo?.username || "TopSIM";
     return sendReferralMenu(bot, chatId, user, botUsername);
   }
   return false;
@@ -107,7 +107,7 @@ async function handleVaultXWebAppData(bot, msg, appStore) {
       type: "webapp_request",
       userId: user.userId,
       serviceKey: "webapp",
-      method: "VaultX WebApp",
+      method: "TopSIM WebApp",
       status: "submitted",
       webAction: action,
       webDetails: details,
@@ -129,8 +129,8 @@ async function handleVaultXWebAppData(bot, msg, appStore) {
       bot.sendMessage(
         msg.chat.id,
         lang === "ar"
-          ? "✅ تم استلام طلبك من واجهة VaultX Pro بنجاح."
-          : "✅ Your request from VaultX Pro has been received successfully."
+          ? "✅ تم استلام طلبك من واجهة TopSIM بنجاح."
+          : "✅ Your request from TopSIM has been received successfully."
       )
     );
 

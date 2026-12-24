@@ -184,7 +184,7 @@ function buildVaultxServiceCard(lang, key, vars = {}) {
 
   const lines = (pack.lines || []).map((line) => applyVars(line, vars));
   return [
-    "💠  𝐕 𝐀 𝐔 𝐋 𝐓 - 𝐗  💠",
+    "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
     FRAME,
     pack.title,
     "",

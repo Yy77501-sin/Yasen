@@ -6,6 +6,7 @@ const { safeTelegramCall } = require("../services/telegramSafe");
 const { logBotError } = require("../services/errorLogger");
 const { escapeHtml, getDisplayName, getDisplayUsername } = require("../utils/formatters");
 const { getUserLang, t } = require("../locales");
+const { ensureUserSubscribed } = require("../services/channelService");
 
 function generateCaptchaCode() {
   return String(Math.floor(10000 + Math.random() * 90000));
@@ -145,6 +146,13 @@ async function handleStart(bot, msg, appStore) {
       appStore.updateUser(user.userId, { isVerified: true });
     }
 
+    const joined = await ensureUserSubscribed(bot, msg.chat.id, user.userId, {
+      lang: getUserLang(user),
+    });
+    if (!joined) {
+      return;
+    }
+
     if (payload && payload.startsWith("vn_buy_")) {
       const parts = payload.split("_");
       if (parts.length >= 5) {
@@ -204,6 +212,14 @@ async function handleLanguageSelection(bot, query, appStore) {
     }
 
     clearUserState(user.userId);
+    const joined = await ensureUserSubscribed(bot, chatId, updatedUser.userId, {
+      lang: selectedLanguage,
+      messageId,
+    });
+    if (!joined) {
+      return;
+    }
+
     await sendPersistentHomeBar(bot, chatId, selectedLanguage);
     await sendMainMenu(bot, chatId, updatedUser, { messageId });
   } catch (error) {

@@ -1,0 +1,310 @@
+const {
+  ACTIVATIONS_CHANNEL_ID,
+  OFFICIAL_CHANNEL_ID,
+  INSTRUCTIONS_CHANNEL_ID,
+  isAdminUser,
+} = require("../config");
+const { escapeHtml } = require("../utils/formatters");
+const { safeTelegramCall } = require("./telegramSafe");
+
+const REQUIRED_CHANNELS = [
+  {
+    key: "official",
+    titleAr: "📢 القناة الرسمية (TopSIM)",
+    titleEn: "📢 Official Channel (TopSIM)",
+    url: "https://t.me/TopSIMcom",
+    chatId: OFFICIAL_CHANNEL_ID || "@TopSIMcom",
+  },
+  {
+    key: "activations",
+    titleAr: "⚡️ قناة التفعيلات (TopSIM)",
+    titleEn: "⚡️ Activations Channel (TopSIM)",
+    url: "https://t.me/TopSiMMM",
+    chatId: ACTIVATIONS_CHANNEL_ID || "@TopSiMMM",
+  },
+  {
+    key: "instructions",
+    titleAr: "📘 قناة التعليمات (TopSIM)",
+    titleEn: "📘 Instructions Channel (TopSIM)",
+    url: "https://t.me/TOPSIMN",
+    chatId: INSTRUCTIONS_CHANNEL_ID || "@TOPSIMN",
+  },
+];
+
+// Fast in-memory verified subscription cache (60s TTL) to avoid Telegram rate limits
+const VERIFIED_CACHE_TTL_MS = 60 * 1000;
+const verifiedCache = new Map();
+const channelWarnCooldown = new Map();
+const publishedActivations = new Set();
+
+function maskPhoneNumber(rawPhone) {
+  const digits = String(rawPhone || "").replace(/[^0-9]/g, "");
+  if (!digits) return "+••••••×××";
+  if (digits.length <= 4) return `+${digits.slice(0, 1)}×××`;
+  return `+${digits.slice(0, -3)}×××`;
+}
+
+function formatTimestamp(dateLike) {
+  const d = dateLike ? new Date(dateLike) : new Date();
+  const valid = Number.isNaN(d.getTime()) ? new Date() : d;
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${valid.getFullYear()}/${pad(valid.getMonth() + 1)}/${pad(valid.getDate())} ${pad(valid.getHours())}:${pad(valid.getMinutes())}`;
+}
+
+function warnChannelOnce(key, message) {
+  const now = Date.now();
+  const prev = channelWarnCooldown.get(key) || 0;
+  if (now - prev > 10 * 60 * 1000) {
+    channelWarnCooldown.set(key, now);
+    console.warn(`[channelService] ${message}`);
+  }
+}
+
+async function checkSingleChannel(bot, userId, channel) {
+  try {
+    const member = await bot.getChatMember(channel.chatId, userId);
+    const status = String(member?.status || "").toLowerCase();
+    if (status === "creator" || status === "administrator" || status === "member") {
+      return { ok: true, channel };
+    }
+    if (status === "restricted" && member?.is_member === true) {
+      return { ok: true, channel };
+    }
+    return { ok: false, channel, status };
+  } catch (err) {
+    const msg = String(err?.response?.body?.description || err?.message || "").toLowerCase();
+    // If bot is not yet added as admin or username inaccessible, do NOT permanently lock out users
+    if (
+      msg.includes("chat not found") ||
+      msg.includes("bot is not a member") ||
+      msg.includes("member list is inaccessible") ||
+      msg.includes("not enough rights") ||
+      msg.includes("forbidden")
+    ) {
+      warnChannelOnce(
+        channel.key,
+        `Cannot verify membership in ${channel.chatId} (${msg}). Make sure the bot is promoted to Administrator in this channel.`
+      );
+      return { ok: true, channel, skipped: true };
+    }
+    // Fail-open on transient Telegram network glitch to keep UX snappy
+    warnChannelOnce(`net_${channel.key}`, `Temporary error checking ${channel.chatId}: ${msg}`);
+    return { ok: true, channel, skipped: true };
+  }
+}
+
+async function checkAllRequiredChannels(bot, userId, options = {}) {
+  const uid = Number(userId);
+  if (!Number.isFinite(uid) || uid <= 0) {
+    return { ok: true, missing: [] };
+  }
+  if (isAdminUser(uid)) {
+    return { ok: true, missing: [] };
+  }
+
+  if (!options.force) {
+    const cachedAt = verifiedCache.get(uid);
+    if (cachedAt && Date.now() - cachedAt < VERIFIED_CACHE_TTL_MS) {
+      return { ok: true, missing: [], cached: true };
+    }
+  }
+
+  const results = await Promise.all(
+    REQUIRED_CHANNELS.map((ch) => checkSingleChannel(bot, uid, ch))
+  );
+  const missing = results.filter((r) => !r.ok).map((r) => r.channel);
+
+  if (missing.length === 0) {
+    verifiedCache.set(uid, Date.now());
+  } else {
+    verifiedCache.delete(uid);
+  }
+
+  return { ok: missing.length === 0, missing };
+}
+
+function buildForceJoinPayload(missingChannels, lang = "ar") {
+  const isAr = lang === "ar";
+  const channels = missingChannels && missingChannels.length ? missingChannels : REQUIRED_CHANNELS;
+  const text = isAr
+    ? [
+        "<b>🔒 الاشتراك الإجباري في قنوات TopSIM</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "للدخول واستخدام البوت، يرجى الانضمام أولاً إلى القنوات التالية:",
+        "",
+        ...channels.map((ch, i) => `${i + 1}. <b>${escapeHtml(ch.titleAr)}</b>`),
+        "",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "بعد الانضمام لجميع القنوات اضغط على زر <b>«✅ تحقق من الاشتراك»</b> بالأسفل للدخول فوراً.",
+      ].join("\n")
+    : [
+        "<b>🔒 Mandatory Subscription — TopSIM</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "Please join all required channels below to continue using the bot:",
+        "",
+        ...channels.map((ch, i) => `${i + 1}. <b>${escapeHtml(ch.titleEn)}</b>`),
+        "",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "Tap <b>«✅ Verify Subscription»</b> below right after joining.",
+      ].join("\n");
+
+  const inline_keyboard = [
+    ...channels.map((ch) => [{ text: isAr ? ch.titleAr : ch.titleEn, url: ch.url }]),
+    [
+      {
+        text: isAr ? "✅ تحقق من الاشتراك" : "✅ Verify Subscription",
+        callback_data: "sub:verify",
+        style: "success",
+      },
+    ],
+  ];
+
+  return { text, reply_markup: { inline_keyboard } };
+}
+
+/**
+ * Enforce forced join on entry/actions.
+ * Returns true if allowed to continue, false if blocked (prompt already sent).
+ */
+async function ensureUserSubscribed(bot, chatId, userId, options = {}) {
+  const lang = options.lang || "ar";
+  const check = await checkAllRequiredChannels(bot, userId, { force: Boolean(options.force) });
+  if (check.ok) {
+    return true;
+  }
+
+  const payload = buildForceJoinPayload(check.missing, lang);
+  if (options.messageId) {
+    const edited = await safeTelegramCall("ensureUserSubscribed.edit", () =>
+      bot.editMessageText(payload.text, {
+        chat_id: chatId,
+        message_id: options.messageId,
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        reply_markup: payload.reply_markup,
+      })
+    );
+    if (edited) return false;
+  }
+
+  await safeTelegramCall("ensureUserSubscribed.send", () =>
+    bot.sendMessage(chatId, payload.text, {
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: payload.reply_markup,
+    })
+  );
+  return false;
+}
+
+function getTargetActivationsChannel() {
+  return ACTIVATIONS_CHANNEL_ID || "@TopSiMMM";
+}
+
+async function resolveBotUsername(bot, appContext) {
+  if (appContext?.botUsername && appContext.botUsername !== "TopSIM" && appContext.botUsername !== "VaultX") {
+    return appContext.botUsername;
+  }
+  try {
+    const me = await bot.getMe();
+    if (me?.username) {
+      if (appContext) appContext.botUsername = me.username;
+      return me.username;
+    }
+  } catch (_) {}
+  return "";
+}
+
+/**
+ * Publish the exact TopSIM successful activation card (matching user's screenshot)
+ * to the activations channel (@TopSiMMM). Uses Telegram <tg-spoiler> for ID and code.
+ */
+async function publishActivationSuccess(bot, payload = {}, appContext = null) {
+  try {
+    const activationId = String(payload.activationId || "").trim();
+    if (activationId) {
+      if (publishedActivations.has(activationId)) {
+        return false;
+      }
+      publishedActivations.add(activationId);
+      if (publishedActivations.size > 5000) {
+        const first = publishedActivations.values().next().value;
+        publishedActivations.delete(first);
+      }
+    }
+
+    const serviceCode = String(payload.serviceCode || "wa").toLowerCase();
+    const isWa = serviceCode === "wa" || serviceCode === "whatsapp";
+    const platformName = payload.platformName || (isWa ? "WhatsApp" : "Telegram");
+    const serverLabel = payload.serverLabel || (isWa ? "عروض WhatsApp" : "عروض Telegram");
+    const maskedPhone = maskPhoneNumber(payload.phoneNumber);
+    const countryName = escapeHtml(payload.countryName || "غير محدد");
+    const countryFlag = payload.countryFlag || "🌍";
+    const userId = escapeHtml(String(payload.userId || "0"));
+    const priceLabel = payload.priceLabel || `${Number(payload.priceRub || 0)} ₽`;
+    const code = escapeHtml(String(payload.code || "—"));
+    const messageNumber = payload.messageNumber || 1;
+    const activationType = escapeHtml(payload.activationType || "تلقائي");
+
+    const createdAt = formatTimestamp(payload.createdAt || new Date());
+    const finishedAt = formatTimestamp(payload.finishedAt || new Date());
+
+    const text = [
+      `<b>TopSIM | التفعيلات الناجحة</b>`,
+      ``,
+      `➖ رقم الطلب: <code>${escapeHtml(maskedPhone)}</code> • 🔔`,
+      `➖ الدولة : ${countryName} ${countryFlag} •`,
+      `➖ التفعيل : ${activationType} • 👍🏻`,
+      `➖ السيرفر : ${escapeHtml(serverLabel)} 🛍 •`,
+      `➖ المنصة : ${escapeHtml(platformName)} 🌐 •`,
+      `➖ العميل : <tg-spoiler>${userId}</tg-spoiler> 🆔 •`,
+      `➖ السعر : <code>${escapeHtml(priceLabel)}</code> • 💙`,
+      `➖ انشاء : <code>${createdAt}</code> • 📫`,
+      `➖ انتهاء : <code>${finishedAt}</code> • 📭`,
+      `➖ الوقت المتبقي : <code>00:00:00</code> انتهى • ⏳`,
+      `➖ الحالة : تم التفعيل • ✅`,
+      ``,
+      `📩 رقم الرسالة : ${messageNumber}️⃣`,
+      `➕ الاستلام : <code>${finishedAt}</code> • 📥`,
+      `➕ المرسل : ${escapeHtml(platformName)} •`,
+      `➕ كود التفعيل : <tg-spoiler>${code}</tg-spoiler> • 🧿`,
+      `➖ ➖ ➖ ➖ ➖ ➖ ➖`,
+    ].join("\n");
+
+    const botUsername = await resolveBotUsername(bot, appContext);
+    const reply_markup = botUsername
+      ? {
+          inline_keyboard: [
+            [
+              {
+                text: "• ✓ طلب رقم من السيرفر •",
+                url: `https://t.me/${botUsername}`,
+              },
+            ],
+          ],
+        }
+      : undefined;
+
+    const targetChannel = getTargetActivationsChannel();
+    await safeTelegramCall("publishActivationSuccess", () =>
+      bot.sendMessage(targetChannel, text, {
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        ...(reply_markup ? { reply_markup } : {}),
+      })
+    );
+    return true;
+  } catch (err) {
+    warnChannelOnce("publish_err", `Failed to publish activation card: ${err?.message || err}`);
+    return false;
+  }
+}
+
+module.exports = {
+  REQUIRED_CHANNELS,
+  maskPhoneNumber,
+  checkAllRequiredChannels,
+  buildForceJoinPayload,
+  ensureUserSubscribed,
+  publishActivationSuccess,
+};

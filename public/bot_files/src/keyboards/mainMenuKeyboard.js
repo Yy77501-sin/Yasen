@@ -222,9 +222,9 @@ function getCurrencyMenuKeyboard(lang = "ar", currentCurrency = "USD") {
 function getChannelsKeyboard(lang = "ar") {
   return {
     inline_keyboard: [
-      [{ text: t(lang, "channel_official"), url: "https://t.me/vaultx0001" }],
-      [{ text: t(lang, "channel_activations"), url: "https://t.me/vaultx0003" }],
-      [{ text: t(lang, "channel_instructions"), url: "https://t.me/vaultx0002" }],
+      [{ text: t(lang, "channel_official"), url: "https://t.me/TopSIMcom" }],
+      [{ text: t(lang, "channel_activations"), url: "https://t.me/TopSiMMM" }],
+      [{ text: t(lang, "channel_instructions"), url: "https://t.me/TOPSIMN" }],
       [{ text: t(lang, "common_back"), callback_data: "menu:settings" }],
     ],
   };
