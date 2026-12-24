@@ -40,109 +40,33 @@ class AppStore {
       },
       giftCodes: {},
       temporaryEmailInventory: {},
-      smsProviders: {
-        server1: {
-          key: "server1",
-          name: "السيرفر 1 (HeroSMS)",
-          baseUrl: process.env.HERO_BASE_URL || "https://hero-sms.com/stubs/handler_api.php",
-          apiKey: process.env.HERO_SMS_API_KEY || process.env.HERO_API_KEY || "",
-          enabled: true,
-        },
-        server2: {
-          key: "server2",
-          name: "السيرفر 2 (Grizzly)",
-          baseUrl: process.env.GRIZZLY_BASE_URL || "https://api.grizzlysms.com/stubs/handler_api.php",
-          apiKey: process.env.GRIZZLY_API_KEY || "",
-          enabled: true,
-        },
-        server3: {
-          key: "server3",
-          name: "السيرفر 3 (SMS-Activate)",
-          baseUrl: process.env.SMS3_BASE_URL || "https://api.sms-activate.org/stubs/handler_api.php",
-          apiKey: process.env.SMS3_API_KEY || "",
-          enabled: false,
-        },
-        server4: {
-          key: "server4",
-          name: "السيرفر 4 (5SIM)",
-          baseUrl: process.env.SMS4_BASE_URL || "https://api1.5sim.net/stubs/handler_api.php",
-          apiKey: process.env.SMS4_API_KEY || "",
-          enabled: false,
-        },
-      },
+      smsProviders: {},
       smmProviders: [
-        ...(process.env.SMM_API_URL
+        ...((process.env.STORM_SMM_API_URL || process.env.STORM_API_URL) && process.env.STORM_API_KEY
+          ? [
+              {
+                id: "storm_smm",
+                name: process.env.STORM_NAME || "STORM Bot (@vwlbot)",
+                url: String(process.env.STORM_SMM_API_URL || process.env.STORM_API_URL).trim(),
+                key: String(process.env.STORM_API_KEY).trim(),
+                enabled: true,
+              },
+            ]
+          : []),
+        ...(process.env.SMM_API_URL && process.env.SMM_API_KEY
           ? [
               {
                 id: "default_smm",
-                name: "SMM Main Provider",
-                url: process.env.SMM_API_URL,
-                key: process.env.SMM_API_KEY || "",
+                name: "SMM Provider",
+                url: String(process.env.SMM_API_URL).trim(),
+                key: String(process.env.SMM_API_KEY).trim(),
                 enabled: true,
               },
             ]
           : []),
       ],
-      tgReadyProviders: {
-        tg_server1: {
-          key: "tg_server1",
-          name: process.env.TG_READY_PROVIDER_1_NAME || "تيليجرام 1 (Grizzly)",
-          baseUrl: process.env.TG_READY_PROVIDER_1_URL || process.env.TG_READY_API_URL || process.env.GRIZZLY_BASE_URL || "https://api.grizzlysms.com/stubs/handler_api.php",
-          apiKey: process.env.TG_READY_PROVIDER_1_KEY || process.env.TG_READY_API_KEY || process.env.GRIZZLY_API_KEY || "",
-          currency: String(process.env.TG_READY_PROVIDER_1_CURRENCY || process.env.TG_READY_API_CURRENCY || "USD").trim().toUpperCase(),
-          enabled: true,
-        },
-        tg_server2: {
-          key: "tg_server2",
-          name: process.env.TG_READY_PROVIDER_2_NAME || "تيليجرام 2 (HeroSMS)",
-          baseUrl: process.env.TG_READY_PROVIDER_2_URL || process.env.HERO_BASE_URL || "https://hero-sms.com/stubs/handler_api.php",
-          apiKey: process.env.TG_READY_PROVIDER_2_KEY || process.env.HERO_SMS_API_KEY || process.env.HERO_API_KEY || "",
-          currency: String(process.env.TG_READY_PROVIDER_2_CURRENCY || "USD").trim().toUpperCase(),
-          enabled: true,
-        },
-        ...(process.env.TG_READY_PROVIDER_3_KEY || process.env.TG_READY_PROVIDER_3_URL
-          ? {
-              tg_server3: {
-                key: "tg_server3",
-                name: process.env.TG_READY_PROVIDER_3_NAME || "تيليجرام 3",
-                baseUrl: process.env.TG_READY_PROVIDER_3_URL || "",
-                apiKey: process.env.TG_READY_PROVIDER_3_KEY || "",
-                currency: String(process.env.TG_READY_PROVIDER_3_CURRENCY || "USD").trim().toUpperCase(),
-                enabled: Boolean(process.env.TG_READY_PROVIDER_3_KEY),
-              },
-            }
-          : {}),
-      },
-      waReadyProviders: {
-        wa_server1: {
-          key: "wa_server1",
-          name: process.env.WA_READY_PROVIDER_1_NAME || "واتساب 1 (HeroSMS)",
-          baseUrl: process.env.WA_READY_PROVIDER_1_URL || process.env.WA_READY_API_URL || process.env.HERO_BASE_URL || "https://hero-sms.com/stubs/handler_api.php",
-          apiKey: process.env.WA_READY_PROVIDER_1_KEY || process.env.WA_READY_API_KEY || process.env.HERO_SMS_API_KEY || process.env.HERO_API_KEY || "",
-          currency: String(process.env.WA_READY_PROVIDER_1_CURRENCY || process.env.WA_READY_API_CURRENCY || "USD").trim().toUpperCase(),
-          enabled: true,
-        },
-        wa_server2: {
-          key: "wa_server2",
-          name: process.env.WA_READY_PROVIDER_2_NAME || "واتساب 2 (Grizzly)",
-          baseUrl: process.env.WA_READY_PROVIDER_2_URL || process.env.GRIZZLY_BASE_URL || "https://api.grizzlysms.com/stubs/handler_api.php",
-          apiKey: process.env.WA_READY_PROVIDER_2_KEY || process.env.GRIZZLY_API_KEY || "",
-          currency: String(process.env.WA_READY_PROVIDER_2_CURRENCY || "USD").trim().toUpperCase(),
-          enabled: true,
-        },
-        ...(process.env.WA_READY_PROVIDER_3_KEY || process.env.WA_READY_PROVIDER_3_URL
-          ? {
-              wa_server3: {
-                key: "wa_server3",
-                name: process.env.WA_READY_PROVIDER_3_NAME || "واتساب 3",
-                baseUrl: process.env.WA_READY_PROVIDER_3_URL || "",
-                apiKey: process.env.WA_READY_PROVIDER_3_KEY || "",
-                currency: String(process.env.WA_READY_PROVIDER_3_CURRENCY || "USD").trim().toUpperCase(),
-                enabled: Boolean(process.env.WA_READY_PROVIDER_3_KEY),
-              },
-            }
-          : {}),
-      },
+      tgReadyProviders: this.buildEnvReadyProviders("tg"),
+      waReadyProviders: this.buildEnvReadyProviders("wa"),
       serviceSettings: {
         whatsapp_ready: {
           enabled: true,
@@ -166,24 +90,98 @@ class AppStore {
     };
   }
 
-  mergeEnvReadyProvider(defaultsMap, loadedMap, key, envVars) {
-    const def = defaultsMap[key];
-    const saved = loadedMap?.[key] || {};
-    if (!def) return saved;
-    const hasExplicitEnvKey = Boolean(String(envVars.key || "").trim());
-    const hasExplicitEnvUrl = Boolean(String(envVars.url || "").trim());
-    const hasExplicitEnvName = Boolean(String(envVars.name || "").trim());
-    const hasExplicitEnvCurr = Boolean(String(envVars.currency || "").trim());
-    return {
-      ...def,
-      ...saved,
-      key,
-      name: hasExplicitEnvName ? String(envVars.name).trim() : (saved.name || def.name),
-      baseUrl: hasExplicitEnvUrl ? String(envVars.url).trim() : (saved.baseUrl || def.baseUrl),
-      apiKey: hasExplicitEnvKey ? String(envVars.key).trim() : (saved.apiKey || def.apiKey || ""),
-      currency: hasExplicitEnvCurr ? String(envVars.currency).trim().toUpperCase() : String(saved.currency || def.currency || "USD").toUpperCase(),
-      enabled: saved.enabled !== undefined ? saved.enabled : (hasExplicitEnvKey ? true : def.enabled),
-    };
+  buildEnvReadyProviders(kind = "wa") {
+    const out = {};
+    const prefix = kind === "wa" ? "WA_READY" : "TG_READY";
+    const keyPrefix = kind === "wa" ? "wa" : "tg";
+
+    // Unified single-key provider: STORM Bot (@vwlbot) powers WhatsApp, Telegram, and SMM
+    const stormUrl = String(process.env.STORM_API_URL || "").trim();
+    const stormKey = String(process.env.STORM_API_KEY || "").trim();
+    const stormName = String(process.env.STORM_NAME || "STORM Bot (@vwlbot)").trim();
+    const stormCurr = String(process.env.STORM_CURRENCY || "USD").trim().toUpperCase();
+    if (stormUrl || stormKey) {
+      const sk = `${keyPrefix}_storm`;
+      out[sk] = {
+        key: sk,
+        name: stormName,
+        baseUrl: stormUrl,
+        apiKey: stormKey,
+        currency: stormCurr,
+        enabled: Boolean(stormUrl && stormKey),
+      };
+    }
+
+    // Optional explicit per-service Render providers (1, 2, 3) — only added if URL or KEY is explicitly supplied
+    for (const idx of [1, 2, 3]) {
+      const name = String(process.env[`${prefix}_PROVIDER_${idx}_NAME`] || "").trim();
+      const url = String(
+        process.env[`${prefix}_PROVIDER_${idx}_URL`] || (idx === 1 ? (process.env[`${prefix}_API_URL`] || "") : "")
+      ).trim();
+      const key = String(
+        process.env[`${prefix}_PROVIDER_${idx}_KEY`] || (idx === 1 ? (process.env[`${prefix}_API_KEY`] || "") : "")
+      ).trim();
+      const currency = String(
+        process.env[`${prefix}_PROVIDER_${idx}_CURRENCY`] || (idx === 1 ? (process.env[`${prefix}_API_CURRENCY`] || "") : "") || "USD"
+      ).trim().toUpperCase();
+      if (url || key) {
+        const pk = `${keyPrefix}_server${idx}`;
+        out[pk] = {
+          key: pk,
+          name: name || (kind === "wa" ? `واتساب ${idx}` : `تيليجرام ${idx}`),
+          baseUrl: url,
+          apiKey: key,
+          currency,
+          enabled: Boolean(url && key),
+        };
+      }
+    }
+
+    return out;
+  }
+
+  isLegacyDefaultProvider(entry) {
+    if (!entry || typeof entry !== "object") return false;
+    const raw = `${entry.name || ""} ${entry.baseUrl || ""} ${entry.url || ""}`.toLowerCase();
+    return (
+      raw.includes("grizzlysms") ||
+      raw.includes("grizzly") ||
+      raw.includes("hero-sms") ||
+      raw.includes("herosms") ||
+      raw.includes("sms-activate") ||
+      raw.includes("5sim") ||
+      raw.includes("spider") ||
+      raw.includes("tgline")
+    );
+  }
+
+  mergeProviderMaps(envProviders, savedProviders) {
+    const out = {};
+    // Keep only non-legacy user-added providers from saved config
+    if (savedProviders && typeof savedProviders === "object") {
+      for (const [k, v] of Object.entries(savedProviders)) {
+        if (!v || typeof v !== "object") continue;
+        if (this.isLegacyDefaultProvider(v) && !envProviders[k]) {
+          continue;
+        }
+        out[k] = { ...v, key: v.key || k };
+      }
+    }
+    // Always overlay explicit Render ENV providers (e.g. STORM_*) so they survive Render restarts
+    for (const [k, envProv] of Object.entries(envProviders || {})) {
+      const saved = out[k] || {};
+      out[k] = {
+        ...saved,
+        ...envProv,
+        key: k,
+        name: envProv.name || saved.name || k,
+        baseUrl: envProv.baseUrl || saved.baseUrl || "",
+        apiKey: envProv.apiKey || saved.apiKey || "",
+        currency: envProv.currency || saved.currency || "USD",
+        enabled: saved.enabled !== undefined ? saved.enabled : envProv.enabled,
+      };
+    }
+    return out;
   }
 
   loadAll() {
@@ -195,54 +193,29 @@ class AppStore {
       legacyStore ? { services: legacyStore.services, botStats: legacyStore.botStats } : defaults
     ) || {};
 
-    const mergedTgProviders = {
-      ...defaults.tgReadyProviders,
-      ...(loaded.tgReadyProviders || {}),
-      tg_server1: this.mergeEnvReadyProvider(defaults.tgReadyProviders, loaded.tgReadyProviders, "tg_server1", {
-        name: process.env.TG_READY_PROVIDER_1_NAME,
-        url: process.env.TG_READY_PROVIDER_1_URL || process.env.TG_READY_API_URL,
-        key: process.env.TG_READY_PROVIDER_1_KEY || process.env.TG_READY_API_KEY,
-        currency: process.env.TG_READY_PROVIDER_1_CURRENCY || process.env.TG_READY_API_CURRENCY,
-      }),
-      tg_server2: this.mergeEnvReadyProvider(defaults.tgReadyProviders, loaded.tgReadyProviders, "tg_server2", {
-        name: process.env.TG_READY_PROVIDER_2_NAME,
-        url: process.env.TG_READY_PROVIDER_2_URL,
-        key: process.env.TG_READY_PROVIDER_2_KEY,
-        currency: process.env.TG_READY_PROVIDER_2_CURRENCY,
-      }),
-    };
-    if (defaults.tgReadyProviders.tg_server3) {
-      mergedTgProviders.tg_server3 = this.mergeEnvReadyProvider(defaults.tgReadyProviders, loaded.tgReadyProviders, "tg_server3", {
-        name: process.env.TG_READY_PROVIDER_3_NAME,
-        url: process.env.TG_READY_PROVIDER_3_URL,
-        key: process.env.TG_READY_PROVIDER_3_KEY,
-        currency: process.env.TG_READY_PROVIDER_3_CURRENCY,
-      });
+    const cleanSavedSms = {};
+    if (loaded.smsProviders && typeof loaded.smsProviders === "object") {
+      for (const [k, v] of Object.entries(loaded.smsProviders)) {
+        if (v && !this.isLegacyDefaultProvider(v)) {
+          cleanSavedSms[k] = v;
+        }
+      }
     }
 
-    const mergedWaProviders = {
-      ...defaults.waReadyProviders,
-      ...(loaded.waReadyProviders || {}),
-      wa_server1: this.mergeEnvReadyProvider(defaults.waReadyProviders, loaded.waReadyProviders, "wa_server1", {
-        name: process.env.WA_READY_PROVIDER_1_NAME,
-        url: process.env.WA_READY_PROVIDER_1_URL || process.env.WA_READY_API_URL,
-        key: process.env.WA_READY_PROVIDER_1_KEY || process.env.WA_READY_API_KEY,
-        currency: process.env.WA_READY_PROVIDER_1_CURRENCY || process.env.WA_READY_API_CURRENCY,
-      }),
-      wa_server2: this.mergeEnvReadyProvider(defaults.waReadyProviders, loaded.waReadyProviders, "wa_server2", {
-        name: process.env.WA_READY_PROVIDER_2_NAME,
-        url: process.env.WA_READY_PROVIDER_2_URL,
-        key: process.env.WA_READY_PROVIDER_2_KEY,
-        currency: process.env.WA_READY_PROVIDER_2_CURRENCY,
-      }),
-    };
-    if (defaults.waReadyProviders.wa_server3) {
-      mergedWaProviders.wa_server3 = this.mergeEnvReadyProvider(defaults.waReadyProviders, loaded.waReadyProviders, "wa_server3", {
-        name: process.env.WA_READY_PROVIDER_3_NAME,
-        url: process.env.WA_READY_PROVIDER_3_URL,
-        key: process.env.WA_READY_PROVIDER_3_KEY,
-        currency: process.env.WA_READY_PROVIDER_3_CURRENCY,
-      });
+    const mergedTgProviders = this.mergeProviderMaps(defaults.tgReadyProviders, loaded.tgReadyProviders);
+    const mergedWaProviders = this.mergeProviderMaps(defaults.waReadyProviders, loaded.waReadyProviders);
+
+    const savedSmm = Array.isArray(loaded.smmProviders)
+      ? loaded.smmProviders.filter((p) => p && !this.isLegacyDefaultProvider(p))
+      : [];
+    const mergedSmm = [...savedSmm];
+    for (const envSmm of defaults.smmProviders) {
+      const idx = mergedSmm.findIndex((p) => p.id === envSmm.id || (envSmm.url && p.url === envSmm.url));
+      if (idx >= 0) {
+        mergedSmm[idx] = { ...mergedSmm[idx], ...envSmm };
+      } else {
+        mergedSmm.unshift(envSmm);
+      }
     }
 
     this.config = {
@@ -259,10 +232,7 @@ class AppStore {
       temporaryEmailInventory: {
         ...(loaded.temporaryEmailInventory || {}),
       },
-      smsProviders: {
-        ...defaults.smsProviders,
-        ...(loaded.smsProviders || {}),
-      },
+      smsProviders: cleanSavedSms,
       tgReadyProviders: mergedTgProviders,
       waReadyProviders: mergedWaProviders,
       serviceSettings: {
@@ -279,9 +249,7 @@ class AppStore {
           ...(loaded.serviceSettings?.social_boost || {}),
         },
       },
-      smmProviders: Array.isArray(loaded.smmProviders) && loaded.smmProviders.length > 0
-        ? loaded.smmProviders
-        : defaults.smmProviders,
+      smmProviders: mergedSmm,
     };
     this.transactions = loadData(TRANSACTIONS_DB_PATH, legacyStore?.transactions || []);
     this.persistAll();
@@ -842,7 +810,7 @@ class AppStore {
     const newProvider = {
       key,
       name: String(name || "موقع أرقام جاهزة").trim(),
-      baseUrl: String(baseUrl || "https://api.grizzlysms.com/stubs/handler_api.php").trim(),
+      baseUrl: String(baseUrl || "").trim(),
       apiKey: String(apiKey || "").trim(),
       enabled: true,
     };
@@ -903,7 +871,7 @@ class AppStore {
     const newProvider = {
       key,
       name: String(name || "موقع أرقام واتساب").trim(),
-      baseUrl: String(baseUrl || "https://hero-sms.com/stubs/handler_api.php").trim(),
+      baseUrl: String(baseUrl || "").trim(),
       apiKey: String(apiKey || "").trim(),
       enabled: true,
     };

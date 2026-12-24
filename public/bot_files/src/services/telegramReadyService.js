@@ -190,15 +190,25 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
   }
 
   const hasLiveData = liveResults.length > 0;
-  const countries = READY_COUNTRIES.map((c) => {
-    let bestCostUsd = null;
-    let bestProviderKey = candidates[0] || null;
-    let totalStock = 0;
-    let seenInLive = false;
+  const countries = [];
 
-    if (hasLiveData) {
+  if (hasLiveData) {
+    // Collect EVERY real country ID returned across all live providers
+    const catalogMap = new Map(READY_COUNTRIES.map((c) => [String(c.id), c]));
+    const liveIds = new Set();
+    for (const lr of liveResults) {
+      for (const cid of Object.keys(lr.data)) {
+        liveIds.add(String(cid));
+      }
+    }
+
+    for (const cid of liveIds) {
+      let bestCostUsd = null;
+      let bestProviderKey = null;
+      let totalStock = 0;
+
       for (const lr of liveResults) {
-        const entry = lr.data[String(c.id)];
+        const entry = lr.data[cid];
         const svcData = entry?.[meta.code] || entry;
         if (!svcData || typeof svcData !== "object") continue;
 
@@ -206,58 +216,52 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
         const rawCount = Number(svcData.count ?? svcData.qty ?? svcData.stock ?? 0);
         const count = Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 0;
 
-        if (rawCost > 0 || count >= 0) {
-          seenInLive = true;
-        }
+        if (!(rawCost > 0) || count <= 0) continue;
 
-        const costUsd = rawCost > 0
-          ? (lr.currency === "RUB" ? rawCost / rateRub : rawCost)
-          : 0;
+        const costUsd = lr.currency === "RUB" ? rawCost / rateRub : rawCost;
+        totalStock += count;
 
-        if (count > 0) {
-          totalStock += count;
-          if (costUsd > 0 && (bestCostUsd === null || costUsd < bestCostUsd)) {
-            bestCostUsd = costUsd;
-            bestProviderKey = lr.provKey;
-          }
-        } else if (costUsd > 0 && bestCostUsd === null) {
+        if (bestCostUsd === null || costUsd < bestCostUsd) {
           bestCostUsd = costUsd;
           bestProviderKey = lr.provKey;
         }
       }
+
+      // STRICT CAPITAL PROTECTION: skip any country without a REAL supplier price AND REAL stock > 0
+      if (bestCostUsd === null || totalStock <= 0) continue;
+
+      // Always round UP (with epsilon guard for JS float precision) so owner never loses even a fraction of a cent
+      const usdPrice = Math.ceil(bestCostUsd * marginMultiplier * 100 - 1e-9) / 100;
+      const rubPrice = Math.ceil(usdPrice * rateRub);
+      const known = catalogMap.get(cid);
+
+      countries.push({
+        id: cid,
+        code: known?.code || `#${cid}`,
+        dialCode: known?.dialCode || "",
+        name_ar: known?.name_ar || `دولة ${cid}`,
+        name_en: known?.name_en || `Country ${cid}`,
+        flag: known?.flag || "🌍",
+        supplierUsd: Number(bestCostUsd.toFixed(4)),
+        priceUsd: usdPrice,
+        priceRub: rubPrice,
+        stock: totalStock,
+        bestProviderKey,
+        isLive: true,
+        liveProvidersCount: liveResults.length,
+        marginPercent,
+      });
     }
 
-    let supplierUsd;
-    let usdPrice;
-    let stock;
-    if (hasLiveData) {
-      supplierUsd = bestCostUsd !== null ? Number(bestCostUsd.toFixed(4)) : Number((c.baseUsd / 1.3).toFixed(4));
-      usdPrice = bestCostUsd !== null
-        ? Number((bestCostUsd * marginMultiplier).toFixed(2))
-        : Number((c.baseUsd * (marginMultiplier / 1.3)).toFixed(2));
-      if (usdPrice < 0.05) usdPrice = Number((c.baseUsd).toFixed(2));
-      stock = seenInLive ? totalStock : 0;
-    } else {
-      supplierUsd = Number((c.baseUsd / 1.3).toFixed(4));
-      usdPrice = Number((c.baseUsd * (marginMultiplier / 1.3)).toFixed(2));
-      if (usdPrice < 0.05) usdPrice = Number(c.baseUsd.toFixed(2));
-      stock = c.defaultStock;
-    }
-
-    const rubPrice = Math.max(15, Math.ceil(usdPrice * rateRub));
-
-    return {
-      ...c,
-      supplierUsd,
-      priceUsd: usdPrice,
-      priceRub: rubPrice,
-      stock,
-      bestProviderKey,
-      isLive: hasLiveData,
-      liveProvidersCount: liveResults.length,
-      marginPercent,
-    };
-  });
+    // Sort known popular countries first (in catalog order), then by lowest price
+    const orderIndex = new Map(READY_COUNTRIES.map((c, idx) => [String(c.id), idx]));
+    countries.sort((a, b) => {
+      const ia = orderIndex.has(a.id) ? orderIndex.get(a.id) : 9999;
+      const ib = orderIndex.has(b.id) ? orderIndex.get(b.id) : 9999;
+      if (ia !== ib) return ia - ib;
+      return a.priceUsd - b.priceUsd;
+    });
+  }
 
   if (options.withMeta) {
     return {
@@ -362,15 +366,41 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
     withMeta: true,
   });
   const allCountries = catalog.countries;
+
+  if (!catalog.hasLiveData || allCountries.length === 0) {
+    const emptyText = [
+      `💠  <b>${meta.bannerAr}</b>  💠`,
+      `• ⚡ <b>${meta.titleAr}</b> ⚡ •`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      catalog.configuredProvidersCount === 0
+        ? `⚠️ <b>لم يتم ربط أي مزود API لقسم ${meta.appShortAr} حالياً.</b>\n\n<i>للحفاظ على دقة الأسعار ومنع أي خسارة، لا يتم عرض أسعار تقديرية أو عشوائية.</i>`
+        : `🟡 <b>لا تتوفر أرقام حية حالياً أو تعذر جلب الأسعار من المزود.</b>\n\nاضغط «🔄 تحديث» للمحاولة مرة أخرى أو راجع إعدادات المزود من لوحة الإدارة.`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+    ].join("\n");
+    const emptyMarkup = {
+      inline_keyboard: [
+        [{ text: "🔄 تحديث الأسعار والكميات", callback_data: `${meta.prefix}:refresh:0` }],
+        [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
+      ],
+    };
+    if (options.messageId) {
+      try {
+        return await bot.editMessageText(emptyText, {
+          chat_id: chatId,
+          message_id: options.messageId,
+          parse_mode: "HTML",
+          reply_markup: emptyMarkup,
+        });
+      } catch (_) {}
+    }
+    return await bot.sendMessage(chatId, emptyText, { parse_mode: "HTML", reply_markup: emptyMarkup });
+  }
+
   const totalPages = Math.ceil(allCountries.length / ITEMS_PER_PAGE);
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
   const slice = allCountries.slice(safePage * ITEMS_PER_PAGE, (safePage + 1) * ITEMS_PER_PAGE);
 
-  const liveLine = catalog.hasLiveData
-    ? `🟢 <b>الأسعار والكميات:</b> محدّثة مباشرة من <code>${catalog.liveProvidersCount}</code> موقع`
-    : (catalog.configuredProvidersCount > 0
-      ? `🟡 <b>الأسعار والكميات:</b> تعذر السحب الحي الآن (اضغط تحديث)`
-      : `⚠️ <b>الحالة:</b> لم يتم ربط مفتاح API لهذا القسم بعد`);
+  const liveLine = `🟢 <b>أسعار وكميات حقيقية 100%</b> من <code>${catalog.liveProvidersCount}</code> موقع (<code>${allCountries.length}</code> دولة متوفرة)`;
 
   const text = [
     `💠  <b>${meta.bannerAr}</b>  💠`,
@@ -417,7 +447,31 @@ async function sendReadyWhatsAppMenu(bot, chatId, user, page = 0, options = {}) 
 async function sendReadyCountryDetails(bot, chatId, user, countryId, page = 0, options = {}, serviceCode = "tg") {
   const meta = getReadyServiceMeta(serviceCode);
   const allCountries = await getReadyCountries(meta.code, options.appStore || null);
-  const country = allCountries.find((c) => String(c.id) === String(countryId)) || allCountries[0];
+  const country = allCountries.find((c) => String(c.id) === String(countryId));
+
+  if (!country) {
+    const oosText = [
+      `⚠️ <b>نفد المخزون الحي لهذه الدولة حالياً أو لم يعد السعر متوفراً.</b>`,
+      `اضغط «🔄 تحديث القائمة» لعرض الدول المتاحة بالأسعار الحقيقية.`,
+    ].join("\n");
+    const oosMarkup = {
+      inline_keyboard: [
+        [{ text: "🔄 تحديث القائمة", callback_data: `${meta.prefix}:refresh:${page}` }],
+        [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
+      ],
+    };
+    if (options.messageId) {
+      try {
+        return await bot.editMessageText(oosText, {
+          chat_id: chatId,
+          message_id: options.messageId,
+          parse_mode: "HTML",
+          reply_markup: oosMarkup,
+        });
+      } catch (_) {}
+    }
+    return await bot.sendMessage(chatId, oosText, { parse_mode: "HTML", reply_markup: oosMarkup });
+  }
 
   const userBal = Number(user.balance || 0);
   const displayCurrency = getUserDisplayCurrency(user);
@@ -548,8 +602,30 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     );
   }
 
-  const allCountries = await getReadyCountries(meta.code, appStore);
-  const country = allCountries.find((c) => String(c.id) === String(countryId)) || allCountries[0];
+  // STRICT ANTI-LOSS GUARD: always force-refresh the live supplier price & stock right before buying
+  const allCountries = await getReadyCountries(meta.code, appStore, { forceRefresh: true });
+  const country = allCountries.find((c) => String(c.id) === String(countryId));
+
+  if (!country || !country.isLive || !(country.stock > 0) || !(country.supplierUsd > 0) || country.priceUsd < country.supplierUsd) {
+    return await bot.sendMessage(
+      chatId,
+      [
+        `⚠️ <b>تعذر إتمام الشراء لحماية السعر والمخزون!</b>`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `انتهى المخزون الحي لهذه الدولة أو تغيّر سعرها لدى المزود الآن.`,
+        `لم يتم خصم أي مبلغ من رصيدك.`,
+      ].join("\n"),
+      {
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "🔄 تحديث القائمة", callback_data: `${meta.prefix}:refresh:${page}` }],
+            [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
+          ],
+        },
+      }
+    );
+  }
 
   const currentUser = appStore && typeof appStore.findUserById === "function"
     ? (appStore.findUserById(user.userId) || user)
