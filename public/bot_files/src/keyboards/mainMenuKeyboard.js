@@ -32,12 +32,12 @@ function getMainMenuKeyboard(lang = "ar", options = {}) {
 
   const rows = [
     [
-      { text: L.whatsapp_ready, callback_data: "service:whatsapp_ready" },
-      { text: L.telegram_ready, callback_data: "service:telegram_ready" },
+      { text: L.whatsapp_ready, callback_data: "service:whatsapp_ready", style: "success" },
+      { text: L.telegram_ready, callback_data: "service:telegram_ready", style: "success" },
     ],
     [
-      { text: L.recharge, callback_data: "service:balance_topup", style: "success" },
-      { text: L.transfer, callback_data: "action:transfer_balance" },
+      { text: L.recharge, callback_data: "service:balance_topup", style: "primary" },
+      { text: L.transfer, callback_data: "action:transfer_balance", style: "primary" },
     ],
     [
       { text: L.account, callback_data: "menu:account" },

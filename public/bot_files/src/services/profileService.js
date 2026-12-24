@@ -545,14 +545,21 @@ function buildAdminPanelText(lang, appStore = null) {
 
 module.exports = {
   sendOrEditMessage,
-  sendPersistentHomeBar: (bot, chatId, lang = "ar") =>
-    safeTelegramCall("sendPersistentHomeBar", () =>
-      bot.sendMessage(
-        chatId,
-        "♠ TopSIM | API ♠",
-        { reply_markup: getPersistentHomeReplyKeyboard(lang) }
-      )
-    ),
+  sendPersistentHomeBar: async (bot, chatId) => {
+    try {
+      const msg = await safeTelegramCall("sendPersistentHomeBar.remove", () =>
+        bot.sendMessage(chatId, "🔄", {
+          disable_notification: true,
+          reply_markup: { remove_keyboard: true },
+        })
+      );
+      if (msg && msg.message_id) {
+        await safeTelegramCall("sendPersistentHomeBar.cleanup", () =>
+          bot.deleteMessage(chatId, msg.message_id)
+        );
+      }
+    } catch (_) {}
+  },
   sendMainMenu: (bot, chatId, user, options = {}) => {
     const isAdmin = options.isAdmin !== undefined ? Boolean(options.isAdmin) : isAdminUser(user?.userId);
     return sendOrEditMessage(
