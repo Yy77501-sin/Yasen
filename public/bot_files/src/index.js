@@ -110,7 +110,11 @@ const {
   renderGatewayWebAppPage,
   startBinanceEmailWatcher,
 } = require("./services/topupVerificationService");
-const { getGatewayMethodConfig } = require("./services/topupService");
+const {
+  getGatewayMethodConfig,
+  createStarsUsdInvoiceLink,
+  createCryptoInvoiceForUsd,
+} = require("./services/topupService");
 const { handleVaultXWebAppData } = require("./services/webAppBridgeService");
 const {
   renderVaultXWebAppPage,
@@ -595,6 +599,75 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         }
         return;
       }
+      if (req.method === "POST" && requestUrl.pathname === "/webapp/stars-invoice") {
+        try {
+          const payload = await readJsonBody(req);
+          const initCheck = validateTelegramWebAppInitData(payload?.initData, BOT_TOKEN);
+          if (!initCheck.ok) {
+            res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "unauthorized", message: "يرجى فتح التطبيق من داخل تيليجرام." }));
+            return;
+          }
+          const verifiedUserId = Number(initCheck.user.id);
+          const verifiedUser = appStore.getOrCreateUser(initCheck.user);
+          if (verifiedUser?.isBanned) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك." }));
+            return;
+          }
+          const rawAmt = String(payload?.amount_usd || payload?.amount || 0)
+            .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+            .replace(/,/g, ".");
+          const amountUsd = Number(rawAmt);
+          if (!Number.isFinite(amountUsd) || amountUsd < 0.5 || amountUsd > 500) {
+            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "invalid_amount", message: "أدخل مبلغاً بين $0.50 و $500.00." }));
+            return;
+          }
+          const lang = payload?.lang === "en" ? "en" : "ar";
+          const inv = await createStarsUsdInvoiceLink(bot, verifiedUserId, amountUsd, lang);
+          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: true, ...inv }));
+        } catch (error) {
+          logBotError("http.webapp.stars_invoice", error);
+          res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, error: "stars_error", message: "تعذر إنشاء فاتورة نجوم تيليجرام حالياً." }));
+        }
+        return;
+      }
+
+      if (req.method === "POST" && requestUrl.pathname === "/webapp/crypto-invoice") {
+        try {
+          const payload = await readJsonBody(req);
+          const initCheck = validateTelegramWebAppInitData(payload?.initData, BOT_TOKEN);
+          if (!initCheck.ok) {
+            res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "unauthorized", message: "يرجى فتح التطبيق من داخل تيليجرام." }));
+            return;
+          }
+          const verifiedUserId = Number(initCheck.user.id);
+          const verifiedUser = appStore.getOrCreateUser(initCheck.user);
+          if (verifiedUser?.isBanned) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك." }));
+            return;
+          }
+          const rawAmt = String(payload?.amount_usd || payload?.amount || 0)
+            .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+            .replace(/,/g, ".");
+          const amountUsd = Number(rawAmt);
+          const asset = String(payload?.asset || "USDT").toUpperCase();
+          const result = await createCryptoInvoiceForUsd(appStore, verifiedUserId, amountUsd, asset);
+          res.writeHead(result.ok ? 200 : 400, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify(result));
+        } catch (error) {
+          logBotError("http.webapp.crypto_invoice", error);
+          res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, error: "crypto_error", message: "تعذر إنشاء فاتورة العملات الرقمية حالياً." }));
+        }
+        return;
+      }
+
       if (req.method === "GET" && requestUrl.pathname === "/webapp/profile") {
         const userId = Number(req.query?.user_id || 0);
         const profile = getWebAppProfile(appStore, userId);
@@ -1363,7 +1436,12 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         return;
       }
 
-      if (req.method === "POST" && (requestUrl.pathname === "/webhook/sms" || requestUrl.pathname === "/webhook/jeeb")) {
+      if (
+        req.method === "POST" &&
+        (requestUrl.pathname === "/webhook/sms" ||
+          requestUrl.pathname === "/webhook/jeeb" ||
+          requestUrl.pathname === "/webhook/kuraimi")
+      ) {
         let body = "";
         let aborted = false;
         req.on("data", (chunk) => {
@@ -1383,6 +1461,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const parsed = parseResilientWebhookBody(trimmed, ct);
             if (requestUrl.pathname === "/webhook/jeeb" && !parsed.method) {
               parsed.method = "jeeb";
+            } else if (requestUrl.pathname === "/webhook/kuraimi" && !parsed.method) {
+              parsed.method = "kuraimi_pos";
             }
             const rawPreview = String(parsed.text || parsed.notification || parsed.sms || trimmed || "").slice(0, 180);
 
@@ -1421,17 +1501,18 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             }
 
             if (result.storedUnclaimed && !result.matched && ADMIN_ID) {
+              const methodAr = result.method === "kuraimi_pos" ? "نقطة مشتريات كريمي" : result.method === "binance" ? "باينانس باي" : "محفظة جيب";
               safeTelegramCall("http.webhook.unclaimedNotice", () =>
                 bot.sendMessage(
                   ADMIN_ID,
                   [
-                    "📥 <b>وصل إشعار جيب من MacroDroid (محفوظ وجاهز للمطابقة التلقائية)</b>",
+                    `📥 <b>وصل إشعار ${esc(methodAr)} من MacroDroid (جاهز للتحقق الفوري)</b>`,
                     `💵 <b>المبلغ المستخرج:</b> <code>${esc(result.amountLocal)} ${esc(result.currency || "YER")}</code>`,
-                    `📱 <b>رقم المرسل المستخرج:</b> ${result.senderPhone ? `<code>${esc(result.senderPhone)}</code>` : "⚠️ <i>لم يتم العثور على رقم المرسل في نص الإشعار!</i>"}`,
+                    `📱 <b>رقم المرسل / المرجع:</b> ${result.senderPhone || result.txId ? `<code>${esc(result.senderPhone || result.txId)}</code>` : "⚠️ <i>لم يُعثر على رقم المرسل في نص الإشعار!</i>"}`,
                     "",
-                    result.senderPhone
-                      ? "✅ فور إرسال العميل لنفس المبلغ ورقم الجوال في النموذج أو البوت سيتم الشحن له تلقائياً."
-                      : "⚠️ تأكد أن إشعار MacroDroid يرسل كامل نص رسالة جيب بما فيها اسم ورقم المرسل.",
+                    result.senderPhone || result.txId
+                      ? "✅ فور ضغط العميل «تحقق من الدفع» في التطبيق المصغر سيتم شحن حسابه فوراً."
+                      : "⚠️ تأكد أن MacroDroid يرسل كامل نص الإشعار بما فيه رقم المرسل أو المرجع.",
                   ].join("\n"),
                   { parse_mode: "HTML", disable_notification: true }
                 )
@@ -1439,7 +1520,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             } else if (result.ignored && !result.duplicate) {
               notifyWebhookOwner(
                 [
-                  "⚠️ <b>وصل إشعار لـ MacroDroid لكن لم يُقرأ كدفع جيب:</b>",
+                  "⚠️ <b>وصل إشعار لـ MacroDroid لكن لم يُقرأ كدفع معتمد:</b>",
                   `• <b>السبب:</b> <code>${esc(result.reason || "ignored")}</code>`,
                   `• <b>النص الوارد:</b> <code>${esc(rawPreview || "(فارغ)")}</code>`,
                 ].join("\n")

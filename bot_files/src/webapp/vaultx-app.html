@@ -143,7 +143,8 @@
       },
       vn: { apps: [], app: "", countries: [], selectedCountry: null, order: null, loading: false },
       smm: { platforms: [], platform: "", categories: [], category: "", services: [], service: null, loading: false },
-      game: { categories: [], category: "", games: [], game: "", packages: [], custom: null, loading: false }
+      game: { categories: [], category: "", games: [], game: "", packages: [], custom: null, loading: false },
+      pay: { starsUsd: 2, cryptoAsset: "USDT", cryptoUsd: 5, busy: false }
     };
 
     const cache = new Map();
@@ -182,7 +183,7 @@
       const val = Number(normDigits(amount));
       if (!Number.isFinite(val) || val <= 0 || !m) return 0;
       if (method === "binance") return val;
-      if (method === "jeeb") return val / Math.max(1, Number(m.yer_per_usd || 535));
+      if (method === "jeeb" || method === "kuraimi_pos") return val / Math.max(1, Number(m.yer_per_usd || 535));
       const p = Number(m.local_per_rub || 0);
       const r = Number(BOOT.rubPerUsd || 85);
       return p ? ((val / p) / r) : 0;
@@ -574,44 +575,184 @@
     }
 
     function payments() {
-      const hasKuraimiTab = BOOT.methods.some(x => x.key === 'kuraimi_pos');
-      const tabs = BOOT.methods.map(m =>
-        `<button data-method="${m.key}" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start ${m.key === state.selectedMethod ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${m.key === 'jeeb' ? '📲 ' : m.key === 'kuraimi_pos' ? '🏪 ' : '💸 '}${esc(isAr ? m.title_ar : m.title_en)}</button>`
-      ).join('');
-      const m = BOOT.methods.find(x => x.key === state.selectedMethod) || BOOT.methods[0];
-      const isJeeb = m?.key === 'jeeb' || m?.key === 'kuraimi_pos';
-      const rate = state.selectedMethod === 'binance' ? `1 USD = ${m?.rub_per_unit || 85} RUB` : (isJeeb ? `$1.00 = ${m?.yer_per_usd || 535} YER` : `1 RUB = ${m?.local_per_rub || 0} ${m?.local_currency || ''}`);
-      const accNameRow = m?.account_name ? `<div class="text-xs text-vxmuted mt-2">${isAr ? 'اسم المستلم' : 'Recipient'}: <span class="text-[#eaf2ff] font-bold">${esc(m.account_name)}</span></div>` : '';
-      const minRow = m?.min_local ? `<div class="text-[11px] text-vxmuted mt-1">${isAr ? 'الحد الأدنى' : 'Minimum'}: ${m.min_local} ${m.local_currency || ''}</div>` : '';
-      const refLabel = isJeeb ? (isAr ? 'رقم حسابك أو الرقم البديل' : 'Your Account / Alternative Number') : t.txid;
-      const refPlaceholder = isJeeb ? (isAr ? 'هنا رقم حسابك أو الرقم البديل' : 'Your account or alternative number here') : 'TX123...';
-      return `<section class="mt-3 space-y-2.5">
-        <div class="glass rounded-2xl p-3 flex justify-between items-center">
-          <div class="font-extrabold">💰 ${t.payments}</div>
-          <button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button>
-        </div>
-        <div class="glass rounded-2xl p-3 space-y-1.5">
-          ${tabs}
-          ${hasKuraimiTab ? '' : `<button data-bot-method="kuraimi_pos" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start bg-white/5 border-vxline">🏪 ${isAr ? "نقطة مشتريات كريمي" : "Kuraimi POS"}</button>`}
-          <button data-bot-method="stars" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start bg-white/5 border-vxline">⭐ ${isAr ? "نجوم تيليجرام" : "Telegram Stars"}</button>
-          <button data-bot-method="crypto" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start bg-white/5 border-vxline">🪙 ${isAr ? "الشحن عبر العملات الرقمية" : "Pay with Crypto"}</button>
-        </div>
-        <div class="glass rounded-2xl p-3.5">
-          <div class="text-xs text-vxmuted">${isAr ? 'رقم الحساب / المحفظة المستلمة' : 'Receiver Account'}</div>
-          <div class="flex items-center gap-2 mt-1">
-            <div id="accId" class="font-bold text-sm flex-1 break-all">${esc(m?.account_id || '-')}</div>
-            <button data-action="copy-account" class="px-3 py-2 rounded-xl border border-vxline bg-white/5 text-xs font-bold">${t.copy}</button>
+      const methodMeta = {
+        jeeb: { icon: "📲", badgeAr: "تلقائي", badgeEn: "Auto", badgeCls: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30" },
+        kuraimi_pos: { icon: "🏪", badgeAr: "تلقائي", badgeEn: "Auto", badgeCls: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30" },
+        binance: { icon: "💸", badgeAr: "فوري ID", badgeEn: "Auto ID", badgeCls: "bg-amber-500/15 text-amber-300 border-amber-400/30" },
+        stars: { icon: "⭐", badgeAr: "فوري", badgeEn: "Instant", badgeCls: "bg-sky-500/15 text-sky-300 border-sky-400/30" },
+        crypto: { icon: "🪙", badgeAr: "آمن", badgeEn: "Secure", badgeCls: "bg-indigo-500/15 text-indigo-300 border-indigo-400/30" },
+      };
+
+      const renderMethodRow = (key, title, subtitle, configured = true) => {
+        const meta = methodMeta[key] || { icon: "💳", badgeAr: "متاح", badgeEn: "On", badgeCls: "bg-white/10 text-white border-vxline" };
+        const active = state.selectedMethod === key;
+        const badgeText = configured ? (isAr ? meta.badgeAr : meta.badgeEn) : (isAr ? "قريباً" : "Setup");
+        const badgeClass = configured ? meta.badgeCls : "bg-white/5 text-vxmuted border-white/15";
+        return `<button data-method="${key}" class="btn-active w-full px-3.5 py-3 rounded-2xl border flex items-center justify-between gap-2.5 text-start transition ${active ? 'bg-gradient-to-l from-blue-600/30 to-slate-900/90 border-blue-400/80 shadow-lg shadow-blue-950/40' : 'bg-white/[0.03] border-vxline hover:bg-white/[0.06]'}">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-xl flex items-center justify-center text-base border ${active ? 'bg-blue-500/25 border-blue-400/50' : 'bg-black/30 border-white/10'}">${meta.icon}</div>
+            <div class="min-w-0">
+              <div class="font-extrabold text-[13px] truncate">${esc(title)}</div>
+              <div class="text-[11px] text-vxmuted truncate">${esc(subtitle)}</div>
+            </div>
           </div>
-          ${accNameRow}
-          <div class="text-xs text-vxmuted mt-3">${t.amount} (${m?.local_currency || ''})</div>
-          <input id="payAmount" inputmode="decimal" class="w-full mt-1 rounded-xl bg-black/35 border border-vxline px-3 py-2.5 text-sm" placeholder="${isJeeb ? '200' : '0.00'}">
-          <div class="text-xs text-vxmuted mt-3">${refLabel}</div>
-          <input id="payTx" ${isJeeb ? 'inputmode="tel"' : ''} class="w-full mt-1 rounded-xl bg-black/35 border border-vxline px-3 py-2.5 text-sm" placeholder="${refPlaceholder}">
-          <div id="payConv" class="mt-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-sm font-bold">${t.converter}: $0.00 USD</div>
-          <div class="text-[11px] text-vxmuted mt-1">${rate}</div>
-          ${minRow}
-          <button data-action="submit-payment" class="btn-active w-full mt-3 rounded-xl bg-blue-600 text-white font-extrabold py-3 flex items-center justify-center shadow-lg">${t.payConfirm}</button>
+          <span class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border ${badgeClass}">${badgeText}</span>
+        </button>`;
+      };
+
+      const autoRows = (BOOT.methods || []).map(x => {
+        const sub = x.key === 'binance'
+          ? (isAr ? 'تحويل عبر Binance Pay ID' : 'Transfer via Binance Pay ID')
+          : x.key === 'kuraimi_pos'
+            ? (isAr ? 'نقطة مشتريات / حساب بنك الكريمي' : 'Kuraimi Bank POS / Account')
+            : (isAr ? 'تحويل مباشر بالريال اليمني' : 'Direct YER wallet transfer');
+        return renderMethodRow(x.key, isAr ? x.title_ar : x.title_en, sub, Boolean(x.account_id));
+      }).join('');
+
+      const starsRow = renderMethodRow(
+        'stars',
+        isAr ? 'نجوم تيليجرام' : 'Telegram Stars',
+        isAr ? 'دفع مباشر وفوري داخل تيليجرام' : 'Instant native Telegram payment',
+        true
+      );
+      const cryptoRow = renderMethodRow(
+        'crypto',
+        isAr ? 'العملات الرقمية (Crypto)' : 'Cryptocurrency',
+        'USDT • TON • TRX • BTC • ETH',
+        Boolean(BOOT.crypto?.enabled)
+      );
+
+      let detailCard = '';
+      if (state.selectedMethod === 'stars') {
+        const rate = Math.max(10, Number(BOOT.stars?.starsPerUsd || 50));
+        const presets = (BOOT.stars?.presetsUsd || [1, 2, 5, 10, 25]);
+        const curUsd = Number(state.pay.starsUsd || 2);
+        const estStars = Math.max(1, Math.ceil(curUsd * rate));
+        const presetBtns = presets.map(v =>
+          `<button data-star-preset="${v}" class="btn-active py-2 rounded-xl border text-xs font-extrabold ${Number(curUsd) === Number(v) ? 'bg-sky-500 text-slate-950 border-sky-300' : 'bg-white/5 border-vxline text-[#eaf2ff]'}">$${v}</button>`
+        ).join('');
+        detailCard = `<div class="glass rounded-2xl p-4 space-y-3 border border-sky-400/25">
+          <div class="flex items-center justify-between">
+            <div class="font-extrabold text-sm">⭐ ${isAr ? 'الشحن عبر نجوم تيليجرام' : 'Top Up with Telegram Stars'}</div>
+            <span class="text-[11px] text-sky-300 font-bold">$1 = ${rate} ⭐</span>
+          </div>
+          <div class="grid grid-cols-5 gap-1.5">${presetBtns}</div>
+          <div>
+            <div class="text-xs text-vxmuted mb-1">${isAr ? 'أو أدخل مبلغاً مخصصاً (بالدولار USD)' : 'Or enter custom amount (USD)'}</div>
+            <input id="starsUsdInput" inputmode="decimal" value="${curUsd}" class="w-full rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-sky-400" placeholder="2.00">
+          </div>
+          <div id="starsPreview" class="rounded-xl border border-sky-400/30 bg-sky-500/10 px-3 py-2.5 text-xs font-bold flex justify-between items-center">
+            <span>${isAr ? 'المطلوب دفعه الآن:' : 'Total Stars:'}</span>
+            <span class="text-sm text-sky-200">${estStars} ⭐</span>
+          </div>
+          <button data-action="submit-stars" class="btn-active w-full rounded-xl bg-gradient-to-l from-sky-500 to-blue-600 text-white font-extrabold py-3 shadow-lg flex items-center justify-center gap-2">⭐ ${isAr ? 'دفع الآن عبر النجوم' : 'Pay with Stars'}</button>
+        </div>`;
+      } else if (state.selectedMethod === 'crypto') {
+        const assets = BOOT.crypto?.assets || ['USDT', 'TON', 'TRX', 'BTC', 'ETH'];
+        const assetBtns = assets.map(a =>
+          `<button data-crypto-asset="${a}" class="btn-active py-2 rounded-xl border text-xs font-extrabold ${state.pay.cryptoAsset === a ? 'bg-indigo-500 text-white border-indigo-300' : 'bg-white/5 border-vxline text-[#eaf2ff]'}">${a}</button>`
+        ).join('');
+        const enabled = Boolean(BOOT.crypto?.enabled);
+        detailCard = `<div class="glass rounded-2xl p-4 space-y-3 border border-indigo-400/25">
+          <div class="flex items-center justify-between">
+            <div class="font-extrabold text-sm">🪙 ${isAr ? 'الدفع بالعملات الرقمية' : 'Pay with Crypto'}</div>
+            <span class="text-[11px] font-bold ${enabled ? 'text-emerald-300' : 'text-amber-300'}">${enabled ? (isAr ? 'مفعّل تلقائياً' : 'Active') : (isAr ? 'بانتظار التفعيل' : 'Not configured')}</span>
+          </div>
+          ${enabled ? `
+            <div class="grid grid-cols-5 gap-1.5">${assetBtns}</div>
+            <div>
+              <div class="text-xs text-vxmuted mb-1">${isAr ? 'المبلغ بالدولار (USD) — الحد الأدنى $1' : 'Amount (USD) — Min $1'}</div>
+              <input id="cryptoUsdInput" inputmode="decimal" value="${state.pay.cryptoUsd || 5}" class="w-full rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-indigo-400" placeholder="5.00">
+            </div>
+            <button data-action="submit-crypto" class="btn-active w-full rounded-xl bg-gradient-to-l from-indigo-500 to-blue-600 text-white font-extrabold py-3 shadow-lg flex items-center justify-center gap-2">🪙 ${isAr ? 'إنشاء فاتورة دفع آمنة' : 'Create Crypto Invoice'}</button>
+          ` : `
+            <div class="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-100 leading-relaxed">
+              ${isAr ? '⚠️ بوابة العملات الرقمية بانتظار ربط مفتاح الحساب من قِبل الإدارة. يمكنك الشحن عبر الطرق الأخرى أو التواصل مع الدعم.' : '⚠️ Crypto gateway is awaiting activation by admin.'}
+            </div>
+            <button data-action="open-support" class="btn-active w-full rounded-xl bg-white/10 border border-vxline text-white font-bold py-2.5 text-xs">🛡 ${t.support}</button>
+          `}
+        </div>`;
+      } else {
+        const m = BOOT.methods.find(x => x.key === state.selectedMethod) || BOOT.methods[0];
+        const isLocalYer = m?.key === 'jeeb' || m?.key === 'kuraimi_pos';
+        const hasAccount = Boolean(m?.account_id);
+        const rate = m?.key === 'binance'
+          ? (isAr ? 'كل $1.00 = $1.00 (تحقق فوري عبر البريد)' : '$1.00 = $1.00 (Instant email verify)')
+          : (isAr ? `كل $1.00 = ${m?.yer_per_usd || 535} ريال يمني` : `$1.00 = ${m?.yer_per_usd || 535} YER`);
+        const accNameRow = m?.account_name ? `<div class="text-xs text-vxmuted mt-1.5">${isAr ? 'اسم المستلم:' : 'Recipient:'} <span class="text-[#eaf2ff] font-extrabold">${esc(m.account_name)}</span></div>` : '';
+        const refLabel = isLocalYer
+          ? (isAr ? 'رقم حسابك أو الرقم البديل' : 'Your Account / Alternative Number')
+          : (isAr ? 'رقم العملية (Order ID / TxID)' : 'Order ID / Transaction ID');
+        const refPlaceholder = isLocalYer
+          ? (isAr ? 'هنا رقم حسابك أو الرقم البديل' : 'Your account or alternative number here')
+          : (isAr ? 'مثال: 29481029384' : 'e.g. 29481029384');
+
+        detailCard = hasAccount ? `<div class="glass rounded-2xl p-4 border border-blue-400/25 space-y-3">
+          <div class="rounded-xl bg-black/35 border border-white/10 p-3">
+            <div class="text-[11px] text-vxmuted">${isAr ? 'حوّل أولاً إلى الحساب المستلم التالي:' : 'Transfer first to:'}</div>
+            <div class="flex items-center gap-2 mt-1.5">
+              <div id="accId" class="font-extrabold text-base tracking-wide text-emerald-300 flex-1 break-all select-all">${esc(m.account_id)}</div>
+              <button data-action="copy-account" class="btn-active px-3 py-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/15 text-emerald-200 text-xs font-bold">${t.copy}</button>
+            </div>
+            ${accNameRow}
+            <div class="text-[11px] text-vxmuted mt-2 pt-2 border-t border-white/10 flex justify-between gap-2">
+              <span>${rate}</span>
+              ${m?.min_local ? `<span>${isAr ? 'الحد الأدنى:' : 'Min:'} <b>${m.min_local} ${m.local_currency || ''}</b></span>` : ''}
+            </div>
+          </div>
+
+          <div class="space-y-2.5">
+            <div>
+              <label class="text-xs text-vxmuted font-semibold">${t.amount} (${m?.local_currency || 'YER'})</label>
+              <input id="payAmount" inputmode="decimal" class="w-full mt-1 rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-blue-400" placeholder="${isLocalYer ? '200' : '5.00'}">
+            </div>
+            <div>
+              <label class="text-xs text-vxmuted font-semibold">${refLabel}</label>
+              <input id="payTx" ${isLocalYer ? 'inputmode="tel"' : ''} class="w-full mt-1 rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-blue-400" placeholder="${refPlaceholder}">
+            </div>
+          </div>
+
+          <div id="payConv" class="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2.5 text-sm font-extrabold text-emerald-200 text-center">${t.converter}: $0.00 USD</div>
+          <div class="text-[11px] text-vxmuted text-center leading-relaxed">
+            ${isAr ? '🔒 تحقق فوري وآمن: ادفع أولاً ثم اضغط الزر بالأسفل ليتم شحن حسابك مباشرةً عند المطابقة.' : '🔒 Instant verification: pay first, then tap below to credit immediately upon match.'}
+          </div>
+          <button data-action="submit-payment" class="btn-active w-full rounded-xl bg-gradient-to-l from-blue-600 to-cyan-500 text-white font-extrabold py-3.5 flex items-center justify-center shadow-lg shadow-blue-950/50 text-sm">
+            ${t.payConfirm}
+          </button>
+        </div>` : `<div class="glass rounded-2xl p-4 border border-amber-400/25 space-y-3">
+          <div class="font-extrabold text-sm">${esc(isAr ? m?.title_ar : m?.title_en)}</div>
+          <div class="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-100 leading-relaxed">
+            ${isAr ? '⚠️ لم يتم إضافة رقم الحساب / الآيدي المستلم لهذه الوسيلة بعد. يرجى اختيار وسيلة دفع أخرى أو التواصل مع الدعم الفني.' : '⚠️ Receiver account / ID is not configured yet. Please pick another method or contact support.'}
+          </div>
+          <button data-action="open-support" class="btn-active w-full rounded-xl bg-white/10 border border-vxline text-white font-bold py-2.5 text-xs">🛡 ${t.support}</button>
+        </div>`;
+      }
+
+      return `<section class="mt-2 space-y-3">
+        <div class="glass rounded-2xl p-3.5 flex items-center justify-between border border-blue-400/20">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-blue-600/25 border border-blue-400/40 flex items-center justify-center text-base">🏦</div>
+            <div>
+              <div class="font-extrabold text-sm leading-tight">${isAr ? 'بوابة الشحن الرسمية' : 'Official Payment Hub'}</div>
+              <div class="text-[11px] text-emerald-300 font-bold">🔒 ${isAr ? 'اتصال مشفّر وتحقق فوري' : 'Encrypted • Instant Verify'}</div>
+            </div>
+          </div>
+          <button data-action="go-dashboard" class="btn-active text-xs px-3 py-1.5 rounded-xl border border-vxline bg-white/5 font-bold">${t.back}</button>
         </div>
+
+        <div class="glass rounded-2xl px-4 py-3 flex items-center justify-between bg-gradient-to-l from-emerald-950/50 to-slate-900/60 border border-emerald-400/20">
+          <div class="text-xs text-vxmuted">${isAr ? 'رصيد محفظتك الحالي' : 'Current Wallet Balance'}</div>
+          <div class="text-lg font-extrabold text-emerald-300">$${Number(state.user.balanceUsd || 0).toFixed(2)} USD</div>
+        </div>
+
+        <div class="glass rounded-2xl p-3 space-y-2">
+          <div class="text-[11px] font-bold text-vxmuted px-1">${isAr ? 'اختر طريقة الشحن (5 طرق رسمية):' : 'Choose a payment method:'}</div>
+          ${autoRows}
+          ${starsRow}
+          ${cryptoRow}
+        </div>
+
+        ${detailCard}
       </section>`;
     }
 
@@ -814,6 +955,95 @@
       };
       const vc = document.querySelector('[data-action="vn-check-code"]'); if (vc) vc.onclick = () => checkCode();
       document.querySelectorAll('[data-method]').forEach(b => b.onclick = () => { state.selectedMethod = b.dataset.method; render(); });
+
+      // Telegram Stars native invoice handlers
+      document.querySelectorAll('[data-star-preset]').forEach(b => b.onclick = () => {
+        state.pay.starsUsd = Number(b.dataset.starPreset || 2);
+        render();
+      });
+      const starsInput = document.getElementById('starsUsdInput');
+      if (starsInput) starsInput.oninput = () => {
+        const val = Number(normDigits(starsInput.value || 0));
+        state.pay.starsUsd = Number.isFinite(val) && val > 0 ? val : 0;
+        const rate = Math.max(10, Number(BOOT.stars?.starsPerUsd || 50));
+        const prev = document.getElementById('starsPreview');
+        if (prev) prev.innerHTML = `<span>${isAr ? 'المطلوب دفعه الآن:' : 'Total Stars:'}</span><span class="text-sm text-sky-200">${state.pay.starsUsd > 0 ? Math.max(1, Math.ceil(state.pay.starsUsd * rate)) : 0} ⭐</span>`;
+      };
+      const starsBtn = document.querySelector('[data-action="submit-stars"]');
+      if (starsBtn) starsBtn.onclick = async () => {
+        if (!tg?.initData) { toast(t.openInTelegram, false); if (tg?.showAlert) tg.showAlert(t.openInTelegram); return; }
+        const amt = Number(normDigits(document.getElementById('starsUsdInput')?.value || state.pay.starsUsd || 0));
+        if (!Number.isFinite(amt) || amt < 0.5 || amt > 500) {
+          const msg = isAr ? 'أدخل مبلغاً بين $0.50 و $500.00' : 'Enter amount between $0.50 and $500.00';
+          toast(msg, false); if (tg?.showAlert) tg.showAlert(msg); return;
+        }
+        starsBtn.disabled = true; starsBtn.innerHTML = `<div class="loader"></div>`;
+        try {
+          const r = await fetch('/webapp/stars-invoice', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ initData: tg.initData, amount_usd: amt, lang: BOOT.lang }),
+          });
+          const d = await r.json();
+          if (!d?.ok) {
+            const msg = d?.message || (isAr ? 'تعذر إنشاء فاتورة النجوم' : 'Failed to create Stars invoice');
+            toast(msg, false); if (tg?.showAlert) tg.showAlert(msg);
+          } else if (d.invoiceUrl && tg?.openInvoice) {
+            tg.openInvoice(d.invoiceUrl, async (status) => {
+              if (status === 'paid') {
+                await Promise.all([refreshProfile(), loadOps()]);
+                const okMsg = isAr ? `تم شحن حسابك بـ $${amt.toFixed(2)} دولار بنجاح عبر النجوم ✅` : `Credited $${amt.toFixed(2)} USD via Stars ✅`;
+                toast(okMsg, true); if (tg?.showAlert) tg.showAlert(okMsg);
+                render();
+              }
+            });
+          } else {
+            const msg = isAr ? 'تم إرسال فاتورة النجوم إلى محادثة البوت ✅' : 'Stars invoice sent to bot chat ✅';
+            toast(msg, true); if (tg?.showAlert) tg.showAlert(msg);
+          }
+        } catch (_) {
+          toast(isAr ? 'خطأ في الاتصال بالخادم' : 'Connection error', false);
+        } finally {
+          starsBtn.disabled = false; starsBtn.innerHTML = `⭐ ${isAr ? 'دفع الآن عبر النجوم' : 'Pay with Stars'}`;
+        }
+      };
+
+      // Crypto Pay / Cryptomus invoice handlers
+      document.querySelectorAll('[data-crypto-asset]').forEach(b => b.onclick = () => {
+        state.pay.cryptoAsset = b.dataset.cryptoAsset || 'USDT';
+        render();
+      });
+      const cryptoBtn = document.querySelector('[data-action="submit-crypto"]');
+      if (cryptoBtn) cryptoBtn.onclick = async () => {
+        if (!tg?.initData) { toast(t.openInTelegram, false); if (tg?.showAlert) tg.showAlert(t.openInTelegram); return; }
+        const amt = Number(normDigits(document.getElementById('cryptoUsdInput')?.value || state.pay.cryptoUsd || 0));
+        if (!Number.isFinite(amt) || amt < 1 || amt > 5000) {
+          const msg = isAr ? 'الحد الأدنى للشحن عبر العملات الرقمية هو $1.00' : 'Minimum crypto top-up is $1.00';
+          toast(msg, false); if (tg?.showAlert) tg.showAlert(msg); return;
+        }
+        cryptoBtn.disabled = true; cryptoBtn.innerHTML = `<div class="loader"></div>`;
+        try {
+          const r = await fetch('/webapp/crypto-invoice', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ initData: tg.initData, amount_usd: amt, asset: state.pay.cryptoAsset }),
+          });
+          const d = await r.json();
+          if (!d?.ok || !d?.payUrl) {
+            const msg = d?.message || (isAr ? 'تعذر إنشاء فاتورة العملات الرقمية' : 'Crypto invoice failed');
+            toast(msg, false); if (tg?.showAlert) tg.showAlert(msg);
+          } else {
+            toast(isAr ? 'جاري فتح صفحة الدفع الآمنة...' : 'Opening secure invoice...', true);
+            if (tg?.openLink) tg.openLink(d.payUrl);
+            else window.open(d.payUrl, '_blank', 'noopener');
+          }
+        } catch (_) {
+          toast(isAr ? 'خطأ في الاتصال بالخادم' : 'Connection error', false);
+        } finally {
+          cryptoBtn.disabled = false; cryptoBtn.innerHTML = `🪙 ${isAr ? 'إنشاء فاتورة دفع آمنة' : 'Create Crypto Invoice'}`;
+        }
+      };
+
       const cp = document.querySelector('[data-action="copy-account"]');
       if (cp) cp.onclick = async () => {
         const txt = document.getElementById('accId')?.innerText || '';
@@ -826,7 +1056,7 @@
         const n = Number(amount);
         if (!Number.isFinite(n) || n <= 0 || !tx || tx.length < 4) {
           const invalidMsg = (state.selectedMethod === 'jeeb' || state.selectedMethod === 'kuraimi_pos')
-            ? (isAr ? 'أدخل المبلغ وهنا رقم حسابك أو الرقم البديل بشكل صحيح' : 'Check amount and account/alt number')
+            ? (isAr ? 'أدخل المبلغ ورقم حسابك أو الرقم البديل بشكل صحيح' : 'Check amount and account/alt number')
             : (isAr ? 'أدخل المبلغ ورقم العملية بشكل صحيح' : 'Check amount and Transaction ID');
           toast(invalidMsg, false);
           if (tg?.showAlert) tg.showAlert(invalidMsg);

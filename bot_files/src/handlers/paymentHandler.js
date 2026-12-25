@@ -4,7 +4,8 @@ const { logBotError } = require("../services/errorLogger");
 const { sendMainMenu } = require("../services/profileService");
 const { notifyAdmin } = require("./startHandler");
 const { notifyTopupChannel } = require("../services/topupService");
-const { formatRuble } = require("../utils/formatters");
+const { RUB_PER_USD, formatRuble, getUserDisplayCurrency } = require("../utils/formatters");
+const { getStarsPerUsd } = require("../services/topupService");
 
 async function handlePreCheckoutQuery(bot, query) {
   try {
@@ -26,13 +27,41 @@ async function handleSuccessfulPayment(bot, msg, appStore) {
     }
 
     const payment = msg.successful_payment;
-    if (!payment.invoice_payload || !payment.invoice_payload.startsWith("topup_stars_")) {
+    const payload = String(payment.invoice_payload || "");
+    if (!payload.startsWith("topup_stars_")) {
       return false;
     }
 
-    const amountRub = Number(payment.invoice_payload.replace("topup_stars_", ""));
-    if (!Number.isFinite(amountRub) || amountRub <= 0) {
-      return false;
+    // Strict replay protection using Telegram's unique charge ID
+    const chargeId = String(payment.telegram_payment_charge_id || "").trim();
+    if (chargeId && (appStore.transactions || []).some((tx) => tx.type === "topup_stars" && String(tx.chargeId || "") === chargeId)) {
+      return true;
+    }
+
+    const starsPaid = Number(payment.total_amount || 0);
+    let amountRub = 0;
+    let amountUsd = 0;
+
+    if (payload.startsWith("topup_stars_usd_")) {
+      const starsPerUsd = getStarsPerUsd();
+      const rawUsd = Number(payload.replace("topup_stars_usd_", "").split("_")[0]);
+      if (!Number.isFinite(rawUsd) || rawUsd <= 0) {
+        return false;
+      }
+      // Server-side guard: verify paid stars actually cover the USD amount
+      const minExpectedStars = Math.max(1, Math.floor(rawUsd * starsPerUsd) - 1);
+      if (starsPaid < minExpectedStars) {
+        logBotError("handleSuccessfulPayment.starsMismatch", new Error(`Paid ${starsPaid} < expected ${minExpectedStars}`), { userId: msg.from?.id, payload });
+        return false;
+      }
+      amountUsd = Number(rawUsd.toFixed(2));
+      amountRub = Number((amountUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
+    } else {
+      amountRub = Number(payload.replace("topup_stars_", ""));
+      if (!Number.isFinite(amountRub) || amountRub <= 0) {
+        return false;
+      }
+      amountUsd = Number((amountRub / Math.max(1, RUB_PER_USD)).toFixed(2));
     }
 
     clearUserState(msg.from.id);
@@ -43,22 +72,31 @@ async function handleSuccessfulPayment(bot, msg, appStore) {
       type: "topup_stars",
       userId: msg.from.id,
       amount: amountRub,
-      starsAmount: payment.total_amount,
+      amountUsd,
+      starsAmount: starsPaid,
+      chargeId,
       method: "Telegram Stars",
       serviceKey: "balance_topup",
+      status: "completed",
     });
+    if (typeof appStore.flushAll === "function") appStore.flushAll();
+
+    const userCur = getUserDisplayCurrency(updatedUser || {});
+    const creditText = userCur === "RUB"
+      ? `✅ تم شحن حسابك بنجاح بـ <b>${formatRuble(amountRub)} ₽</b> عبر نجوم تيليجرام.`
+      : `✅ تم شحن حسابك بنجاح بمبلغ <b>$${amountUsd.toFixed(2)} دولار</b> عبر نجوم تيليجرام.`;
 
     await safeTelegramCall("handleSuccessfulPayment.successMessage", () =>
-      bot.sendMessage(msg.chat.id, "✅ تم شحن حسابك بنجاح!")
+      bot.sendMessage(msg.chat.id, creditText, { parse_mode: "HTML" })
     );
 
-    await notifyTopupChannel(bot, msg.from.id, amountRub);
+    await notifyTopupChannel(bot, msg.from.id, amountRub, "ar", "Telegram Stars");
     await notifyAdmin(
       bot,
       [
-        "<b>Top-up Success</b>",
+        "<b>⭐ شحن جديد (نجوم تيليجرام)</b>",
         `User ID: <code>${msg.from.id}</code>`,
-        `Amount: ${formatRuble(amountRub)} RUB`,
+        `Amount: <b>$${amountUsd.toFixed(2)}</b> (${starsPaid} ⭐)`,
         "Method: Telegram Stars",
       ].join("\n")
     );

@@ -65,7 +65,9 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
   const key = String(methodKey || "").toLowerCase();
   const base = cfg[key] || null;
   if (key === "kuraimi_pos" || key === "kuraimi") {
-    const posNumber = String(process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim();
+    const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
+    const rawPosNumber = String(process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim();
+    const posNumber = !isDummy(rawPosNumber) ? rawPosNumber : "";
     const posName = String(process.env.KURAIMI_POS_NAME || process.env.KURAIMI_ACCOUNT_NAME || "").trim();
     const jeebRuntime = appStore && typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings() : {};
     const yerPerUsd = Math.max(1, Number(process.env.KURAIMI_YER_PER_USD || jeebRuntime.yerPerUsd || JEEB_YER_PER_USD || YER_PER_USD || 535));
@@ -80,6 +82,24 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
       min_local: minLocal,
       local_per_rub: Number((yerPerUsd / RUB_PER_USD).toFixed(4)),
       verification_channel: "sms",
+    };
+  }
+  if (key === "binance") {
+    const envPayId = String(process.env.BINANCE_PAY_ID || process.env.BINANCE_ACCOUNT_ID || "").trim();
+    const envName = String(process.env.BINANCE_ACCOUNT_NAME || "").trim();
+    const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
+    const fileAcc = String(base?.account_id || "").trim();
+    const effectiveAcc = !isDummy(envPayId) ? envPayId : (!isDummy(fileAcc) ? fileAcc : "");
+    return {
+      ...(base || {}),
+      title_ar: base?.title_ar || "باينانس باي (Binance Pay)",
+      title_en: base?.title_en || "Binance Pay (ID)",
+      account_id: effectiveAcc,
+      account_name: envName || String(base?.account_name || "").trim(),
+      local_currency: "USD",
+      min_local: Math.max(0.5, Number(process.env.BINANCE_MIN_USD || base?.min_local || 1)),
+      rub_per_unit: Number(RUB_PER_USD || base?.rub_per_unit || 85),
+      verification_channel: "email",
     };
   }
   if (key !== "jeeb") {
@@ -364,7 +384,23 @@ async function sendTopupHome(bot, chatId, options = {}) {
       "⬇️ Please choose a payment method to deposit ⬇️",
     ].join("\n");
 
-  return sendOrEditMessage(bot, chatId, text, getTopupHomeKeyboard(lang), options.messageId, "sendTopupHome");
+  const kb = getTopupHomeKeyboard(lang);
+  const webAppUrl = buildPublicUrl("/webapp/app", {
+    lang,
+    screen: "payment",
+    user_id: Number(options.user?.userId || 0) || "",
+    v: String(process.env.WEBAPP_VERSION || "2026-12-25-2"),
+  });
+  if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
+    kb.inline_keyboard.unshift([
+      {
+        text: lang === "ar" ? "🌐 فتح تطبيق الشحن المصغر (الأسرع)" : "🌐 Open Official Payment Mini App",
+        web_app: { url: webAppUrl },
+        style: "primary",
+      },
+    ]);
+  }
+  return sendOrEditMessage(bot, chatId, text, kb, options.messageId, "sendTopupHome");
 }
 
 async function sendCountryTopupMenu(bot, chatId, country, options = {}) {
@@ -686,8 +722,8 @@ async function sendKuraimiPosMenu(bot, chatId, options = {}) {
         `💱 <b>سعر الصرف:</b> كل <code>$1.00</code> = <code>${yerPerUsd} ر.ي</code>`,
         `📉 <b>الحد الأدنى:</b> <code>${minYer} ر.ي</code>`,
         "━━━━━━━━━━━━━━━━━━━",
-        "1️⃣ ادفع المبلغ المطلوب عبر <b>نقطة مشتريات كريمي (حاسب)</b> للرقم أعلاه (اضغط عليه للنسخ).",
-        "2️⃣ بعد السداد اضغط زر <b>«✅ تم الدفع — إرسال بيانات السداد»</b> بالأسفل لإرسال المبلغ ورقم المرجع/السند.",
+        "1️⃣ ادفع المبلغ المطلوب عبر <b>نقطة مشتريات / حساب كريمي (حاسب)</b> للرقم أعلاه (اضغط عليه للنسخ).",
+        "2️⃣ بعد السداد افتح <b>«التطبيق المصغر»</b> بالأسفل وأدخل <b>المبلغ + رقم حسابك/هاتفك أو المرجع</b> ليتم شحن رصيدك فوراً وتلقائياً.",
       ]
     : [
         "🏪 <b>Top Up via Kuraimi POS</b>",
@@ -698,7 +734,7 @@ async function sendKuraimiPosMenu(bot, chatId, options = {}) {
         `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
         "━━━━━━━━━━━━━━━━━━━",
         "1️⃣ Pay via <b>Kuraimi POS</b> using the number above (tap to copy).",
-        "2️⃣ Tap <b>«✅ I Paid — Submit Receipt»</b> below to submit the amount and reference.",
+        "2️⃣ Open the <b>Mini App</b> below and enter <b>Amount + your account/phone or reference</b> for instant verification.",
       ];
 
   const webAppUrl = buildPublicUrl("/webapp/recharge", {
@@ -867,19 +903,123 @@ async function sendPlaceholderTopupMethod(bot, chatId, methodTitle, options = {}
   );
 }
 
+function getStarsPerUsd() {
+  return Math.max(10, Math.round(Number(process.env.STARS_PER_USD || 50)));
+}
+
 async function createStarsInvoice(bot, chatId, amountRub, lang = "ar") {
-  const starsAmount = amountRub * 3;
+  const starsPerUsd = getStarsPerUsd();
+  const usdVal = Math.max(0.5, Number((Number(amountRub || 0) / Math.max(1, RUB_PER_USD)).toFixed(2)));
+  const starsAmount = Math.max(1, Math.ceil(usdVal * starsPerUsd));
   return safeTelegramCall("createStarsInvoice", () =>
     bot.sendInvoice(
       chatId,
       t(lang, "topup_invoice_title"),
-      t(lang, "topup_invoice_desc").replace("{amount}", formatRuble(amountRub)),
-      `topup_stars_${amountRub}`,
+      lang === "ar"
+        ? `شحن رصيد بقيمة $${usdVal.toFixed(2)} دولار في حسابك لدى TopSIM`
+        : `Add $${usdVal.toFixed(2)} USD to your TopSIM balance`,
+      `topup_stars_usd_${usdVal.toFixed(2)}_${chatId}`,
       "",
       "XTR",
-      [{ label: "Telegram Stars", amount: starsAmount }]
+      [{ label: `TopSIM $${usdVal.toFixed(2)}`, amount: starsAmount }]
     )
   );
+}
+
+async function createStarsUsdInvoiceLink(bot, userId, amountUsd, lang = "ar") {
+  const safeUsd = Number(Number(amountUsd || 0).toFixed(2));
+  if (!Number.isFinite(safeUsd) || safeUsd < 0.5 || safeUsd > 500) {
+    throw new Error("invalid_amount");
+  }
+  const starsPerUsd = getStarsPerUsd();
+  const starsAmount = Math.max(1, Math.ceil(safeUsd * starsPerUsd));
+  const payload = `topup_stars_usd_${safeUsd.toFixed(2)}_${Number(userId)}`;
+  const title = lang === "ar" ? "شحن رصيد TopSIM" : "TopSIM Balance Top-up";
+  const description = lang === "ar"
+    ? `إضافة $${safeUsd.toFixed(2)} دولار فوراً إلى محفظتك عبر نجوم تيليجرام`
+    : `Instant $${safeUsd.toFixed(2)} USD credit via Telegram Stars`;
+  const prices = [{ label: `$${safeUsd.toFixed(2)} USD`, amount: starsAmount }];
+
+  if (typeof bot.createInvoiceLink === "function") {
+    try {
+      const invoiceUrl = await bot.createInvoiceLink(title, description, payload, "", "XTR", prices);
+      if (invoiceUrl) {
+        return { mode: "link", invoiceUrl, starsAmount, amountUsd: safeUsd, starsPerUsd };
+      }
+    } catch (_err) {
+      // Fall back to direct chat invoice when invoice links are unavailable
+    }
+  }
+  await bot.sendInvoice(Number(userId), title, description, payload, "", "XTR", prices);
+  return { mode: "chat", invoiceUrl: "", starsAmount, amountUsd: safeUsd, starsPerUsd };
+}
+
+async function createCryptoInvoiceForUsd(appStore, userId, amountUsd, asset = "USDT") {
+  const safeUsd = Number(Number(amountUsd || 0).toFixed(2));
+  if (!Number.isFinite(safeUsd) || safeUsd < 1 || safeUsd > 5000) {
+    return { ok: false, error: "invalid_amount", message: "الحد الأدنى للشحن عبر العملات الرقمية هو $1.00." };
+  }
+  const safeAsset = CRYPTO_SUPPORTED_ASSETS.includes(String(asset || "").toUpperCase())
+    ? String(asset).toUpperCase()
+    : "USDT";
+  const amountRub = Number((safeUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
+
+  if (CRYPTO_PAY_TOKEN) {
+    const inv = await createCryptoInvoiceForRub(userId, amountRub, safeAsset);
+    if (appStore && typeof appStore.addTransaction === "function") {
+      appStore.addTransaction({
+        type: "topup_crypto_pending",
+        userId: Number(userId),
+        amount: amountRub,
+        cryptoAsset: safeAsset,
+        cryptoAssetAmount: Number(inv.amountAsset || 0),
+        cryptoInvoiceId: Number(inv.invoiceId),
+        payUrl: inv.payUrl,
+        serviceKey: "balance_topup",
+        status: "pending",
+      });
+    }
+    return {
+      ok: true,
+      provider: "cryptopay",
+      invoiceId: inv.invoiceId,
+      payUrl: inv.payUrl,
+      asset: safeAsset,
+      amountUsd: safeUsd,
+      amountAsset: inv.amountAsset,
+    };
+  }
+
+  if (CRYPTOMUS_MERCHANT_ID && CRYPTOMUS_API_KEY) {
+    const cm = await createCryptomusPayment(userId, safeUsd);
+    if (appStore && typeof appStore.addTransaction === "function") {
+      appStore.addTransaction({
+        type: "topup_cryptomus_pending",
+        userId: Number(userId),
+        amount: amountRub,
+        usdAmount: safeUsd,
+        orderId: cm.orderId,
+        payUrl: cm.payUrl,
+        serviceKey: "balance_topup",
+        status: "pending",
+      });
+    }
+    return {
+      ok: true,
+      provider: "cryptomus",
+      invoiceId: cm.orderId,
+      payUrl: cm.payUrl,
+      asset: safeAsset,
+      amountUsd: safeUsd,
+      amountAsset: safeUsd,
+    };
+  }
+
+  return {
+    ok: false,
+    error: "crypto_not_configured",
+    message: "لم يتم تفعيل بوابة العملات الرقمية بعد. أضف CRYPTO_PAY_TOKEN أو بيانات Cryptomus في Render.",
+  };
 }
 
 async function notifyTopupChannel(bot, userId, amountRub, lang = "ar", method = "Telegram Stars") {
@@ -919,6 +1059,9 @@ module.exports = {
   sendStarsCheckout,
   sendPlaceholderTopupMethod,
   createStarsInvoice,
+  createStarsUsdInvoiceLink,
+  getStarsPerUsd,
+  createCryptoInvoiceForUsd,
   createCryptoInvoiceForRub,
   createCryptomusPayment,
   verifyCryptomusWebhookSignature,

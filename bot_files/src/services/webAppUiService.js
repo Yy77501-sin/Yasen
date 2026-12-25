@@ -1,8 +1,8 @@
 const fs = require("fs");
 const path = require("path");
-const { getGatewayMethodConfig } = require("./topupService");
+const { getGatewayMethodConfig, getStarsPerUsd, CRYPTO_SUPPORTED_ASSETS } = require("./topupService");
 const { RUB_PER_USD, getUserUsdBalance } = require("../utils/formatters");
-const { SUPPORT_URL } = require("../config");
+const { SUPPORT_URL, CRYPTO_PAY_TOKEN, CRYPTOMUS_MERCHANT_ID, CRYPTOMUS_API_KEY } = require("../config");
 
 const TEMPLATE_PATH = path.resolve(__dirname, "..", "webapp", "vaultx-app.html");
 
@@ -68,30 +68,37 @@ function renderVaultXWebAppPage(req, res, appStore) {
   const userId = Number(req?.query?.user_id || 0);
   const user = appStore.findUserById(userId) || null;
 
-  const paymentMethods = ["jeeb", "kuraimi_pos", "binance"]
-    .map((key) => {
-      const cfg = getGatewayMethodConfig(key, appStore) || {};
-      const acc = String(cfg.account_id || "").trim();
-      return {
-        key,
-        title_ar: cfg.title_ar || key,
-        title_en: cfg.title_en || key,
-        account_id: acc && acc !== "123456789" && acc !== "777000111" ? acc : "",
-        account_name: String(cfg.account_name || "").trim(),
-        local_currency: cfg.local_currency || (key === "binance" ? "USD" : key === "jeeb" ? "YER" : "EGP"),
-        yer_per_usd: Number(cfg.yer_per_usd || 535),
-        min_local: Number(cfg.min_local || 0),
-        rub_per_unit: Number(cfg.rub_per_unit || RUB_PER_USD),
-        local_per_rub: Number(cfg.local_per_rub || 0),
-      };
-    })
-    .filter((m) => Boolean(m.account_id) || m.key === initialMethod || m.key === "jeeb");
+  const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
+  const paymentMethods = ["jeeb", "kuraimi_pos", "binance"].map((key) => {
+    const cfg = getGatewayMethodConfig(key, appStore) || {};
+    const acc = String(cfg.account_id || "").trim();
+    const cleanAcc = isDummy(acc) ? "" : acc;
+    return {
+      key,
+      configured: Boolean(cleanAcc),
+      title_ar: cfg.title_ar || (key === "jeeb" ? "محفظة جيب" : key === "kuraimi_pos" ? "نقطة مشتريات كريمي" : "باينانس باي (ID)"),
+      title_en: cfg.title_en || (key === "jeeb" ? "Jaib Wallet" : key === "kuraimi_pos" ? "Kuraimi POS" : "Binance Pay (ID)"),
+      account_id: cleanAcc,
+      account_name: String(cfg.account_name || "").trim(),
+      local_currency: cfg.local_currency || (key === "binance" ? "USD" : "YER"),
+      yer_per_usd: Number(cfg.yer_per_usd || 535),
+      min_local: Number(cfg.min_local || (key === "binance" ? 1 : 200)),
+      rub_per_unit: Number(cfg.rub_per_unit || RUB_PER_USD),
+      local_per_rub: Number(cfg.local_per_rub || 0),
+    };
+  });
+
+  const cryptoProvider = CRYPTO_PAY_TOKEN
+    ? "cryptopay"
+    : (CRYPTOMUS_MERCHANT_ID && CRYPTOMUS_API_KEY)
+      ? "cryptomus"
+      : "";
 
   const bootstrap = {
     lang,
     rubPerUsd: RUB_PER_USD,
     initialScreen,
-    initialMethod: initialMethod || (paymentMethods[0]?.key || "jeeb"),
+    initialMethod: initialMethod || "jeeb",
     user: buildWebAppUserSnapshot(user || {
       userId,
       firstName: "Guest",
@@ -101,6 +108,18 @@ function renderVaultXWebAppPage(req, res, appStore) {
     }),
     supportUrl: SUPPORT_URL,
     methods: paymentMethods,
+    stars: {
+      enabled: true,
+      starsPerUsd: getStarsPerUsd(),
+      minUsd: 0.5,
+      presetsUsd: [1, 2, 5, 10, 25],
+    },
+    crypto: {
+      enabled: Boolean(cryptoProvider),
+      provider: cryptoProvider,
+      assets: CRYPTO_SUPPORTED_ASSETS || ["USDT", "TON", "TRX", "BTC", "ETH"],
+      minUsd: 1,
+    },
   };
 
   let template = "";
