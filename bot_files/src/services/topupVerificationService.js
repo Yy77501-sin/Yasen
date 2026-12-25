@@ -195,7 +195,7 @@ function extractSenderPhoneOrAlt(text) {
     return normalizePhoneOrAlt(yemenMatch[1]);
   }
 
-  // 2. Labeled sender / alternative number ("من صفوان فيصل الحمدي 123456" or "الرقم البديل: ...")
+  // 2. Labeled sender / alternative number ("من اسم العميل 123456" or "الرقم البديل: ...")
   const labeledMatch = masked.match(
     /(?:الرقم\s*البديل|رقم\s*(?:البديل|الجوال|الهاتف|الموبايل|المرسل)|بديل|من(?:\s*الرقم|\s*حساب)?)\s*[:#\-]?\s*(?:[^\d\n]{0,65}?)\b([A-Za-z0-9]{4,16})\b/i
   );

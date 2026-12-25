@@ -589,6 +589,16 @@ class AppStore {
     return user;
   }
 
+  decrementTransactions(userId) {
+    const user = this.findUserById(userId);
+    if (!user) {
+      return null;
+    }
+    user.transactionsCount = Math.max(0, Number(user.transactionsCount || 0) - 1);
+    this.persistAll();
+    return user;
+  }
+
   addTransaction(entry) {
     const tx = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -967,6 +977,30 @@ class AppStore {
     return this.config.services[serviceKey];
   }
 
+  isRealOperationTransaction(tx) {
+    if (!tx || typeof tx !== "object") return false;
+    const type = String(tx.type || "").toLowerCase();
+    const status = String(tx.status || "completed").toLowerCase();
+    if (
+      type === "topup_crypto_pending" ||
+      type === "topup_cryptomus_pending" ||
+      type === "topup_gateway_pending" ||
+      type === "referral_reward" ||
+      type === "wallet_convert" ||
+      type === "transfer_in" ||
+      type === "transfer_out" ||
+      type === "balance_transfer" ||
+      type === "virtual_number_refund" ||
+      type === "admin_self_charge"
+    ) {
+      return false;
+    }
+    if (status.includes("cancel") || status.includes("refund") || status.includes("fail") || status.includes("err")) {
+      return false;
+    }
+    return true;
+  }
+
   incrementRequestCount() {
     this.config.botStats.totalRequests += 1;
     // Save stats lazily in background (config.json only) — never block button presses
@@ -975,6 +1009,7 @@ class AppStore {
 
   addProfit(amount) {
     const normalized = Number(amount || 0);
+    if (!Number.isFinite(normalized) || normalized === 0) return;
     const today = new Date().toISOString().slice(0, 10);
 
     if (this.config.botStats.todayDate !== today) {
@@ -987,19 +1022,35 @@ class AppStore {
     this.persistAll();
   }
 
+  reverseProfit(amount, createdAt = null) {
+    const normalized = Math.max(0, Number(amount || 0));
+    if (!Number.isFinite(normalized) || normalized <= 0) return;
+    this.config.botStats.totalProfits = Number(Math.max(0, Number(this.config.botStats.totalProfits || 0) - normalized).toFixed(2));
+    const today = new Date().toISOString().slice(0, 10);
+    const txDay = createdAt ? String(createdAt).slice(0, 10) : today;
+    if (this.config.botStats.todayDate === today && txDay === today) {
+      this.config.botStats.todayProfits = Number(Math.max(0, Number(this.config.botStats.todayProfits || 0) - normalized).toFixed(2));
+    }
+    this.persistConfig();
+  }
+
   getPublicStats() {
+    const realTxCount = (this.transactions || []).filter((tx) => this.isRealOperationTransaction(tx)).length;
     return {
       totalUsers: this.users.length,
-      totalTransactions: this.transactions.length,
+      totalTransactions: realTxCount,
       activeServices: Object.values(this.config.services).filter((service) => service.enabled).length,
     };
   }
 
   getDetailedStats() {
     const usage = {};
+    let realOps = 0;
 
     for (const tx of this.transactions) {
-      if (tx.serviceKey) {
+      if (!this.isRealOperationTransaction(tx)) continue;
+      realOps += 1;
+      if (tx.serviceKey && tx.serviceKey !== "balance_topup") {
         usage[tx.serviceKey] = (usage[tx.serviceKey] || 0) + 1;
       }
     }
@@ -1007,17 +1058,58 @@ class AppStore {
     const mostUsedServiceKey = Object.keys(usage).sort((a, b) => usage[b] - usage[a])[0] || null;
     return {
       totalUsers: this.users.length,
-      totalRequests: this.config.botStats.totalRequests,
+      totalRequests: realOps,
       mostUsedServiceKey,
     };
   }
 
   getEarningsStats() {
+    const realTxCount = (this.transactions || []).filter((tx) => this.isRealOperationTransaction(tx)).length;
+    const today = new Date().toISOString().slice(0, 10);
+    const todayProfits = this.config.botStats?.todayDate === today
+      ? Number(this.config.botStats?.todayProfits || 0)
+      : 0;
     return {
-      totalProfits: this.config.botStats.totalProfits,
-      todayProfits: this.config.botStats.todayProfits,
-      totalTransactions: this.transactions.length,
+      totalProfits: Number(this.config.botStats?.totalProfits || 0),
+      todayProfits: Number(todayProfits.toFixed(2)),
+      totalTransactions: realTxCount,
     };
+  }
+
+  resetAllBusinessData({ preserveProviders = true } = {}) {
+    this.users = [];
+    this.rebuildUsersIndex();
+    this.transactions = [];
+    const today = new Date().toISOString().slice(0, 10);
+    const baseCfg = this.getDefaultConfig();
+    this.config = {
+      ...baseCfg,
+      services: this.config?.services || baseCfg.services,
+      serviceSettings: this.config?.serviceSettings || baseCfg.serviceSettings,
+      jeebSettings: this.config?.jeebSettings || baseCfg.jeebSettings,
+      smsProviders: preserveProviders ? (this.config?.smsProviders || {}) : {},
+      smmProviders: preserveProviders ? (this.config?.smmProviders || baseCfg.smmProviders) : baseCfg.smmProviders,
+      tgReadyProviders: preserveProviders ? (this.config?.tgReadyProviders || baseCfg.tgReadyProviders) : baseCfg.tgReadyProviders,
+      waReadyProviders: preserveProviders ? (this.config?.waReadyProviders || baseCfg.waReadyProviders) : baseCfg.waReadyProviders,
+      botStats: {
+        totalRequests: 0,
+        totalProfits: 0,
+        todayProfits: 0,
+        todayDate: today,
+      },
+      giftCodes: {},
+      temporaryEmailInventory: {},
+      receivedGatewayPayments: [],
+      webhookAttempts: [],
+    };
+    try {
+      const acc = safeGetAccounting();
+      if (acc && typeof acc.resetAll === "function") {
+        acc.resetAll({ preserveSuppliers: preserveProviders });
+      }
+    } catch (_) {}
+    this.flushAll();
+    return { ok: true, users: 0, transactions: 0 };
   }
 
   redeemGiftCode(userId, rawCode) {
@@ -1430,9 +1522,19 @@ class AppStore {
   getServiceOrdersSummary(filter = "all", limit = 10) {
     const txs = this.transactions || [];
     const matchFilter = (tx) => {
-      if (filter === "all") return true;
       const type = String(tx.type || "").toLowerCase();
       const svc = String(tx.serviceKey || tx.details?.service || "").toLowerCase();
+      const isOrder =
+        type.includes("wa_ready") ||
+        type.includes("tg_ready") ||
+        type.includes("smm") ||
+        type.includes("social_boost") ||
+        type.includes("purchase") ||
+        type.includes("order") ||
+        svc === "whatsapp_ready" ||
+        svc === "telegram_ready" ||
+        svc === "social_boost";
+      if (filter === "all") return isOrder;
       if (filter === "wa" || filter === "whatsapp_ready") {
         return type.includes("wa_ready") || svc === "whatsapp_ready" || svc === "wa" || tx.serviceCode === "wa";
       }
@@ -1442,7 +1544,7 @@ class AppStore {
       if (filter === "smm" || filter === "social_boost") {
         return type.includes("smm") || type.includes("social_boost") || svc === "social_boost";
       }
-      return true;
+      return isOrder;
     };
 
     const filtered = txs.filter(matchFilter);

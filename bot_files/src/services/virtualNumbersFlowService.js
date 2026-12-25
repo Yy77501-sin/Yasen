@@ -1163,6 +1163,7 @@ async function handleBuy(bot, query, appStore, serverKey, appKey, countryId, pri
   const countryMeta = getCountryLabel(lang, countryId);
   const appLabel = getAppLabel(lang, appKey);
 
+  appStore.incrementTransactions(currentUser.userId);
   appStore.addTransaction({
     type: "virtual_number_purchase",
     userId: currentUser.userId,
@@ -1173,6 +1174,7 @@ async function handleBuy(bot, query, appStore, serverKey, appKey, countryId, pri
     countryId,
     activationId,
     number,
+    status: "pending",
     createdAt: new Date().toISOString(),
   });
 
@@ -1240,6 +1242,7 @@ async function handleBuy(bot, query, appStore, serverKey, appKey, countryId, pri
       }
       if (refundAmount > 0 && appStore?.addBalance) {
         appStore.addBalance(currentUser.userId, refundAmount);
+        appStore.decrementTransactions(currentUser.userId);
         appStore.addTransaction({
           type: "virtual_number_refund",
           userId: currentUser.userId,
@@ -1281,6 +1284,9 @@ async function handleCode(bot, query, appStore, providerKey, activationId, appKe
   }
 
   const purchaseTx = appStore.getLatestTransactionByActivationId(activationId);
+  if (purchaseTx?.id && appStore?.updateTransactionById) {
+    appStore.updateTransactionById(purchaseTx.id, { status: "completed", code: parsed.code });
+  }
   const number = String(purchaseTx?.number || "");
   if (purchaseTx && !purchaseTx.activationNotified) {
     const countryMeta = getCountryLabel(lang, purchaseTx.countryId || "");
@@ -1351,6 +1357,7 @@ async function handleCancel(bot, query, appStore, providerKey, activationId, pri
   }
   if (Number.isFinite(amount) && amount > 0) {
     appStore.addBalance(user.userId, amount);
+    appStore.decrementTransactions(user.userId);
     appStore.addTransaction({
       type: "virtual_number_refund",
       userId: user.userId,

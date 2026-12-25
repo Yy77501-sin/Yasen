@@ -244,6 +244,33 @@ class AccountingService {
     this.persistLedger({ immediate: true });
   }
 
+  resetAll({ preserveSuppliers = true } = {}) {
+    this.archive = buildDefaultArchive();
+    const def = buildDefaultLedger();
+    const nextSuppliers = {};
+    if (preserveSuppliers) {
+      for (const [k, s] of Object.entries(this.ledger.suppliers || {})) {
+        if (!s || typeof s !== "object") continue;
+        nextSuppliers[k] = {
+          ...s,
+          openingBalanceUsd: 0,
+          totalFundedUsd: 0,
+          lastLiveBalanceUsd: null,
+          lastLiveBalanceRaw: null,
+          lastLiveBalanceAt: null,
+          updatedAt: null,
+        };
+      }
+    }
+    this.ledger = {
+      ...def,
+      suppliers: nextSuppliers,
+    };
+    this.rebuildIndexes();
+    this.flushAll();
+    return { ok: true };
+  }
+
   // --- Unlimited Anti-Duplicate Payment Archive (ALL wallets forever) ---
   makePaymentDedupKey(method, refId) {
     const m = normalizeWalletKey(method);
@@ -487,20 +514,50 @@ class AccountingService {
     const dedupKey = tx.id ? `tx:${tx.id}` : "";
     const at = tx.createdAt || new Date().toISOString();
 
-    // Ignore pending/placeholder crypto invoices & pending gateway requests in P&L
+    // Ignore pending/placeholder crypto invoices & internal transfers in P&L
     if (
       type === "topup_crypto_pending" ||
       type === "topup_cryptomus_pending" ||
       type === "topup_gateway_pending" ||
       type === "wallet_convert" ||
       type === "balance_transfer" ||
+      type === "transfer_in" ||
+      type === "transfer_out" ||
       type === "admin_self_charge"
     ) {
       return null;
     }
 
-    // 1. Deposits / Top-ups across ALL wallets
-    if (type.startsWith("topup_") || type === "admin_add_balance" || type === "gift_code_redeem") {
+    // 0. Promotional credits / gift codes / referral rewards (increase customer liabilities without cash inflow)
+    if (type === "gift_code_redeem" || type === "referral_reward") {
+      if (statusCat === "failed" || statusCat === "cancelled" || statusCat === "pending") {
+        return null;
+      }
+      return {
+        id: `j_${tx.id || Date.now()}`,
+        dedupKey,
+        at,
+        kind: "promo",
+        direction: "internal",
+        accountKey: null,
+        supplierKey: null,
+        department: "other",
+        userId: Number(tx.targetUserId || tx.userId || 0) || null,
+        amountUsd,
+        amountRub: round2(amountRub),
+        costUsd: 0,
+        profitUsd: 0,
+        amountLocal: round2(amountUsd),
+        currency: "USD",
+        status: "completed",
+        refId: String(tx.code || tx.id || ""),
+        note: type === "referral_reward" ? "مكافأة إحالة للعميل" : `استرداد كود هدية (${tx.code || ""})`,
+        source: "auto_tx",
+      };
+    }
+
+    // 1. Real Deposits / Top-ups across ALL wallets
+    if (type.startsWith("topup_") || type === "admin_add_balance") {
       if (statusCat === "failed" || statusCat === "cancelled" || statusCat === "pending") {
         return null;
       }
@@ -539,7 +596,7 @@ class AccountingService {
       };
     }
 
-    // 2. Admin balance deduction (correction/outflow)
+    // 2. Admin balance deduction (correction/outflow from customer liability)
     if (type === "admin_deduct_balance") {
       return {
         id: `j_${tx.id || Date.now()}`,
@@ -929,22 +986,33 @@ class AccountingService {
       };
     }
 
-    // Period P&L totals
+    // Period P&L totals (Realized vs Pending In-Flight vs Cancelled/Refunded)
     let customerDepositsUsd = 0;
     let manualIncomeUsd = 0;
+    let promoCreditsUsd = 0;
     let salesRevenueUsd = 0;
     let salesCostUsd = 0;
     let salesProfitUsd = 0;
+    let pendingRevenueUsd = 0;
+    let pendingCostUsd = 0;
+    let pendingProfitUsd = 0;
+    let pendingOrdersCount = 0;
     let expensesUsd = 0;
     let refundsUsd = 0;
     let supplierFundedPeriodUsd = 0;
     const depositsByWallet = {};
     const deptBreakdown = {
-      tg: { orders: 0, completed: 0, pending: 0, cancelled: 0, revenueUsd: 0, costUsd: 0, profitUsd: 0 },
-      wa: { orders: 0, completed: 0, pending: 0, cancelled: 0, revenueUsd: 0, costUsd: 0, profitUsd: 0 },
-      smm: { orders: 0, completed: 0, pending: 0, cancelled: 0, revenueUsd: 0, costUsd: 0, profitUsd: 0 },
-      other: { orders: 0, completed: 0, pending: 0, cancelled: 0, revenueUsd: 0, costUsd: 0, profitUsd: 0 },
+      tg: { orders: 0, completed: 0, pending: 0, cancelled: 0, failed: 0, revenueUsd: 0, costUsd: 0, profitUsd: 0, pendingRevenueUsd: 0, pendingProfitUsd: 0 },
+      wa: { orders: 0, completed: 0, pending: 0, cancelled: 0, failed: 0, revenueUsd: 0, costUsd: 0, profitUsd: 0, pendingRevenueUsd: 0, pendingProfitUsd: 0 },
+      smm: { orders: 0, completed: 0, pending: 0, cancelled: 0, failed: 0, revenueUsd: 0, costUsd: 0, profitUsd: 0, pendingRevenueUsd: 0, pendingProfitUsd: 0 },
+      other: { orders: 0, completed: 0, pending: 0, cancelled: 0, failed: 0, revenueUsd: 0, costUsd: 0, profitUsd: 0, pendingRevenueUsd: 0, pendingProfitUsd: 0 },
     };
+
+    // ALL-TIME double-entry liability reconciliation accumulators
+    let allTimeDepositsUsd = 0;
+    let allTimePromoUsd = 0;
+    let allTimeActiveSalesUsd = 0;
+    let allTimeAdminDeductUsd = 0;
 
     for (const e of this.ledger.journal) {
       if (!e) continue;
@@ -953,10 +1021,17 @@ class AccountingService {
       const wk = e.accountKey && walletsMap[e.accountKey] ? e.accountKey : null;
       const sk = e.supplierKey && suppliersMap[e.supplierKey] ? e.supplierKey : null;
 
-      // ALL-TIME balances update
-      if (e.kind === "deposit" && wk) {
-        walletsMap[wk].inflowsUsd += amt;
-        walletsMap[wk].txCount += 1;
+      // ALL-TIME balances & reconciliation update
+      if (e.kind === "deposit") {
+        allTimeDepositsUsd += amt;
+        if (wk) {
+          walletsMap[wk].inflowsUsd += amt;
+          walletsMap[wk].txCount += 1;
+        }
+      } else if (e.kind === "promo") {
+        allTimePromoUsd += amt;
+      } else if (e.kind === "adjustment" && e.direction === "out") {
+        allTimeAdminDeductUsd += amt;
       } else if (e.kind === "income" && wk) {
         walletsMap[wk].manualIncomeUsd += amt;
         walletsMap[wk].txCount += 1;
@@ -972,11 +1047,17 @@ class AccountingService {
       } else if (e.kind === "wallet_transfer") {
         if (wk) walletsMap[wk].transfersOutUsd += amt;
         if (e.toAccountKey && walletsMap[e.toAccountKey]) walletsMap[e.toAccountKey].transfersInUsd += amt;
-      } else if (e.kind === "sale" && sk) {
-        suppliersMap[sk].costConsumedUsd += Number(e.costUsd || 0);
-        suppliersMap[sk].salesRevenueUsd += amt;
-        suppliersMap[sk].profitUsd += Number(e.profitUsd || 0);
-        suppliersMap[sk].ordersCount += 1;
+      } else if (e.kind === "sale") {
+        allTimeActiveSalesUsd += amt;
+        if (sk && e.status !== "pending") {
+          suppliersMap[sk].costConsumedUsd += Number(e.costUsd || 0);
+          suppliersMap[sk].salesRevenueUsd += amt;
+          suppliersMap[sk].profitUsd += Number(e.profitUsd || 0);
+          suppliersMap[sk].ordersCount += 1;
+        } else if (sk && e.status === "pending") {
+          // Pending order reserves supplier balance until delivered or refunded
+          suppliersMap[sk].costConsumedUsd += Number(e.costUsd || 0);
+        }
       }
 
       // Period P&L update
@@ -987,6 +1068,8 @@ class AccountingService {
         const dw = wk || "cash_other";
         depositsByWallet[dw] = round2((depositsByWallet[dw] || 0) + amt);
         if (wk) walletsMap[wk].periodInUsd += amt;
+      } else if (e.kind === "promo") {
+        promoCreditsUsd += amt;
       } else if (e.kind === "income") {
         manualIncomeUsd += amt;
         if (wk) walletsMap[wk].periodInUsd += amt;
@@ -999,18 +1082,28 @@ class AccountingService {
       } else if (e.kind === "sale") {
         const dk = deptBreakdown[e.department] ? e.department : "other";
         deptBreakdown[dk].orders += 1;
-        if (e.status === "pending") deptBreakdown[dk].pending += 1;
-        else deptBreakdown[dk].completed += 1;
-        deptBreakdown[dk].revenueUsd += amt;
-        deptBreakdown[dk].costUsd += Number(e.costUsd || 0);
-        deptBreakdown[dk].profitUsd += Number(e.profitUsd || 0);
-        salesRevenueUsd += amt;
-        salesCostUsd += Number(e.costUsd || 0);
-        salesProfitUsd += Number(e.profitUsd || 0);
+        if (e.status === "pending") {
+          deptBreakdown[dk].pending += 1;
+          deptBreakdown[dk].pendingRevenueUsd += amt;
+          deptBreakdown[dk].pendingProfitUsd += Number(e.profitUsd || 0);
+          pendingRevenueUsd += amt;
+          pendingCostUsd += Number(e.costUsd || 0);
+          pendingProfitUsd += Number(e.profitUsd || 0);
+          pendingOrdersCount += 1;
+        } else {
+          deptBreakdown[dk].completed += 1;
+          deptBreakdown[dk].revenueUsd += amt;
+          deptBreakdown[dk].costUsd += Number(e.costUsd || 0);
+          deptBreakdown[dk].profitUsd += Number(e.profitUsd || 0);
+          salesRevenueUsd += amt;
+          salesCostUsd += Number(e.costUsd || 0);
+          salesProfitUsd += Number(e.profitUsd || 0);
+        }
       } else if (e.kind === "refund") {
         const dk = deptBreakdown[e.department] ? e.department : "other";
         deptBreakdown[dk].orders += 1;
-        deptBreakdown[dk].cancelled += 1;
+        if (e.status === "failed") deptBreakdown[dk].failed += 1;
+        else deptBreakdown[dk].cancelled += 1;
         refundsUsd += amt;
       }
     }
@@ -1058,10 +1151,14 @@ class AccountingService {
       d.revenueUsd = round2(d.revenueUsd);
       d.costUsd = round2(d.costUsd);
       d.profitUsd = round2(d.profitUsd);
+      d.pendingRevenueUsd = round2(d.pendingRevenueUsd);
+      d.pendingProfitUsd = round2(d.pendingProfitUsd);
+      const resolved = d.completed + d.cancelled + d.failed;
+      d.completionRate = resolved > 0 ? round2((d.completed / resolved) * 100) : 0;
       d.marginPercent = d.revenueUsd > 0 ? round2((d.profitUsd / d.revenueUsd) * 100) : 0;
     }
 
-    // Customer liabilities
+    // Customer liabilities & double-entry reconciliation audit
     const fin = appStore.getCustomerFinancialSummary ? appStore.getCustomerFinancialSummary() : {
       totalUsers: 0,
       activeUsersCount: 0,
@@ -1072,14 +1169,32 @@ class AccountingService {
       totalDepositsRub: 0,
     };
 
+    const actualLiabilityUsd = round2(fin.totalLiabilityUsd || 0);
+    const expectedLiabilityUsd = round2(
+      Math.max(0, allTimeDepositsUsd + allTimePromoUsd - allTimeActiveSalesUsd - allTimeAdminDeductUsd)
+    );
+    const discrepancyUsd = round2(actualLiabilityUsd - expectedLiabilityUsd);
+    const reconciliation = {
+      allTimeDepositsUsd: round2(allTimeDepositsUsd),
+      allTimePromoUsd: round2(allTimePromoUsd),
+      allTimeActiveSalesUsd: round2(allTimeActiveSalesUsd),
+      allTimeAdminDeductUsd: round2(allTimeAdminDeductUsd),
+      expectedLiabilityUsd,
+      actualLiabilityUsd,
+      discrepancyUsd,
+      isBalanced: Math.abs(discrepancyUsd) <= 0.1,
+    };
+
     const totalIncomeUsd = round2(customerDepositsUsd + manualIncomeUsd);
-    const totalOutflowUsd = round2(expensesUsd + supplierFundedPeriodUsd + refundsUsd);
-    // Operational Profit (Sales - COGS) + Extra Manual Income - Operating Expenses
+    const cashOutflowUsd = round2(expensesUsd + supplierFundedPeriodUsd);
+    const totalOutflowUsd = cashOutflowUsd;
+    // Pure Realized Net Profit = Realized Sales Profit + Manual Income - Operating Expenses
     const netProfitLossUsd = round2(salesProfitUsd + manualIncomeUsd - expensesUsd);
-    const cashFlowNetUsd = round2(totalIncomeUsd - expensesUsd - supplierFundedPeriodUsd);
+    const projectedProfitUsd = round2(salesProfitUsd + pendingProfitUsd + manualIncomeUsd - expensesUsd);
+    const cashFlowNetUsd = round2(totalIncomeUsd - cashOutflowUsd);
     const effectiveSuppliersAssetUsd = liveSuppliersCount > 0 ? round2(totalSuppliersLiveUsd) : round2(totalSuppliersBookUsd);
     const totalAssetsUsd = round2(totalWalletsBookUsd + effectiveSuppliersAssetUsd);
-    const netEquityUsd = round2(totalAssetsUsd - Number(fin.totalLiabilityUsd || 0));
+    const netEquityUsd = round2(totalAssetsUsd - actualLiabilityUsd);
 
     return {
       range: safeRange,
@@ -1089,15 +1204,22 @@ class AccountingService {
       pnl: {
         customerDepositsUsd: round2(customerDepositsUsd),
         manualIncomeUsd: round2(manualIncomeUsd),
+        promoCreditsUsd: round2(promoCreditsUsd),
         totalIncomeUsd,
         salesRevenueUsd: round2(salesRevenueUsd),
         salesCostUsd: round2(salesCostUsd),
         salesProfitUsd: round2(salesProfitUsd),
+        pendingRevenueUsd: round2(pendingRevenueUsd),
+        pendingCostUsd: round2(pendingCostUsd),
+        pendingProfitUsd: round2(pendingProfitUsd),
+        pendingOrdersCount,
         expensesUsd: round2(expensesUsd),
         supplierFundedPeriodUsd: round2(supplierFundedPeriodUsd),
+        cashOutflowUsd,
         refundsUsd: round2(refundsUsd),
         totalOutflowUsd,
         netProfitLossUsd,
+        projectedProfitUsd,
         cashFlowNetUsd,
         profitMarginPercent: salesRevenueUsd > 0 ? round2((salesProfitUsd / salesRevenueUsd) * 100) : 0,
         depositsByWallet,
@@ -1108,11 +1230,12 @@ class AccountingService {
         totalSuppliersLiveUsd: round2(totalSuppliersLiveUsd),
         liveSuppliersCount,
         totalAssetsUsd,
-        customerLiabilitiesUsd: round2(fin.totalLiabilityUsd || 0),
+        customerLiabilitiesUsd: actualLiabilityUsd,
         customerRubLiabilities: round2(fin.totalRub || 0),
         customerUsdDirect: round2(fin.totalUsdDirect || 0),
         netEquityUsd,
       },
+      reconciliation,
       customers: {
         totalUsers: fin.totalUsers || 0,
         activeUsersCount: fin.activeUsersCount || 0,
@@ -1141,9 +1264,8 @@ class AccountingService {
     const meta = DEPT_DEFS.find((d) => d.key === safeDept) || DEPT_DEFS[0];
     const rubRate = getRubPerUsd();
 
-    const txs = (appStore.transactions || []).filter(
-      (tx) => classifyDepartment(tx) === safeDept && isWithinRange(tx.createdAt, safeRange)
-    );
+    const allDeptTxs = (appStore.transactions || []).filter((tx) => classifyDepartment(tx) === safeDept);
+    const txs = allDeptTxs.filter((tx) => isWithinRange(tx.createdAt, safeRange));
 
     let completed = 0;
     let pending = 0;
@@ -1153,9 +1275,21 @@ class AccountingService {
     let revenueRub = 0;
     let costUsd = 0;
     let profitUsd = 0;
+    let pendingRevenueUsd = 0;
+    let pendingProfitUsd = 0;
+    let refundedUsd = 0;
+    let refundedRub = 0;
+    let minOrderUsd = Infinity;
+    let maxOrderUsd = 0;
     const bySupplier = {};
     const byCustomer = {};
+    const byTarget = {};
     const dailyMap = {};
+
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const yesterdayKey = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const todayStats = { orders: 0, completed: 0, revenueUsd: 0, profitUsd: 0 };
+    const yesterdayStats = { orders: 0, completed: 0, revenueUsd: 0, profitUsd: 0 };
 
     // Prepare last 7 days buckets
     for (let i = 6; i >= 0; i -= 1) {
@@ -1166,12 +1300,11 @@ class AccountingService {
     const svcCfg = appStore.getServiceSetting ? appStore.getServiceSetting(meta.serviceKey) : null;
     const defaultMargin = Math.max(0, Number(svcCfg?.profitMarginPercent ?? 30));
 
-    for (const tx of txs) {
+    const computeOrderMetrics = (tx) => {
       const st = normalizeStatusCategory(tx.status);
       const amtRub = Number(tx.amount || 0);
       const expUsd = Number(tx.amountUsd || tx.details?.priceUsd || 0);
       const amtUsd = expUsd > 0 ? expUsd : amtRub / rubRate;
-
       const supUsd = Number(tx.supplierCostUsd || tx.details?.supplierUsd || 0);
       const profRub = Number(tx.profitRub || tx.details?.profitRub || 0);
       let cUsd = 0;
@@ -1186,25 +1319,54 @@ class AccountingService {
         cUsd = amtUsd / (1 + defaultMargin / 100);
         pUsd = Math.max(0, amtUsd - cUsd);
       }
+      return { st, amtRub, amtUsd, cUsd, pUsd };
+    };
 
+    // Today vs Yesterday across ALL dept transactions regardless of selected filter
+    for (const tx of allDeptTxs) {
+      const day = String(tx.createdAt || "").slice(0, 10);
+      if (day !== todayKey && day !== yesterdayKey) continue;
+      const { st, amtUsd, pUsd } = computeOrderMetrics(tx);
+      const bucket = day === todayKey ? todayStats : yesterdayStats;
+      bucket.orders += 1;
+      if (st === "completed") {
+        bucket.completed += 1;
+        bucket.revenueUsd = round2(bucket.revenueUsd + amtUsd);
+        bucket.profitUsd = round2(bucket.profitUsd + pUsd);
+      }
+    }
+
+    for (const tx of txs) {
+      const { st, amtRub, amtUsd, cUsd, pUsd } = computeOrderMetrics(tx);
       const dayKey = String(tx.createdAt || "").slice(0, 10);
       if (dailyMap[dayKey]) {
         dailyMap[dayKey].orders += 1;
-        if (st !== "cancelled" && st !== "failed") {
+        if (st === "completed") {
           dailyMap[dayKey].revenueUsd = round2(dailyMap[dayKey].revenueUsd + amtUsd);
           dailyMap[dayKey].profitUsd = round2(dailyMap[dayKey].profitUsd + pUsd);
         }
       }
 
-      if (st === "pending") pending += 1;
-      else if (st === "cancelled") cancelled += 1;
-      else if (st === "failed") failed += 1;
-      else {
+      if (st === "pending") {
+        pending += 1;
+        pendingRevenueUsd += amtUsd;
+        pendingProfitUsd += pUsd;
+      } else if (st === "cancelled") {
+        cancelled += 1;
+        refundedUsd += amtUsd;
+        refundedRub += amtRub;
+      } else if (st === "failed") {
+        failed += 1;
+        refundedUsd += amtUsd;
+        refundedRub += amtRub;
+      } else {
         completed += 1;
         revenueUsd += amtUsd;
         revenueRub += amtRub;
         costUsd += cUsd;
         profitUsd += pUsd;
+        if (amtUsd < minOrderUsd) minOrderUsd = amtUsd;
+        if (amtUsd > maxOrderUsd) maxOrderUsd = amtUsd;
 
         const sk = String(tx.providerKey || tx.details?.providerKey || (safeDept === "smm" ? "storm_smm" : "default")).trim();
         if (!bySupplier[sk]) bySupplier[sk] = { key: sk, orders: 0, revenueUsd: 0, profitUsd: 0 };
@@ -1214,17 +1376,40 @@ class AccountingService {
 
         const uid = Number(tx.userId || 0);
         if (uid) {
-          if (!byCustomer[uid]) byCustomer[uid] = { userId: uid, orders: 0, spentUsd: 0 };
+          if (!byCustomer[uid]) {
+            const uObj = appStore.findUserById ? appStore.findUserById(uid) : null;
+            const uName = uObj ? (uObj.firstName || (uObj.username ? `@${uObj.username}` : String(uid))) : String(uid);
+            byCustomer[uid] = { userId: uid, name: uName, orders: 0, spentUsd: 0 };
+          }
           byCustomer[uid].orders += 1;
           byCustomer[uid].spentUsd = round2(byCustomer[uid].spentUsd + amtUsd);
+        }
+
+        const targetKey = safeDept === "smm"
+          ? String(tx.platformKey || tx.categoryKey || tx.serviceId || "SMM").trim()
+          : String(tx.details?.countryName || tx.countryId || "غير محدد").trim();
+        if (targetKey) {
+          if (!byTarget[targetKey]) byTarget[targetKey] = { key: targetKey, orders: 0, revenueUsd: 0, profitUsd: 0 };
+          byTarget[targetKey].orders += 1;
+          byTarget[targetKey].revenueUsd = round2(byTarget[targetKey].revenueUsd + amtUsd);
+          byTarget[targetKey].profitUsd = round2(byTarget[targetKey].profitUsd + pUsd);
         }
       }
     }
 
     const total = txs.length;
-    const successRate = total > 0 ? round2((completed / total) * 100) : 0;
+    const resolved = completed + cancelled + failed;
+    const completionRate = resolved > 0 ? round2((completed / resolved) * 100) : 0;
+    const cancellationRate = total > 0 ? round2(((cancelled + failed) / total) * 100) : 0;
+    const successRate = completionRate;
     const avgOrderUsd = completed > 0 ? round2(revenueUsd / completed) : 0;
     const marginPercent = revenueUsd > 0 ? round2((profitUsd / revenueUsd) * 100) : 0;
+    const customerList = Object.values(byCustomer);
+    const uniqueCustomers = customerList.length;
+    const repeatCustomers = customerList.filter((c) => c.orders >= 2).length;
+    const revenueDeltaPercent = yesterdayStats.revenueUsd > 0
+      ? round2(((todayStats.revenueUsd - yesterdayStats.revenueUsd) / yesterdayStats.revenueUsd) * 100)
+      : (todayStats.revenueUsd > 0 ? 100 : 0);
 
     return {
       department: safeDept,
@@ -1236,15 +1421,31 @@ class AccountingService {
       pending,
       cancelled,
       failed,
+      completionRate,
+      cancellationRate,
       successRate,
       revenueUsd: round2(revenueUsd),
       revenueRub: round2(revenueRub),
       costUsd: round2(costUsd),
       profitUsd: round2(profitUsd),
+      pendingRevenueUsd: round2(pendingRevenueUsd),
+      pendingProfitUsd: round2(pendingProfitUsd),
+      refundedUsd: round2(refundedUsd),
+      refundedRub: round2(refundedRub),
       marginPercent,
       avgOrderUsd,
+      minOrderUsd: Number.isFinite(minOrderUsd) ? round2(minOrderUsd) : 0,
+      maxOrderUsd: round2(maxOrderUsd),
+      uniqueCustomers,
+      repeatCustomers,
+      todayVsYesterday: {
+        today: todayStats,
+        yesterday: yesterdayStats,
+        revenueDeltaPercent,
+      },
+      topCountries: Object.values(byTarget).sort((a, b) => b.orders - a.orders || b.revenueUsd - a.revenueUsd).slice(0, 5),
       topSuppliers: Object.values(bySupplier).sort((a, b) => b.revenueUsd - a.revenueUsd).slice(0, 5),
-      topCustomers: Object.values(byCustomer).sort((a, b) => b.spentUsd - a.spentUsd).slice(0, 5),
+      topCustomers: customerList.sort((a, b) => b.spentUsd - a.spentUsd).slice(0, 5),
       dailySeries: Object.values(dailyMap),
       recentOrders: txs.slice(-10).reverse().map((tx) => ({
         id: tx.id,
@@ -1343,32 +1544,35 @@ class AccountingService {
     const rep = this.getFullAccountingReport(appStore, range);
     const pnl = rep.pnl;
     const bs = rep.balanceSheet;
+    const rec = rep.reconciliation || {};
     const isProfit = pnl.netProfitLossUsd >= 0;
 
     const lines = [
       `📒 <b>النظام المحاسبي الكلي للمالك</b>`,
       `🗓 <b>الفترة:</b> ${this.buildRangeLabel(rep.range)}`,
       LINE,
-      `📥 <b>إجمالي الدخل:</b> <code>$${pnl.totalIncomeUsd.toFixed(2)}</code>`,
+      `📥 <b>إجمالي الدخل الفعلي:</b> <code>$${pnl.totalIncomeUsd.toFixed(2)}</code>`,
       `├ إيداعات العملاء (المحافظ): <code>$${pnl.customerDepositsUsd.toFixed(2)}</code>`,
       `└ دخل يدوي إضافي: <code>$${pnl.manualIncomeUsd.toFixed(2)}</code>`,
       "",
-      `🛒 <b>المبيعات والتكاليف:</b>`,
-      `├ إجمالي المبيعات: <code>$${pnl.salesRevenueUsd.toFixed(2)}</code>`,
+      `🛒 <b>المبيعات المحققة والتكاليف:</b>`,
+      `├ مبيعات مكتملة: <code>$${pnl.salesRevenueUsd.toFixed(2)}</code>`,
       `├ تكلفة الموردين (COGS): <code>$${pnl.salesCostUsd.toFixed(2)}</code>`,
-      `└ ربح المبيعات: <code>$${pnl.salesProfitUsd.toFixed(2)}</code> (هامش <code>${pnl.profitMarginPercent}%</code>)`,
+      `├ ربح محقق: <code>$${pnl.salesProfitUsd.toFixed(2)}</code> (هامش <code>${pnl.profitMarginPercent}%</code>)`,
+      `└ ⏳ طلبات قيد التنفيذ (${pnl.pendingOrdersCount}): <code>$${pnl.pendingRevenueUsd.toFixed(2)}</code> (ربح منتظر: <code>$${pnl.pendingProfitUsd.toFixed(2)}</code>)`,
       "",
-      `📤 <b>الخرج والمصروفات:</b>`,
+      `📤 <b>التدفقات الخارجة والمستردات:</b>`,
       `├ مصروفات وسحوبات: <code>$${pnl.expensesUsd.toFixed(2)}</code>`,
       `├ إيداعات للموردين: <code>$${pnl.supplierFundedPeriodUsd.toFixed(2)}</code>`,
-      `└ مستردات/ملغيات: <code>$${pnl.refundsUsd.toFixed(2)}</code>`,
+      `└ ↩️ ملغيات معادة لمحفظة العميل: <code>$${pnl.refundsUsd.toFixed(2)}</code>`,
       LINE,
-      `${isProfit ? "🟢 <b>صافي الربح:</b>" : "🔴 <b>صافي الخسارة:</b>"} <code>${isProfit ? "+" : ""}$${pnl.netProfitLossUsd.toFixed(2)}</code>`,
+      `${isProfit ? "🟢 <b>صافي الربح المحقق:</b>" : "🔴 <b>صافي الخسارة:</b>"} <code>${isProfit ? "+" : ""}$${pnl.netProfitLossUsd.toFixed(2)}</code>`,
       LINE,
-      `🏦 <b>المركز المالي (الأصول والالتزامات):</b>`,
+      `🏦 <b>المركز المالي والتدقيق:</b>`,
       `├ أرصدة محافظك الدفترية: <code>$${bs.totalWalletsBookUsd.toFixed(2)}</code>`,
       `├ أرصدة الموردين ${bs.liveSuppliersCount > 0 ? "(مباشر API)" : "(دفتري)"}: <code>$${(bs.liveSuppliersCount > 0 ? bs.totalSuppliersLiveUsd : bs.totalSuppliersBookUsd).toFixed(2)}</code>`,
-      `├ التزامات أرصدة العملاء: <code>$${bs.customerLiabilitiesUsd.toFixed(2)}</code>`,
+      `├ التزامات العملاء الفعلية: <code>$${bs.customerLiabilitiesUsd.toFixed(2)}</code>`,
+      `├ ${rec.isBalanced ? "✅" : "⚠️"} مطابقة أرصدة العملاء: متوقع <code>$${Number(rec.expectedLiabilityUsd || 0).toFixed(2)}</code> | فرق <code>$${Number(rec.discrepancyUsd || 0).toFixed(2)}</code>`,
       `└ <b>صافي المركز المالي:</b> <code>${bs.netEquityUsd >= 0 ? "+" : ""}$${bs.netEquityUsd.toFixed(2)}</code>`,
       LINE,
       `🛡 <b>الأرشيف الدائم (منع التكرار):</b> <code>${rep.archiveStats.totalPaymentsArchived}</code> دفعة | <code>${rep.archiveStats.totalJournalEntries}</code> قيد`,
@@ -1460,21 +1664,30 @@ class AccountingService {
 
   buildDepartmentStatsMessage(appStore, dept = "tg", range = "all") {
     const st = this.getDepartmentStats(appStore, dept, range);
+    const tvy = st.todayVsYesterday || { today: { orders: 0, revenueUsd: 0 }, yesterday: { orders: 0, revenueUsd: 0 }, revenueDeltaPercent: 0 };
     const lines = [
       `📊 <b>إحصائيات ${st.icon} ${st.labelAr}</b>`,
       `🗓 <b>الفترة:</b> ${this.buildRangeLabel(st.range)}`,
       LINE,
-      `📦 <b>إجمالي الطلبات:</b> <code>${st.total}</code>`,
-      `├ ✅ مكتملة: <code>${st.completed}</code> | ⏳ انتظار: <code>${st.pending}</code>`,
-      `├ ↩️ ملغاة/مستردة: <code>${st.cancelled}</code> | ❌ فاشلة: <code>${st.failed}</code>`,
-      `└ 🎯 نسبة النجاح: <code>${st.successRate}%</code>`,
+      `📦 <b>الطلبات:</b> <code>${st.total}</code> (✅ <code>${st.completed}</code> | ⏳ <code>${st.pending}</code> | ↩️ <code>${st.cancelled}</code> | ❌ <code>${st.failed}</code>)`,
+      `├ 🎯 معدل الإتمام الفعلي: <code>${st.completionRate}%</code> (إلغاء: <code>${st.cancellationRate}%</code>)`,
+      `├ 👥 مشترون فريدون: <code>${st.uniqueCustomers}</code> (متكرر: <code>${st.repeatCustomers}</code>)`,
+      `└ 📅 اليوم مقابل أمس: اليوم <code>${tvy.today.orders}</code> ($${tvy.today.revenueUsd.toFixed(2)}) | أمس <code>${tvy.yesterday.orders}</code> ($${tvy.yesterday.revenueUsd.toFixed(2)})`,
       "",
-      `💰 <b>الأداء المالي للقسم:</b>`,
-      `├ إجمالي المبيعات: <code>$${st.revenueUsd.toFixed(2)}</code> (<code>${st.revenueRub.toFixed(0)} ₽</code>)`,
+      `💰 <b>الأداء المالي الدقيق:</b>`,
+      `├ مبيعات محققة: <code>$${st.revenueUsd.toFixed(2)}</code> (<code>${st.revenueRub.toFixed(0)} ₽</code>)`,
       `├ تكلفة الموردين: <code>$${st.costUsd.toFixed(2)}</code>`,
       `├ <b>صافي الربح:</b> <code>$${st.profitUsd.toFixed(2)}</code> (هامش <code>${st.marginPercent}%</code>)`,
-      `└ متوسط قيمة الطلب: <code>$${st.avgOrderUsd.toFixed(2)}</code>`,
+      `├ ⏳ قيد التنفيذ: <code>$${st.pendingRevenueUsd.toFixed(2)}</code> | ↩️ مسترد: <code>$${st.refundedUsd.toFixed(2)}</code>`,
+      `└ متوسط: <code>$${st.avgOrderUsd.toFixed(2)}</code> (أدنى $${st.minOrderUsd.toFixed(2)} / أعلى $${st.maxOrderUsd.toFixed(2)})`,
     ];
+
+    if (st.topCountries && st.topCountries.length) {
+      lines.push("", st.department === "smm" ? "🚀 <b>أكثر الخدمات طلباً:</b>" : "🌍 <b>أكثر الدول طلباً:</b>");
+      st.topCountries.slice(0, 3).forEach((c, i) => {
+        lines.push(`${i + 1}. <b>${escapeHtml(c.key)}</b>: ${c.orders} طلب | $${c.revenueUsd.toFixed(2)} (ربح $${c.profitUsd.toFixed(2)})`);
+      });
+    }
 
     if (st.topSuppliers.length) {
       lines.push("", "🔌 <b>أفضل الموردين بالقسم:</b>");
@@ -1486,7 +1699,7 @@ class AccountingService {
     if (st.topCustomers.length) {
       lines.push("", "🏆 <b>أكثر العملاء شراءً بالقسم:</b>");
       st.topCustomers.slice(0, 3).forEach((c, i) => {
-        lines.push(`${i + 1}. <code>${c.userId}</code>: ${c.orders} طلب | $${c.spentUsd.toFixed(2)}`);
+        lines.push(`${i + 1}. <b>${escapeHtml(c.name || String(c.userId))}</b> (<code>${c.userId}</code>): ${c.orders} طلب | $${c.spentUsd.toFixed(2)}`);
       });
     }
 

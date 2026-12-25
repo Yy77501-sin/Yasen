@@ -1384,15 +1384,25 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           }
           appStore.deductBalance(userId, total);
           appStore.incrementTransactions(userId);
-          appStore.addProfit(total);
+          const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : null;
+          const smmMargin = Math.max(0, Number(smmCfg?.profitMarginPercent ?? 30));
+          const profitRub = smmMargin > 0
+            ? Math.max(0, Number((total - total / (1 + smmMargin / 100)).toFixed(2)))
+            : 0;
+          const rubRateSmm = Math.max(1, Number(process.env.RUB_PER_USD || 85));
+          const supplierCostUsd = Number(((total - profitRub) / rubRateSmm).toFixed(4));
+          appStore.addProfit(profitRub);
           appStore.addTransaction({
             type: "social_boost_order",
             userId,
             serviceKey: "social_boost",
+            providerKey: "storm_smm",
             serviceId,
             link,
             quantity,
             amount: total,
+            profitRub,
+            supplierCostUsd,
             providerOrderId: String(order.orderId || ""),
           });
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
@@ -1517,12 +1527,21 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
           appStore.deductBalance(userId, totalRub);
           appStore.incrementTransactions(userId);
-          appStore.addProfit(totalRub);
+          const gameCfg = appStore.getServiceSetting ? appStore.getServiceSetting("game_topup") : null;
+          const gameMargin = Math.max(0, Number(gameCfg?.profitMarginPercent ?? 20));
+          const gameProfitRub = gameMargin > 0
+            ? Math.max(0, Number((totalRub - totalRub / (1 + gameMargin / 100)).toFixed(2)))
+            : 0;
+          const rubRateGame = Math.max(1, Number(process.env.RUB_PER_USD || 85));
+          const gameSupplierUsd = Number(((totalRub - gameProfitRub) / rubRateGame).toFixed(4));
+          appStore.addProfit(gameProfitRub);
           appStore.addTransaction({
             type: "game_topup_order",
             serviceKey: "game_topup",
             userId,
             amount: totalRub,
+            profitRub: gameProfitRub,
+            supplierCostUsd: gameSupplierUsd,
             gameKey: game.key,
             gameNameAr: game.name_ar,
             gameNameEn: game.name_en,
@@ -1792,7 +1811,6 @@ setInterval(() => fetchAndCacheSmmServices(false, appStore), 24 * 60 * 60 * 1000
 
 bot.onText(/\/start(?:\s+(.+))?/, async (msg) => {
   try {
-    appStore.incrementRequestCount();
     await handleStart(bot, msg, appStore);
   } catch (error) {
     logBotError("bot.onText.start", error, { userId: msg.from?.id });
@@ -1801,7 +1819,6 @@ bot.onText(/\/start(?:\s+(.+))?/, async (msg) => {
 
 bot.onText(/\/menu/, async (msg) => {
   try {
-    appStore.incrementRequestCount();
     await handleMenuCommand(bot, msg, appStore);
   } catch (error) {
     logBotError("bot.onText.menu", error, { userId: msg.from?.id });
@@ -1810,7 +1827,6 @@ bot.onText(/\/menu/, async (msg) => {
 
 bot.onText(/\/account/, async (msg) => {
   try {
-    appStore.incrementRequestCount();
     await handleAccountCommand(bot, msg, appStore);
   } catch (error) {
     logBotError("bot.onText.account", error, { userId: msg.from?.id });
@@ -1819,7 +1835,6 @@ bot.onText(/\/account/, async (msg) => {
 
 bot.onText(/\/addfunds/, async (msg) => {
   try {
-    appStore.incrementRequestCount();
     await handleAddFundsCommand(bot, msg, appStore);
   } catch (error) {
     logBotError("bot.onText.addfunds", error, { userId: msg.from?.id });
@@ -1828,7 +1843,6 @@ bot.onText(/\/addfunds/, async (msg) => {
 
 bot.onText(/\/support/, async (msg) => {
   try {
-    appStore.incrementRequestCount();
     await handleSupportCommand(bot, msg, appStore);
   } catch (error) {
     logBotError("bot.onText.support", error, { userId: msg.from?.id });
@@ -1837,7 +1851,6 @@ bot.onText(/\/support/, async (msg) => {
 
 bot.onText(/\/settings/, async (msg) => {
   try {
-    appStore.incrementRequestCount();
     await handleSettingsCommand(bot, msg, appStore);
   } catch (error) {
     logBotError("bot.onText.settings", error, { userId: msg.from?.id });
@@ -1846,7 +1859,6 @@ bot.onText(/\/settings/, async (msg) => {
 
 bot.on("callback_query", async (query) => {
   try {
-    appStore.incrementRequestCount();
     const rawData = String(query.data || "");
     if (rawData.startsWith("setlang_")) {
       await handleLanguageSelection(bot, query, appStore);
@@ -2200,7 +2212,6 @@ bot.on("callback_query", async (query) => {
 
 bot.on("pre_checkout_query", async (query) => {
   try {
-    appStore.incrementRequestCount();
     await handlePreCheckoutQuery(bot, query);
   } catch (error) {
     logBotError("bot.on.pre_checkout_query", error, { userId: query.from?.id });
@@ -2209,7 +2220,6 @@ bot.on("pre_checkout_query", async (query) => {
 
 bot.on("message", async (msg) => {
   try {
-    appStore.incrementRequestCount();
     const paymentHandled = await handleSuccessfulPayment(bot, msg, appStore);
     if (paymentHandled) {
       return;
@@ -2313,7 +2323,6 @@ if (keepAliveTarget && /^https?:\/\//i.test(keepAliveTarget)) {
 
 bot.onText(/\/app/, async (msg) => {
   try {
-    appStore.incrementRequestCount();
     await handleAppCommand(bot, msg, appStore);
   } catch (error) {
     logBotError("bot.onText.app", error, { userId: msg.from?.id });

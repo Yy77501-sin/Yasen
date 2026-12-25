@@ -88,7 +88,7 @@ const {
 const { sendGrizzlyCountriesMenu, sendGrizzlyCountryDetails } = require("../services/grizzlyMenuService");
 const { requestNumber, getSmsStatus, cancelNumber } = require("../services/grizzlyService");
 const { getTempEmailActionsKeyboard } = require("../keyboards/serviceMenusKeyboard");
-const { setUserState, getUserState, clearUserState } = require("../services/stateStore");
+const { setUserState, getUserState, clearUserState, clearAllStates } = require("../services/stateStore");
 const { safeTelegramCall } = require("../services/telegramSafe");
 const { getRecentErrors, logBotError, clearBotErrors } = require("../services/errorLogger");
 const { exportUsersList } = require("./messageHandler");
@@ -377,6 +377,69 @@ async function handleAdminCallbacks(bot, query, appStore) {
             bot.sendMessage(chatId, `❌ تعذر تصدير CSV: ${escapeHtml(err.message)}`, { parse_mode: "HTML" })
           );
         }
+        return true;
+      }
+
+      case "admin:reset_confirm": {
+        const usersCount = (appStore.getUsers ? appStore.getUsers() : []).length;
+        const txCount = Array.isArray(appStore.transactions) ? appStore.transactions.length : 0;
+        const text = [
+          "🚨 <b>تأكيد التصفير الشامل (البدء من الصفر)</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          "سيتم <b>حذف وإزالة</b> البيانات التالية نهائياً من ملفات السيرفر:",
+          `• جميع العملاء المسجلين (${usersCount} عميل)`,
+          `• جميع العمليات والطلبات والشحن (${txCount} عملية)`,
+          "• أرشيف المدفوعات والدفتر المحاسبي وكافة العدادات (تصبح 0)",
+          "",
+          "✅ <i>سيتم الإبقاء فقط على إعدادات المواقع المزودة والخدمات وأسعار الصرف.</i>",
+          "💡 يُنصح بتنزيل نسخة احتياطية أولاً إن رغبت.",
+        ].join("\n");
+        const keyboard = {
+          inline_keyboard: [
+            [{ text: "⚠️ نعم، احذف جميع العملاء وصفّر كل العمليات الآن", callback_data: "admin:reset_execute", style: "danger" }],
+            [{ text: "💾 تحميل نسخة احتياطية أولاً", callback_data: "admin:acc_export_json" }],
+            [{ text: "🔙 إلغاء والعودة", callback_data: "admin:panel" }],
+          ],
+        };
+        await safeTelegramCall("admin.resetConfirm", () =>
+          bot.editMessageText(text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:reset_execute": {
+        appStore.resetAllBusinessData({ preserveProviders: true });
+        if (typeof clearAllStates === "function") clearAllStates();
+        if (typeof clearBotErrors === "function") clearBotErrors();
+        await safeTelegramCall("admin.resetDoneToast", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: "✅ تم تصفير البوت وحذف جميع العملاء والعمليات بنجاح!",
+            show_alert: true,
+          })
+        );
+        const text = [
+          "✅ <b>تم التصفير الشامل للبوت بنجاح!</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          "• 👥 العملاء: <code>0</code>",
+          "• 📦 العمليات والطلبات: <code>0</code>",
+          "• 📒 القيود وأرشيف المدفوعات: <code>0</code>",
+          "• 💰 الأرباح والعدادات: <code>0.00</code>",
+          "",
+          "🚀 <i>أصبح البوت الآن نظيفاً وجاهزاً للانطلاق من الصفر.</i>",
+        ].join("\n");
+        await safeTelegramCall("admin.resetDone", () =>
+          bot.editMessageText(text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: { inline_keyboard: [[{ text: "👑 لوحة الإدارة", callback_data: "admin:panel" }]] },
+          })
+        );
         return true;
       }
 

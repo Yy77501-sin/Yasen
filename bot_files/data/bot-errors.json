@@ -1,11 +1,1 @@
-[
-  {
-    "scope": "handleTextMessage",
-    "message": "appStore.getOrCreateUser is not a function",
-    "stack": "TypeError: appStore.getOrCreateUser is not a function\n    at handleTextMessage (/app/applet/bot_files/src/handlers/messageHandler.js:1422:27)\n    at [eval]:72:9\n    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)",
-    "meta": {
-      "userId": 111
-    },
-    "createdAt": "2026-12-24T20:47:34.623Z"
-  }
-]
+[]

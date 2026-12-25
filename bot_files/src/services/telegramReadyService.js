@@ -1254,6 +1254,12 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
     if (refundAmount > 0 && appStore?.addBalance) {
       appStore.addBalance(userId, refundAmount);
     }
+    if (appStore?.reverseProfit && latestTx?.details?.profitRub) {
+      appStore.reverseProfit(latestTx.details.profitRub, latestTx.createdAt);
+    }
+    if (appStore?.decrementTransactions) {
+      appStore.decrementTransactions(userId);
+    }
 
     await safeTelegramCall("startSmsPoller.autoRefund", () =>
       bot.sendMessage(
@@ -1647,6 +1653,12 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
 
     if (appStore && typeof appStore.addBalance === "function" && refundAmount > 0) {
       appStore.addBalance(query.from.id, refundAmount);
+    }
+    if (appStore?.reverseProfit && existingTx?.details?.profitRub) {
+      appStore.reverseProfit(existingTx.details.profitRub, existingTx.createdAt);
+    }
+    if (appStore?.decrementTransactions) {
+      appStore.decrementTransactions(query.from.id);
     }
 
     await safeTelegramCall("handleCancelSms.done", () =>

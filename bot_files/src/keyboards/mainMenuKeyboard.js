@@ -282,6 +282,9 @@ function getAdminPanelKeyboard(lang = "ar") {
       ],
       [
         { text: isAr ? "💾 نسخة احتياطية كاملة" : "💾 Full Backup", callback_data: "admin:acc_export_json" },
+        { text: isAr ? "🗑 تصفير شامل (بدء من الصفر)" : "🗑 Factory Reset", callback_data: "admin:reset_confirm", style: "danger" },
+      ],
+      [
         { text: isAr ? "🔙 العودة للقائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" },
       ],
     ],

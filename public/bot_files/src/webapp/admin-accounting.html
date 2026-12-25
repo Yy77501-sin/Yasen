@@ -183,6 +183,7 @@
       const r = d.report;
       const p = r.pnl;
       const bs = r.balanceSheet;
+      const rec = r.reconciliation || { expectedLiabilityUsd: 0, actualLiabilityUsd: 0, discrepancyUsd: 0, isBalanced: true };
       const isProfit = p.netProfitLossUsd >= 0;
       const maxDep = Math.max(1, ...Object.values(p.depositsByWallet || {}));
       const walletNames = { jeeb: "📲 محفظة جيب", kuraimi_pos: "🏪 نقطة كريمي", binance: "💸 باينانس باي", stars: "⭐ نجوم تيليجرام", crypto: "🪙 كريبتو", manual_admin: "👤 إضافة يدوية", cash_other: "💼 أخرى" };
@@ -190,21 +191,35 @@
 
       return `
         <div class="kpis">
-          <div class="kpi"><div class="lbl">${isProfit ? "صافي الربح" : "صافي الخسارة"}</div><div class="val ${isProfit ? "pos" : "neg"}">${isProfit ? "+" : ""}${fmt(p.netProfitLossUsd)}</div><div class="hint">هامش المبيعات: ${p.profitMarginPercent}%</div></div>
-          <div class="kpi"><div class="lbl">إجمالي الدخل</div><div class="val cyn">${fmt(p.totalIncomeUsd)}</div><div class="hint">عملاء: ${fmt(p.customerDepositsUsd)}</div></div>
-          <div class="kpi"><div class="lbl">الخرج والمصروفات</div><div class="val neg">${fmt(p.expensesUsd + p.refundsUsd)}</div><div class="hint">موردين: ${fmt(p.supplierFundedPeriodUsd)}</div></div>
+          <div class="kpi"><div class="lbl">${isProfit ? "صافي الربح المحقق" : "صافي الخسارة"}</div><div class="val ${isProfit ? "pos" : "neg"}">${isProfit ? "+" : ""}${fmt(p.netProfitLossUsd)}</div><div class="hint">هامش: ${p.profitMarginPercent}% | منتظر: ${fmt(p.pendingProfitUsd)}</div></div>
+          <div class="kpi"><div class="lbl">إجمالي الدخل الفعلي</div><div class="val cyn">${fmt(p.totalIncomeUsd)}</div><div class="hint">إيداعات العملاء: ${fmt(p.customerDepositsUsd)}</div></div>
+          <div class="kpi"><div class="lbl">التدفق النقدي الخارج</div><div class="val neg">${fmt(p.cashOutflowUsd ?? p.expensesUsd)}</div><div class="hint">مصروفات: ${fmt(p.expensesUsd)} | موردين: ${fmt(p.supplierFundedPeriodUsd)}</div></div>
           <div class="kpi"><div class="lbl">صافي المركز المالي</div><div class="val ${bs.netEquityUsd >= 0 ? "pos" : "amb"}">${bs.netEquityUsd >= 0 ? "+" : ""}${fmt(bs.netEquityUsd)}</div><div class="hint">التزامات العملاء: ${fmt(bs.customerLiabilitiesUsd)}</div></div>
         </div>
 
         <div class="card">
-          <h2>🧾 قائمة الدخل والخرج (P&amp;L)</h2>
+          <h2>🧾 قائمة الدخل والخرج الدقيق (P&amp;L)</h2>
           <div class="row-grid g2">
-            <div class="item"><div class="item-top"><span>إجمالي المبيعات (Revenue)</span><span class="cyn">${fmt(p.salesRevenueUsd)}</span></div></div>
+            <div class="item"><div class="item-top"><span>مبيعات مكتملة محققة</span><span class="cyn">${fmt(p.salesRevenueUsd)}</span></div></div>
             <div class="item"><div class="item-top"><span>تكلفة الموردين (COGS)</span><span class="amb">${fmt(p.salesCostUsd)}</span></div></div>
-            <div class="item"><div class="item-top"><span>ربح المبيعات التشغيلي</span><span class="pos">${fmt(p.salesProfitUsd)}</span></div></div>
+            <div class="item"><div class="item-top"><span>ربح المبيعات المحقق</span><span class="pos">${fmt(p.salesProfitUsd)}</span></div></div>
+            <div class="item"><div class="item-top"><span>طلبات قيد التنفيذ (${p.pendingOrdersCount || 0})</span><span class="cyn">${fmt(p.pendingRevenueUsd)} <small style="color:var(--muted)">(ربح ${fmt(p.pendingProfitUsd)})</small></span></div></div>
             <div class="item"><div class="item-top"><span>دخل إضافي يدوي</span><span class="pos">${fmt(p.manualIncomeUsd)}</span></div></div>
             <div class="item"><div class="item-top"><span>مصروفات وسحوبات</span><span class="neg">${fmt(p.expensesUsd)}</span></div></div>
-            <div class="item"><div class="item-top"><span>ملغيات / مستردات</span><span class="neg">${fmt(p.refundsUsd)}</span></div></div>
+            <div class="item"><div class="item-top"><span>مكافآت / أكواد هدايا</span><span class="amb">${fmt(p.promoCreditsUsd)}</span></div></div>
+            <div class="item"><div class="item-top"><span>ملغيات معادة للمحافظ</span><span class="muted">${fmt(p.refundsUsd)}</span></div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>⚖️ تدقيق ومطابقة أرصدة العملاء (القيد المزدوج)</span>
+            <span class="badge" style="${rec.isBalanced ? "" : "background:rgba(244,63,94,0.16);color:#fda4af;border-color:rgba(244,63,94,0.4)"}">${rec.isBalanced ? "✅ مطابق 100%" : "⚠️ يوجد فرق"}</span>
+          </h2>
+          <div class="row-grid g3">
+            <div class="item"><div class="lbl" style="font-size:11px;color:var(--muted)">الرصيد المتوقع دفترياً</div><div style="font-size:17px;font-weight:800;margin-top:4px">${fmt(rec.expectedLiabilityUsd)}</div><div class="item-meta"><span>إيداعات: ${fmt(rec.allTimeDepositsUsd)}</span><span>مبيعات: ${fmt(rec.allTimeActiveSalesUsd)}</span></div></div>
+            <div class="item"><div class="lbl" style="font-size:11px;color:var(--muted)">الأرصدة الفعلية بالمحافظ</div><div style="font-size:17px;font-weight:800;margin-top:4px;color:var(--cyan)">${fmt(rec.actualLiabilityUsd)}</div><div class="item-meta"><span>هدايا/إحالة: ${fmt(rec.allTimePromoUsd)}</span><span>خصم إداري: ${fmt(rec.allTimeAdminDeductUsd)}</span></div></div>
+            <div class="item"><div class="lbl" style="font-size:11px;color:var(--muted)">فارق المطابقة</div><div style="font-size:17px;font-weight:800;margin-top:4px" class="${rec.isBalanced ? "pos" : "neg"}">${fmt(rec.discrepancyUsd)}</div><div class="item-meta"><span>${rec.isBalanced ? "جميع الأرصدة متوازنة بدقة" : "تحقق من المعاملات اليدوية"}</span></div></div>
           </div>
         </div>
 
@@ -237,16 +252,35 @@
         <div class="row-grid g3">
           ${list.map((st) => {
             const maxBar = Math.max(1, ...(st.dailySeries || []).map((x) => x.orders));
+            const tvy = st.todayVsYesterday || { today: { orders: 0, revenueUsd: 0 }, yesterday: { orders: 0, revenueUsd: 0 } };
+            const topList = st.topCountries || [];
             return `
               <div class="card">
-                <h2><span>${st.icon} ${esc(st.labelAr)}</span><span class="pos">${st.successRate}%</span></h2>
+                <h2><span>${st.icon} ${esc(st.labelAr)}</span><span class="pos">${st.completionRate ?? st.successRate}% إتمام</span></h2>
                 <div class="item" style="margin-bottom:8px">
-                  <div class="item-top"><span>صافي الربح</span><span class="pos">${fmt(st.profitUsd)}</span></div>
+                  <div class="item-top"><span>صافي الربح المحقق</span><span class="pos">${fmt(st.profitUsd)}</span></div>
                   <div class="item-meta"><span>مبيعات: ${fmt(st.revenueUsd)}</span><span>تكلفة: ${fmt(st.costUsd)}</span><span>هامش: ${st.marginPercent}%</span></div>
+                  <div class="item-meta"><span>متوسط: ${fmt(st.avgOrderUsd)}</span><span>أدنى: ${fmt(st.minOrderUsd)}</span><span>أعلى: ${fmt(st.maxOrderUsd)}</span></div>
                 </div>
-                <div class="item-meta" style="justify-content:space-between">
-                  <span>📦 ${st.total} طلب</span><span>✅ ${st.completed}</span><span>⏳ ${st.pending}</span><span>↩️ ${st.cancelled}</span><span>❌ ${st.failed}</span>
+                <div class="item" style="margin-bottom:8px">
+                  <div class="item-meta" style="justify-content:space-between;margin-top:0">
+                    <span>📦 ${st.total}</span><span>✅ ${st.completed}</span><span>⏳ ${st.pending}</span><span>↩️ ${st.cancelled}</span><span>❌ ${st.failed}</span>
+                  </div>
+                  <div class="item-meta" style="justify-content:space-between">
+                    <span>👥 مشترون: ${st.uniqueCustomers || 0} (متكرر: ${st.repeatCustomers || 0})</span>
+                    <span>إلغاء: ${st.cancellationRate || 0}%</span>
+                  </div>
+                  <div class="item-meta">
+                    <span>📅 اليوم: ${tvy.today.orders} (${fmt(tvy.today.revenueUsd)})</span>
+                    <span>أمس: ${tvy.yesterday.orders} (${fmt(tvy.yesterday.revenueUsd)})</span>
+                  </div>
                 </div>
+                ${topList.length ? `
+                  <div class="item" style="margin-bottom:8px">
+                    <div style="font-size:11px;color:var(--muted);margin-bottom:4px;font-weight:700">${st.department === "smm" ? "🚀 أكثر الخدمات" : "🌍 أكثر الدول"}</div>
+                    ${topList.slice(0, 3).map((x) => `<div class="item-top" style="font-size:11px;font-weight:600;margin-top:2px"><span>${esc(x.key)}</span><span>${x.orders} طلب (${fmt(x.revenueUsd)})</span></div>`).join("")}
+                  </div>
+                ` : ""}
                 <div class="mini-bars">
                   ${(st.dailySeries || []).map((x) => `<div class="mini-bar" style="height:${Math.max(8, Math.round((x.orders / maxBar) * 100))}%" title="${x.date}: ${x.orders} طلب"><span>${x.date.slice(8)}</span></div>`).join("")}
                 </div>

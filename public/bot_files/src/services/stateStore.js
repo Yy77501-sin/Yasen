@@ -42,8 +42,14 @@ function clearUserState(userId) {
   persist();
 }
 
+function clearAllStates() {
+  userStates = {};
+  saveData(STATES_DB_PATH, userStates, { immediate: true });
+}
+
 module.exports = {
   setUserState,
   getUserState,
   clearUserState,
+  clearAllStates,
 };
