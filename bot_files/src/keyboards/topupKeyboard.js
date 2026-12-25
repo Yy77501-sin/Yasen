@@ -4,20 +4,12 @@ function getTopupHomeKeyboard(lang = "ar") {
   const isAr = lang === "ar";
   return {
     inline_keyboard: [
-      [
-        { text: isAr ? "📲 محفظة جيب" : "📲 Jaib Wallet", callback_data: "topup:auto:jeeb" },
-        { text: isAr ? "🏪 نقطة مشتريات كريمي" : "🏪 Kuraimi POS", callback_data: "topup:auto:kuraimi_pos" },
-      ],
-      [
-        { text: isAr ? "💸 Binance Pay (ID)" : "💸 Binance Pay (ID)", callback_data: "topup:auto:binance" },
-        { text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "topup:auto:stars" },
-      ],
-      [
-        { text: isAr ? "🪙 الشحن عبر العملات الرقمية" : "🪙 Pay with Crypto", callback_data: "topup:auto:crypto" },
-      ],
-      [
-        { text: isAr ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:main" },
-      ],
+      [{ text: isAr ? "📲 محفظة جيب" : "📲 Jaib Wallet", callback_data: "topup:auto:jeeb" }],
+      [{ text: isAr ? "🏪 نقطة مشتريات كريمي" : "🏪 Kuraimi POS", callback_data: "topup:auto:kuraimi_pos" }],
+      [{ text: isAr ? "💸 Binance Pay (ID)" : "💸 Binance Pay (ID)", callback_data: "topup:auto:binance" }],
+      [{ text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "topup:auto:stars" }],
+      [{ text: isAr ? "🪙 الشحن عبر العملات الرقمية" : "🪙 Pay with Crypto", callback_data: "topup:auto:crypto" }],
+      [{ text: isAr ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:main" }],
     ],
   };
 }

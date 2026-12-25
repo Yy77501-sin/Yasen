@@ -63,14 +63,32 @@ function parseChannelTarget(envVal, defaultVal = null) {
     return null;
   }
   if (str.startsWith("@")) {
-    return str;
+    return `@${str.slice(1).replace(/[/?].*$/, "").trim()}`;
   }
-  if (str.startsWith("https://t.me/")) {
-    const handle = str.replace("https://t.me/", "").replace(/[/?].*$/, "").trim();
-    return handle ? `@${handle}` : null;
+  if (/^(https?:\/\/)?(www\.)?(t\.me|telegram\.me)\//i.test(str)) {
+    const handle = str
+      .replace(/^(https?:\/\/)?(www\.)?(t\.me|telegram\.me)\//i, "")
+      .replace(/[/?].*$/, "")
+      .replace(/^@/, "")
+      .trim();
+    if (!handle || handle.startsWith("+") || handle.toLowerCase() === "joinchat") {
+      return null;
+    }
+    return `@${handle}`;
   }
-  const num = Number(str);
-  return Number.isFinite(num) ? num : str;
+  if (/^-?\d+$/.test(str)) {
+    // Supergroup/channel IDs missing -100 prefix
+    if (!str.startsWith("-") && str.length >= 9) {
+      return Number(`-100${str}`);
+    }
+    const num = Number(str);
+    return Number.isFinite(num) ? num : str;
+  }
+  // Bare channel username without '@' (e.g. TopSiMMM)
+  if (/^[a-zA-Z][a-zA-Z0-9_]{3,}$/.test(str)) {
+    return `@${str}`;
+  }
+  return str;
 }
 
 const LOG_CHANNEL_ID = parseChannelId(process.env.LOG_CHANNEL_ID, null);

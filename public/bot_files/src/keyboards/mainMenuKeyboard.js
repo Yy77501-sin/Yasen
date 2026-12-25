@@ -1,16 +1,26 @@
 const { t } = require("../locales");
-const { PUBLIC_BASE_URL, TELEGRAM_WEBAPP_URL } = require("../config");
+const { PUBLIC_BASE_URL, getRuntimePublicBaseUrl, TELEGRAM_WEBAPP_URL } = require("../config");
 
-function getVaultXWebAppUrl() {
-  const version = String(process.env.WEBAPP_VERSION || "2026-04-28-2");
+function getVaultXWebAppUrl(lang = "ar") {
+  const version = String(process.env.WEBAPP_VERSION || "2026-12-25-1");
+  const safeLang = lang === "en" ? "en" : "ar";
   const explicit = String(TELEGRAM_WEBAPP_URL || "").trim();
-  if (explicit) {
-    const hasQuery = explicit.includes("?");
-    return `${explicit}${hasQuery ? "&" : "?"}v=${encodeURIComponent(version)}`;
+  if (explicit && /^https:\/\//i.test(explicit)) {
+    try {
+      const u = new URL(explicit);
+      u.searchParams.set("lang", safeLang);
+      u.searchParams.set("v", version);
+      return u.toString();
+    } catch (_) {
+      const hasQuery = explicit.includes("?");
+      return `${explicit}${hasQuery ? "&" : "?"}lang=${safeLang}&v=${encodeURIComponent(version)}`;
+    }
   }
-  const base = String(PUBLIC_BASE_URL || "").trim();
-  if (!base) return "";
-  return `${base.replace(/\/+$/, "")}/webapp/app?lang=ar&v=${encodeURIComponent(version)}`;
+  const base = String(
+    (typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "") || PUBLIC_BASE_URL || ""
+  ).trim();
+  if (!base || !/^https:\/\//i.test(base)) return "";
+  return `${base.replace(/\/+$/, "")}/webapp/app?lang=${safeLang}&v=${encodeURIComponent(version)}`;
 }
 
 
@@ -28,6 +38,7 @@ function getMainMenuKeyboard(lang = "ar", options = {}) {
     more: isAr ? "🎛 المزيد ..." : "🎛 More ...",
     policy: isAr ? "📋 سياسة الاستخدام" : "📋 Usage Policy",
     admin: isAr ? "👑 لوحة الإدارة (للمالك فقط)" : "👑 Owner Admin Panel",
+    webapp: isAr ? "📱 التطبيق المصغر (TopSIM App)" : "📱 Open TopSIM Mini App",
   };
 
   const rows = [
@@ -56,6 +67,17 @@ function getMainMenuKeyboard(lang = "ar", options = {}) {
   if (options && options.isAdmin === true) {
     rows.push([
       { text: L.admin, callback_data: "admin:panel", style: "primary" },
+    ]);
+  }
+
+  const webAppUrl = getVaultXWebAppUrl(lang);
+  if (webAppUrl) {
+    rows.push([
+      { text: L.webapp, web_app: { url: webAppUrl }, style: "primary" },
+    ]);
+  } else {
+    rows.push([
+      { text: L.webapp, callback_data: "menu:open_webapp", style: "primary" },
     ]);
   }
 

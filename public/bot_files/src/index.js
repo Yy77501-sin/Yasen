@@ -98,6 +98,12 @@ const {
   getWebAppProfile,
   getWebAppTransactions,
 } = require("./services/webAppUiService");
+const {
+  getReadyProvidersMeta,
+  getReadyCountries,
+  setSelectedReadyServer,
+  executeReadyBuy,
+} = require("./services/telegramReadyService");
 
 if (!BOT_TOKEN) {
   throw new Error("BOT_TOKEN is missing. Add it to your environment before starting the bot.");
@@ -741,13 +747,106 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         res.end(JSON.stringify({ ok: true, apps }));
         return;
       }
+      if (req.method === "GET" && requestUrl.pathname === "/webapp/ready/servers") {
+        try {
+          const service = String(req.query?.service || "tg").toLowerCase() === "wa" ? "wa" : "tg";
+          const servers = getReadyProvidersMeta(service, appStore);
+          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: true, service, servers }));
+        } catch (error) {
+          logBotError("http.webapp.ready.servers", error);
+          res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, error: "servers_failed" }));
+        }
+        return;
+      }
+      if (req.method === "GET" && requestUrl.pathname === "/webapp/ready/countries") {
+        try {
+          const service = String(req.query?.service || "tg").toLowerCase() === "wa" ? "wa" : "tg";
+          const server = String(req.query?.server || "all").trim();
+          const forceRefresh = String(req.query?.refresh || "") === "1";
+          const result = await getReadyCountries(service, appStore, {
+            providerKey: server && server !== "all" ? server : undefined,
+            forceRefresh,
+            withMeta: true,
+          });
+          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({
+            ok: true,
+            service,
+            server: server || "all",
+            hasLiveData: Boolean(result.hasLiveData),
+            countries: (result.countries || []).map((c) => ({
+              id: String(c.id),
+              code: c.code || "",
+              dialCode: c.dialCode || "",
+              name_ar: c.name_ar || "",
+              name_en: c.name_en || c.name_ar || "",
+              flag: c.flag || "🌍",
+              priceUsd: Number(c.priceUsd || 0),
+              priceRub: Number(c.priceRub || 0),
+              stock: Number(c.stock || 0),
+              providerKey: c.bestProviderKey || "",
+              isStorm: Boolean(c.isStorm),
+            })),
+          }));
+        } catch (error) {
+          logBotError("http.webapp.ready.countries", error);
+          res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, error: "ready_countries_failed" }));
+        }
+        return;
+      }
+      if (req.method === "POST" && requestUrl.pathname === "/webapp/ready/buy") {
+        try {
+          const payload = await readJsonBody(req);
+          const initCheck = validateTelegramWebAppInitData(payload?.initData, BOT_TOKEN);
+          if (!initCheck.ok) {
+            res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({
+              ok: false,
+              error: "unauthorized",
+              message: "يرجى فتح التطبيق المصغر من داخل تيليجرام.",
+            }));
+            return;
+          }
+          const verifiedUser = appStore.getOrCreateUser(initCheck.user);
+          if (verifiedUser?.isBanned) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
+            return;
+          }
+          const service = String(payload?.service || "tg").toLowerCase() === "wa" ? "wa" : "tg";
+          const server = String(payload?.server || "all").trim() || "all";
+          const countryId = String(payload?.country_id || "").trim();
+          if (!countryId) {
+            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "invalid_country", message: "يرجى اختيار الدولة." }));
+            return;
+          }
+          setSelectedReadyServer(verifiedUser.userId, service, server);
+          const ok = await executeReadyBuy(bot, verifiedUser.userId, verifiedUser, countryId, 0, appStore, service, appContext);
+          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({
+            ok: Boolean(ok),
+            message: ok
+              ? "✅ تم إرسال تفاصيل الرقم إلى محادثة البوت ويصلك الكود تلقائياً!"
+              : "تعذر إتمام الطلب، راجع رسالة البوت لمزيد من التفاصيل.",
+          }));
+        } catch (error) {
+          logBotError("http.webapp.ready.buy", error);
+          res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, error: "ready_buy_failed", message: "حدث خطأ أثناء تنفيذ الطلب." }));
+        }
+        return;
+      }
       if (req.method === "GET" && requestUrl.pathname === "/webapp/virtual-numbers/countries") {
         try {
           const appName = String(req.query?.app || "WhatsApp");
           const serviceCode = getGrizzlyServiceCode(appName);
           const [p1Raw, p2Raw, p1Countries, p2Countries] = await Promise.all([
-            getServicePrices(serviceCode, "server1", { forceRefresh: true }),
-            getServicePrices(serviceCode, "server2", { forceRefresh: true }),
+            getServicePrices(serviceCode, "server1"),
+            getServicePrices(serviceCode, "server2"),
             getProviderCountries("server1"),
             getProviderCountries("server2"),
           ]);

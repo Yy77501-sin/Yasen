@@ -112,6 +112,8 @@ const {
 } = require("../services/providerManagementService");
 const { fetchAndCacheSmmServices } = require("../services/smmCacheService");
 const {
+  setSelectedReadyServer,
+  sendReadyServersMenu,
   sendReadyTelegramMenu,
   sendReadyWhatsAppMenu,
   sendReadyCountryDetails,
@@ -1848,6 +1850,19 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         await sendApiKeyMenu(bot, chatId, user, { messageId });
         return true;
 
+      case "menu:open_webapp": {
+        const lang = getUserLang(user);
+        await safeTelegramCall("menu.openWebApp.fallback", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: lang === "ar"
+              ? "التطبيق المصغر يحتاج رابط HTTPS (PUBLIC_BASE_URL) في إعدادات الاستضافة."
+              : "Mini App requires an HTTPS PUBLIC_BASE_URL in server settings.",
+            show_alert: true,
+          })
+        );
+        return true;
+      }
+
       case "api_key:generate": {
         appStore.ensureUserApiKey(user.userId, false);
         const refreshed = appStore.findUserById(user.userId) || user;
@@ -2342,10 +2357,17 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           return true;
         }
 
-        // Ready Telegram Numbers Flow
-        if (query.data === "service:telegram_ready" || query.data === "service:social_accounts") {
+        // Ready Telegram Numbers Flow (shows Server Selection FIRST)
+        if (query.data === "service:telegram_ready" || query.data === "service:social_accounts" || query.data === "tg_ready:servers") {
           clearUserState(user.userId);
-          await sendReadyTelegramMenu(bot, chatId, user, 0, { messageId, appStore });
+          await sendReadyServersMenu(bot, chatId, user, { messageId, appStore }, "tg");
+          return true;
+        }
+
+        if (query.data.startsWith("tg_ready:server:")) {
+          const providerKey = query.data.split(":")[2] || "all";
+          setSelectedReadyServer(user.userId, "tg", providerKey);
+          await sendReadyTelegramMenu(bot, chatId, user, 0, { messageId, appStore, providerKey });
           return true;
         }
 
@@ -2426,6 +2448,19 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         if (query.data === "service:whatsapp_ready") {
           clearUserState(user.userId);
           await sendReadyWhatsAppMenu(bot, chatId, user, 0, { messageId, appStore });
+          return true;
+        }
+
+        if (query.data === "wa_ready:servers") {
+          clearUserState(user.userId);
+          await sendReadyServersMenu(bot, chatId, user, { messageId, appStore }, "wa");
+          return true;
+        }
+
+        if (query.data.startsWith("wa_ready:server:")) {
+          const providerKey = query.data.split(":")[2] || "all";
+          setSelectedReadyServer(user.userId, "wa", providerKey);
+          await sendReadyWhatsAppMenu(bot, chatId, user, 0, { messageId, appStore, providerKey });
           return true;
         }
 

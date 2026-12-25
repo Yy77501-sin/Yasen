@@ -1211,6 +1211,57 @@ async function handleBuy(bot, query, appStore, serverKey, appKey, countryId, pri
     })
   );
 
+  // Auto-refund after 20 minutes if no SMS code arrives and order was not cancelled/completed
+  setTimeout(async () => {
+    try {
+      const latestTx = appStore?.getLatestTransactionByActivationId?.(activationId);
+      if (!latestTx || ["cancelled", "refunded", "completed"].includes(String(latestTx.status || "").toLowerCase())) {
+        return;
+      }
+      if (latestTx.activationNotified) return;
+
+      const status = await getSmsStatus(activationId, providerKey);
+      const parsed = parseStatusCode(status);
+      if (parsed && parsed.code) {
+        if (latestTx.id && appStore?.updateTransactionById) {
+          appStore.updateTransactionById(latestTx.id, { status: "completed", code: parsed.code });
+        }
+        return;
+      }
+
+      try {
+        await cancelNumber(activationId, providerKey);
+      } catch (_) {}
+
+      const refundAmount = Number(latestTx.amount || priceValue || 0);
+      if (latestTx.id && appStore?.updateTransactionById) {
+        appStore.updateTransactionById(latestTx.id, { status: "refunded", refundedAt: new Date().toISOString() });
+      }
+      if (refundAmount > 0 && appStore?.addBalance) {
+        appStore.addBalance(currentUser.userId, refundAmount);
+        appStore.addTransaction({
+          type: "virtual_number_refund",
+          userId: currentUser.userId,
+          amount: refundAmount,
+          providerKey,
+          activationId,
+          status: "refunded",
+        });
+      }
+      await safeTelegramCall("virtualNumbersFlow.autoRefund", () =>
+        bot.sendMessage(
+          chatId,
+          lang === "ar"
+            ? `⏱️ انتهت مهلة انتظار الكود (20 دقيقة) للطلب <code>${activationId}</code> وتم استرجاع <b>${formatPrice(refundAmount)}₽</b> إلى رصيدك تلقائياً.`
+            : `⏱️ Wait timeout (20 min) expired for order <code>${activationId}</code>. <b>${formatPrice(refundAmount)}₽</b> refunded automatically.`,
+          { parse_mode: "HTML" }
+        )
+      );
+    } catch (err) {
+      logBotError("virtualNumbersFlow.autoRefund", err, { activationId });
+    }
+  }, 20 * 60 * 1000);
+
   return true;
 }
 
@@ -1273,8 +1324,30 @@ async function handleCode(bot, query, appStore, providerKey, activationId, appKe
 async function handleCancel(bot, query, appStore, providerKey, activationId, price) {
   const user = appStore.getOrCreateUser(query.from);
   const lang = getUserLang(user);
+  const latestTx = appStore?.getLatestTransactionByActivationId?.(activationId);
+  if (latestTx && Number(latestTx.userId) !== Number(user.userId)) {
+    await safeTelegramCall("virtualNumbersFlow.handleCancel.unauth", () =>
+      bot.answerCallbackQuery(query.id, { text: lang === "ar" ? "⛔ هذا الطلب لا يخص حسابك." : "⛔ Not your order.", show_alert: true })
+    );
+    return true;
+  }
+  if (latestTx && ["cancelled", "refunded", "completed"].includes(String(latestTx.status || "").toLowerCase())) {
+    await safeTelegramCall("virtualNumbersFlow.handleCancel.already", () =>
+      bot.answerCallbackQuery(query.id, {
+        text: latestTx.status === "completed"
+          ? (lang === "ar" ? "✅ تم استلام كود هذا الرقم بالفعل." : "✅ Code already received.")
+          : (lang === "ar" ? "ℹ️ تم إلغاء هذا الطلب واسترجاع رصيده مسبقاً." : "ℹ️ Already cancelled/refunded."),
+        show_alert: true,
+      })
+    );
+    return true;
+  }
+
   await cancelNumber(activationId, providerKey);
-  const amount = Number(price);
+  const amount = Number(latestTx?.amount || price);
+  if (latestTx?.id && appStore?.updateTransactionById) {
+    appStore.updateTransactionById(latestTx.id, { status: "cancelled", cancelledAt: new Date().toISOString() });
+  }
   if (Number.isFinite(amount) && amount > 0) {
     appStore.addBalance(user.userId, amount);
     appStore.addTransaction({
@@ -1283,6 +1356,7 @@ async function handleCancel(bot, query, appStore, providerKey, activationId, pri
       amount,
       providerKey,
       activationId,
+      status: "refunded",
     });
   }
 

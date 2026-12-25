@@ -48,6 +48,48 @@ const verifiedCache = new Map();
 const channelWarnCooldown = new Map();
 const adminWarnCooldown = new Map();
 const publishedActivations = new Set();
+let cachedBotIdentity = null;
+let cachedBotIdentityAt = 0;
+
+async function getBotIdentity(bot) {
+  if (cachedBotIdentity && Date.now() - cachedBotIdentityAt < 10 * 60 * 1000) {
+    return cachedBotIdentity;
+  }
+  try {
+    if (bot && typeof bot.getMe === "function") {
+      const me = await bot.getMe();
+      if (me?.id) {
+        cachedBotIdentity = { id: me.id, username: me.username || "" };
+        cachedBotIdentityAt = Date.now();
+        return cachedBotIdentity;
+      }
+    }
+  } catch (_) {}
+  return cachedBotIdentity || { id: null, username: "" };
+}
+
+async function isBotActuallyAdmin(bot, chatId) {
+  try {
+    const identity = await getBotIdentity(bot);
+    if (!identity?.id || typeof bot.getChatMember !== "function") return null;
+    const member = await bot.getChatMember(chatId, identity.id);
+    const status = String(member?.status || "").toLowerCase();
+    return {
+      isAdmin: status === "administrator" || status === "creator",
+      status,
+      botUsername: identity.username || "",
+    };
+  } catch (err) {
+    const desc = String(err?.response?.body?.description || err?.message || "");
+    const identity = await getBotIdentity(bot);
+    return {
+      isAdmin: false,
+      status: "error",
+      error: desc,
+      botUsername: identity?.username || "",
+    };
+  }
+}
 
 function maskPhoneNumber(rawPhone) {
   const digits = String(rawPhone || "").replace(/[^0-9]/g, "");
@@ -72,7 +114,7 @@ function warnChannelOnce(key, message) {
   }
 }
 
-function notifyOwnerChannelIssue(bot, channel, rawErrorMsg) {
+function notifyOwnerChannelIssue(bot, channel, rawErrorMsg, botUsername = "") {
   if (!ADMIN_ID || !bot || typeof bot.sendMessage !== "function") return;
   const now = Date.now();
   const key = `owner_${channel.key}`;
@@ -80,16 +122,18 @@ function notifyOwnerChannelIssue(bot, channel, rawErrorMsg) {
   if (now - prev < 30 * 60 * 1000) return;
   adminWarnCooldown.set(key, now);
 
+  const botTag = botUsername ? `\n🤖 <b>البوت المفحوص:</b> @${escapeHtml(botUsername)}` : "";
+
   safeTelegramCall("channelService.ownerWarn", () =>
     bot.sendMessage(
       ADMIN_ID,
       [
         "⚠️ <b>تنبيه الاشتراك الإجباري (قناة غير مفحوصة)</b>",
         "━━━━━━━━━━━━━━━━━━━",
-        `📢 <b>القناة:</b> ${escapeHtml(channel.titleAr)} (<code>${escapeHtml(channel.chatId)}</code>)`,
+        `📢 <b>القناة:</b> ${escapeHtml(channel.titleAr)} (<code>${escapeHtml(channel.chatId)}</code>)${botTag}`,
         `❌ <b>السبب:</b> <code>${escapeHtml(rawErrorMsg)}</code>`,
         "",
-        "💡 تأكد أن البوت مضاف <b>مشرفاً (Admin)</b> داخل هذه القناة بالتحديد حتى يتمكن من التحقق من اشتراك العملاء فيها!",
+        "💡 تأكد أن <b>هذا البوت نفسه</b> مضاف <b>مشرفاً (Admin)</b> داخل هذه القناة بالتحديد وأن معرف القناة مطابق تماماً.",
       ].join("\n"),
       { parse_mode: "HTML", disable_notification: true }
     )
@@ -109,7 +153,7 @@ async function checkSingleChannel(bot, userId, channel) {
     return { ok: false, channel, status };
   } catch (err) {
     const msg = String(err?.response?.body?.description || err?.message || "").toLowerCase();
-    // If bot is not yet added as admin or username inaccessible, warn owner & do NOT break UX
+    // Double-check the bot's OWN status before sending a false "bot is not admin" alert!
     if (
       msg.includes("chat not found") ||
       msg.includes("bot is not a member") ||
@@ -117,11 +161,21 @@ async function checkSingleChannel(bot, userId, channel) {
       msg.includes("not enough rights") ||
       msg.includes("forbidden")
     ) {
+      const selfCheck = await isBotActuallyAdmin(bot, channel.chatId);
+      if (selfCheck && selfCheck.isAdmin === true) {
+        // The bot IS admin — the failure was user-specific or transient (e.g. deleted user / Telegram hiccup). Do NOT alert!
+        warnChannelOnce(
+          `transient_${channel.key}`,
+          `Bot IS admin in ${channel.chatId} (${selfCheck.status}), ignoring transient user check error: ${msg}`
+        );
+        return { ok: true, channel, skipped: true };
+      }
+      const detailedMsg = selfCheck?.error || msg;
       warnChannelOnce(
         channel.key,
-        `Cannot verify membership in ${channel.chatId} (${msg}). Make sure the bot is promoted to Administrator in this channel.`
+        `Cannot verify membership in ${channel.chatId} (${detailedMsg}). Make sure @${selfCheck?.botUsername || "bot"} is promoted to Administrator in this channel.`
       );
-      notifyOwnerChannelIssue(bot, channel, msg);
+      notifyOwnerChannelIssue(bot, channel, detailedMsg, selfCheck?.botUsername || "");
       return { ok: true, channel, skipped: true };
     }
     // Fail-open on transient Telegram network glitch to keep UX snappy
@@ -356,20 +410,16 @@ async function checkChannelsBotAdminStatus(bot) {
   if (!bot || typeof bot.getMe !== "function" || typeof bot.getChatMember !== "function") {
     return [];
   }
-  let botId = null;
-  try {
-    const me = await bot.getMe();
-    botId = me?.id || null;
-  } catch (err) {
+  const identity = await getBotIdentity(bot);
+  const botId = identity?.id || null;
+  const botTag = identity?.username ? ` [@${identity.username}]` : "";
+  if (!botId) {
     return REQUIRED_CHANNELS.map((ch) => ({
       channel: ch,
       ok: false,
       status: "error",
-      error: String(err?.message || err),
+      error: "تعذر جلب بيانات البوت (getMe)",
     }));
-  }
-  if (!botId) {
-    return [];
   }
 
   return Promise.all(
@@ -382,7 +432,7 @@ async function checkChannelsBotAdminStatus(bot) {
           channel: ch,
           ok: isAdmin,
           status,
-          error: isAdmin ? "" : `status=${status || "unknown"}`,
+          error: isAdmin ? "" : `status=${status || "unknown"}${botTag}`,
         };
       } catch (err) {
         const msg = String(err?.response?.body?.description || err?.message || err);
@@ -390,7 +440,7 @@ async function checkChannelsBotAdminStatus(bot) {
           channel: ch,
           ok: false,
           status: "inaccessible",
-          error: msg,
+          error: `${msg}${botTag}`,
         };
       }
     })
