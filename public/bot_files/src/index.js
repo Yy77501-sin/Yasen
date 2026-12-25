@@ -100,6 +100,7 @@ const {
 } = require("./services/webAppUiService");
 const {
   getReadyProvidersMeta,
+  resolvePublicServerKey,
   getReadyCountries,
   setSelectedReadyServer,
   executeReadyBuy,
@@ -750,7 +751,10 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       if (req.method === "GET" && requestUrl.pathname === "/webapp/ready/servers") {
         try {
           const service = String(req.query?.service || "tg").toLowerCase() === "wa" ? "wa" : "tg";
-          const servers = getReadyProvidersMeta(service, appStore);
+          const servers = getReadyProvidersMeta(service, appStore).map((s) => ({
+            id: s.publicId,
+            name: s.name,
+          }));
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({ ok: true, service, servers }));
         } catch (error) {
@@ -763,10 +767,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       if (req.method === "GET" && requestUrl.pathname === "/webapp/ready/countries") {
         try {
           const service = String(req.query?.service || "tg").toLowerCase() === "wa" ? "wa" : "tg";
-          const server = String(req.query?.server || "all").trim();
+          const rawServer = String(req.query?.server || "all").trim();
+          const resolvedServer = resolvePublicServerKey(service, appStore, rawServer);
           const forceRefresh = String(req.query?.refresh || "") === "1";
           const result = await getReadyCountries(service, appStore, {
-            providerKey: server && server !== "all" ? server : undefined,
+            providerKey: resolvedServer && resolvedServer !== "all" ? resolvedServer : undefined,
             forceRefresh,
             withMeta: true,
           });
@@ -774,7 +779,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           res.end(JSON.stringify({
             ok: true,
             service,
-            server: server || "all",
+            server: rawServer || "all",
             hasLiveData: Boolean(result.hasLiveData),
             countries: (result.countries || []).map((c) => ({
               id: String(c.id),
@@ -786,8 +791,6 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               priceUsd: Number(c.priceUsd || 0),
               priceRub: Number(c.priceRub || 0),
               stock: Number(c.stock || 0),
-              providerKey: c.bestProviderKey || "",
-              isStorm: Boolean(c.isStorm),
             })),
           }));
         } catch (error) {
@@ -817,14 +820,15 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
           const service = String(payload?.service || "tg").toLowerCase() === "wa" ? "wa" : "tg";
-          const server = String(payload?.server || "all").trim() || "all";
+          const rawServer = String(payload?.server || "all").trim() || "all";
+          const resolvedServer = resolvePublicServerKey(service, appStore, rawServer);
           const countryId = String(payload?.country_id || "").trim();
           if (!countryId) {
             res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({ ok: false, error: "invalid_country", message: "يرجى اختيار الدولة." }));
             return;
           }
-          setSelectedReadyServer(verifiedUser.userId, service, server);
+          setSelectedReadyServer(verifiedUser.userId, service, resolvedServer);
           const ok = await executeReadyBuy(bot, verifiedUser.userId, verifiedUser, countryId, 0, appStore, service, appContext);
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({

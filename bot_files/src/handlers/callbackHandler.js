@@ -113,6 +113,7 @@ const {
 const { fetchAndCacheSmmServices } = require("../services/smmCacheService");
 const {
   setSelectedReadyServer,
+  resolvePublicServerKey,
   sendReadyServersMenu,
   sendReadyTelegramMenu,
   sendReadyWhatsAppMenu,
@@ -2365,7 +2366,8 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data.startsWith("tg_ready:server:")) {
-          const providerKey = query.data.split(":")[2] || "all";
+          const rawServer = query.data.split(":")[2] || "all";
+          const providerKey = resolvePublicServerKey("tg", appStore, rawServer);
           setSelectedReadyServer(user.userId, "tg", providerKey);
           await sendReadyTelegramMenu(bot, chatId, user, 0, { messageId, appStore, providerKey });
           return true;
@@ -2444,21 +2446,16 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           return true;
         }
 
-        // Ready WhatsApp Numbers Flow
-        if (query.data === "service:whatsapp_ready") {
-          clearUserState(user.userId);
-          await sendReadyWhatsAppMenu(bot, chatId, user, 0, { messageId, appStore });
-          return true;
-        }
-
-        if (query.data === "wa_ready:servers") {
+        // Ready WhatsApp Numbers Flow (shows white-label Server Selection FIRST)
+        if (query.data === "service:whatsapp_ready" || query.data === "wa_ready:servers") {
           clearUserState(user.userId);
           await sendReadyServersMenu(bot, chatId, user, { messageId, appStore }, "wa");
           return true;
         }
 
         if (query.data.startsWith("wa_ready:server:")) {
-          const providerKey = query.data.split(":")[2] || "all";
+          const rawServer = query.data.split(":")[2] || "all";
+          const providerKey = resolvePublicServerKey("wa", appStore, rawServer);
           setSelectedReadyServer(user.userId, "wa", providerKey);
           await sendReadyWhatsAppMenu(bot, chatId, user, 0, { messageId, appStore, providerKey });
           return true;

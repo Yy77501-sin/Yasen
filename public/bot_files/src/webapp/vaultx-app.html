@@ -135,7 +135,7 @@
       ready: {
         service: "tg",
         servers: [],
-        server: "all",
+        server: "s1",
         countries: [],
         query: "",
         loading: false,
@@ -221,11 +221,12 @@
       state.ready.loading = true;
       render();
       try {
-        const [srvRes, ctrRes] = await Promise.all([
-          fetchJsonFast(`/webapp/ready/servers?service=${state.ready.service}`, 60000),
-          fetchJsonFast(`/webapp/ready/countries?service=${state.ready.service}&server=${encodeURIComponent(state.ready.server)}`, 30000)
-        ]);
+        const srvRes = await fetchJsonFast(`/webapp/ready/servers?service=${state.ready.service}`, 60000);
         state.ready.servers = Array.isArray(srvRes?.servers) ? srvRes.servers : [];
+        if (state.ready.servers.length && !state.ready.servers.some(s => String(s.id) === String(state.ready.server))) {
+          state.ready.server = String(state.ready.servers[0].id || "s1");
+        }
+        const ctrRes = await fetchJsonFast(`/webapp/ready/countries?service=${state.ready.service}&server=${encodeURIComponent(state.ready.server || "all")}`, 30000);
         state.ready.countries = Array.isArray(ctrRes?.countries) ? ctrRes.countries : [];
       } catch (_) {
         state.ready.countries = [];
@@ -447,7 +448,6 @@
 
     function readyView() {
       const isTg = state.ready.service === "tg";
-      const title = isTg ? `✈️ ${t.telegram_ready}` : `🟢 ${t.whatsapp_ready}`;
       const q = state.ready.query.trim().toLowerCase().replace(/^\+/, "");
       const filtered = (state.ready.countries || []).filter(c => {
         if (!q) return true;
@@ -457,12 +457,29 @@
           || String(c.code || "").toLowerCase().includes(q);
       });
 
-      const serverBtns = [
-        `<button data-ready-server="all" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start ${state.ready.server === 'all' ? 'bg-blue-600 border-blue-400 text-white' : 'bg-white/5 border-vxline'}">${t.allServers}</button>`,
-        ...(state.ready.servers || []).map((s, i) =>
-          `<button data-ready-server="${esc(s.key)}" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start ${state.ready.server === s.key ? 'bg-emerald-600 border-emerald-400 text-white' : 'bg-white/5 border-vxline'}">🟢 سيرفر ${i + 1} • ${esc(s.name)}</button>`
-        )
-      ].join("");
+      const balUsd = Number(state.user.balanceUsd || 0).toFixed(2);
+      const descHtml = isTg
+        ? `<div class="text-sm font-extrabold">شراء حسابات تيليجرام جاهزة.</div>
+           <div class="text-xs text-vxmuted leading-relaxed">
+             ضمان استلام الكود والتفعيل.<br>
+             حسابات عالية الجودة [No Spam].<br>
+             يمكنك الحصول على الرمز مرة أخرى.
+           </div>
+           <div class="text-xs font-bold pt-1">إجمالي رصيدك = <span class="text-blue-300 font-mono">${balUsd} USD</span></div>`
+        : `<div class="text-sm font-extrabold">شراء أرقام واتساب جاهزة.</div>
+           <div class="text-xs text-vxmuted leading-relaxed">
+             ضمان استلام الكود والتفعيل.<br>
+             أرقام عالية الجودة ومضمونة.<br>
+             استرجاع الرصيد تلقائياً عند عدم وصول الكود.
+           </div>
+           <div class="text-xs font-bold pt-1">إجمالي رصيدك = <span class="text-blue-300 font-mono">${balUsd} USD</span></div>`;
+
+      const serverBtns = (state.ready.servers || []).map((s, i) => {
+        const sid = String(s.id || `s${i + 1}`);
+        const label = String(s.name || `Server (${i + 1})`);
+        const active = String(state.ready.server) === sid;
+        return `<button data-ready-server="${esc(sid)}" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-extrabold text-center ${active ? 'bg-blue-600 border-blue-400 text-white shadow' : 'bg-white/5 border-vxline'}">${esc(label)}</button>`;
+      }).join("");
 
       const listHtml = state.ready.loading
         ? `<div class="py-8 flex flex-col items-center gap-2 text-xs text-vxmuted"><div class="loader"></div><span>${t.loading}</span></div>`
@@ -482,19 +499,16 @@
           : `<div class="py-6 text-center text-xs text-vxmuted">${t.noCountries}</div>`);
 
       return `<section class="mt-3 space-y-2.5">
-        <div class="glass rounded-2xl p-3 flex items-center justify-between">
-          <div class="font-extrabold text-sm">${title}</div>
-          <div class="flex gap-1.5">
-            <button data-action="ready-refresh" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">🔄 ${t.refresh}</button>
-            <button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button>
+        <div class="glass rounded-2xl p-3.5 space-y-3">
+          <div class="space-y-1 text-start">${descHtml}</div>
+          <div class="grid grid-cols-2 gap-2">${serverBtns || `<div class="col-span-2 text-center text-xs text-vxmuted py-2">${t.noCountries}</div>`}</div>
+          <button data-action="go-dashboard" class="btn-active w-full px-3 py-2 rounded-xl border border-vxline bg-white/5 text-xs font-bold">رجوع .</button>
+        </div>
+        <div class="glass rounded-2xl p-3 space-y-2">
+          <div class="flex items-center gap-2">
+            <input id="readySearch" value="${esc(state.ready.query)}" class="flex-1 rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.searchCountry}">
+            <button data-action="ready-refresh" class="shrink-0 text-xs px-3 py-2 rounded-xl border border-vxline bg-white/5">🔄</button>
           </div>
-        </div>
-        <div class="glass rounded-2xl p-3 space-y-2">
-          <div class="text-xs text-vxmuted font-bold">🖥 ${t.selectServer}</div>
-          <div class="space-y-1.5">${serverBtns}</div>
-        </div>
-        <div class="glass rounded-2xl p-3 space-y-2">
-          <input id="readySearch" value="${esc(state.ready.query)}" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.searchCountry}">
           ${listHtml}
         </div>
       </section>`;
@@ -682,9 +696,9 @@
     }
 
     function bind() {
-      document.querySelectorAll('[data-open-ready]').forEach(b => b.onclick = () => openReady(b.dataset.openReady, "all"));
+      document.querySelectorAll('[data-open-ready]').forEach(b => b.onclick = () => openReady(b.dataset.openReady, "s1"));
       document.querySelectorAll('[data-ready-server]').forEach(b => b.onclick = () => {
-        state.ready.server = b.dataset.readyServer || "all";
+        state.ready.server = b.dataset.readyServer || "s1";
         refreshReadyCountries(false);
       });
       document.querySelectorAll('[data-ready-buy]').forEach(b => b.onclick = () => buyReadyNumber(b.dataset.readyBuy));

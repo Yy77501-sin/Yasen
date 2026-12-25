@@ -162,15 +162,31 @@ function getReadyProvidersMeta(serviceCode = "tg", appStore = null) {
       provObj = getSmsProvider(provKey) || {};
     }
     const isStorm = stormService.isStormProvider(provObj);
-    const label = String(provObj?.name || (isStorm ? `سيرفر ستورم (${idx + 1})` : `السيرفر (${idx + 1})`)).trim();
+    const num = idx + 1;
     return {
       key: provKey,
-      name: label,
+      publicId: `s${num}`,
+      name: `Server (${num})`,
       isStorm,
       currency: String(provObj?.currency || "USD").trim().toUpperCase(),
       waitMinutes: isStorm && serviceCode === "wa" ? 25 : 20,
     };
   });
+}
+
+function resolvePublicServerKey(serviceCode = "tg", appStore = null, serverIdOrKey = "all") {
+  const raw = String(serverIdOrKey || "all").trim();
+  if (!raw || raw === "all") return "all";
+  const match = raw.match(/^s(\d+)$/i);
+  if (match) {
+    const idx = parseInt(match[1], 10) - 1;
+    const candidates = getReadyProviderCandidates(serviceCode, appStore);
+    if (idx >= 0 && idx < candidates.length) {
+      return candidates[idx];
+    }
+  }
+  const candidates = getReadyProviderCandidates(serviceCode, appStore);
+  return candidates.includes(raw) ? raw : "all";
 }
 
 function getReadyProviderCandidates(serviceCode = "tg", appStore = null) {
@@ -489,40 +505,51 @@ async function sendReadyServersMenu(bot, chatId, user, options = {}, serviceCode
 
   const providers = getReadyProvidersMeta(meta.code, options.appStore || null);
   const RLM = "\u200F";
-  const textLines = [
-    `${RLM}💠  <b>${meta.bannerAr}</b>  💠`,
-    `${RLM}• ⚡ <b>${meta.titleAr}</b> ⚡ •`,
-    `━━━━━━━━━━━━━━━━━━━━`,
-    `${RLM}🖥 <b>اختر السيرفر المطلوب لعرض الدول والأسعار:</b>`,
-    providers.length
-      ? `${RLM}🟢 عدد السيرفرات المتوفرة والنشطة الآن: <code>${providers.length}</code>`
-      : `${RLM}⚠️ لا توجد سيرفرات مفعّلة حالياً في هذا القسم.`,
-    ...(providers.map((p, i) => `${RLM}${i + 1}. <b>${escapeHtml(p.name)}</b> — <i>${p.isStorm && meta.code === "tg" ? "تسليم فوري" : `مهلة الكود: ${p.waitMinutes} د`}</i>`)),
-    `━━━━━━━━━━━━━━━━━━━━`,
-    `${RLM}👇 <b>اضغط على السيرفر الذي يناسبك:</b>`,
-  ];
+  const displayBal = formatUserBalance(user);
+  const isWa = meta.code === "wa";
+
+  const textLines = isWa
+    ? [
+        `${RLM}<b>شراء أرقام واتساب جاهزة.</b>`,
+        ``,
+        `${RLM}ضمان استلام الكود والتفعيل.`,
+        `${RLM}أرقام عالية الجودة ومضمونة.`,
+        `${RLM}استرجاع الرصيد تلقائياً عند عدم وصول الكود.`,
+        ``,
+        `${RLM}إجمالي رصيدك = <code>${escapeHtml(displayBal)}</code>`,
+      ]
+    : [
+        `${RLM}<b>شراء حسابات تيليجرام جاهزة.</b>`,
+        ``,
+        `${RLM}ضمان استلام الكود والتفعيل.`,
+        `${RLM}حسابات عالية الجودة [No Spam].`,
+        `${RLM}يمكنك الحصول على الرمز مرة أخرى.`,
+        ``,
+        `${RLM}إجمالي رصيدك = <code>${escapeHtml(displayBal)}</code>`,
+      ];
 
   const rows = [];
   if (providers.length > 0) {
-    rows.push([
-      {
-        text: `⚡ الكل (أرخص سعر تلقائياً)`,
-        callback_data: `${meta.prefix}:server:all`,
-        style: "primary",
-      },
-    ]);
-    for (let i = 0; i < providers.length; i += 1) {
-      const p = providers[i];
-      rows.push([
-        {
-          text: `🟢 سيرفر ${i + 1} • ${p.name}`,
-          callback_data: `${meta.prefix}:server:${p.key}`,
-          style: "success",
-        },
-      ]);
+    for (let i = 0; i < providers.length; i += 2) {
+      const row = [];
+      const p1 = providers[i];
+      row.push({
+        text: p1.name,
+        callback_data: `${meta.prefix}:server:${p1.publicId}`,
+      });
+      if (i + 1 < providers.length) {
+        const p2 = providers[i + 1];
+        row.push({
+          text: p2.name,
+          callback_data: `${meta.prefix}:server:${p2.publicId}`,
+        });
+      }
+      rows.push(row);
     }
+  } else {
+    textLines.push(``, `${RLM}⚠️ لا توجد سيرفرات متوفرة حالياً.`);
   }
-  rows.push([{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }]);
+  rows.push([{ text: "رجوع .", callback_data: "menu:main" }]);
 
   const reply_markup = { inline_keyboard: rows };
   const text = textLines.join("\n");
@@ -1688,6 +1715,7 @@ module.exports = {
   setSelectedReadyServer,
   getSelectedReadyServer,
   getReadyProvidersMeta,
+  resolvePublicServerKey,
   getReadyCountries,
   getReadyTelegramCountries,
   sendReadyServersMenu,
