@@ -63,6 +63,24 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
   const cfg = loadBotTopupConfig();
   const key = String(methodKey || "").toLowerCase();
   const base = cfg[key] || null;
+  if (key === "kuraimi_pos" || key === "kuraimi") {
+    const posNumber = String(process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim();
+    const posName = String(process.env.KURAIMI_POS_NAME || process.env.KURAIMI_ACCOUNT_NAME || "").trim();
+    const jeebRuntime = appStore && typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings() : {};
+    const yerPerUsd = Math.max(1, Number(process.env.KURAIMI_YER_PER_USD || jeebRuntime.yerPerUsd || JEEB_YER_PER_USD || YER_PER_USD || 535));
+    const minLocal = Math.max(1, Number(jeebRuntime.minYer || JEEB_MIN_YER || 200));
+    return {
+      title_ar: "نقطة مشتريات كريمي",
+      title_en: "Kuraimi POS",
+      account_id: posNumber,
+      account_name: posName,
+      local_currency: "YER",
+      yer_per_usd: yerPerUsd,
+      min_local: minLocal,
+      local_per_rub: Number((yerPerUsd / RUB_PER_USD).toFixed(4)),
+      verification_channel: "sms",
+    };
+  }
   if (key !== "jeeb") {
     return base;
   }
@@ -123,7 +141,7 @@ function localToRub(methodKey, amountLocal, options = {}) {
     return Number((amount * rubPerUsd).toFixed(2));
   }
 
-  if (method === "jeeb") {
+  if (method === "jeeb" || method === "kuraimi_pos") {
     const srcCurr = String(options.currency || "YER").trim().toUpperCase();
     const yerPerUsd = Math.max(1, Number(cfg.yer_per_usd || YER_PER_USD || 535));
     let usdAmount = 0;
@@ -682,22 +700,35 @@ async function sendKuraimiPosMenu(bot, chatId, options = {}) {
         "2️⃣ Tap <b>«✅ I Paid — Submit Receipt»</b> below to submit the amount and reference.",
       ];
 
+  const webAppUrl = buildPublicUrl("/webapp/recharge", {
+    method: "kuraimi_pos",
+    lang,
+    user_id: Number(options.userId || 0),
+    v: String(process.env.WEBAPP_VERSION || "2026-04-29-1"),
+  });
+  const rows = [];
+  if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
+    rows.push([
+      {
+        text: isAr ? "🌐 تحقق من الدفع عبر التطبيق المصغر" : "🌐 Verify Payment in Mini App",
+        web_app: { url: webAppUrl },
+        style: "primary",
+      },
+    ]);
+  }
+  rows.push([
+    {
+      text: isAr ? "🔍 تحقق من الدفع" : "🔍 Verify Payment",
+      callback_data: "topup:kuraimi_pos:submit",
+    },
+  ]);
+  rows.push([{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]);
+
   return sendOrEditMessage(
     bot,
     chatId,
     lines.join("\n"),
-    {
-      inline_keyboard: [
-        [
-          {
-            text: isAr ? "✅ تم الدفع — إرسال بيانات السداد" : "✅ I Paid — Submit Receipt",
-            callback_data: "topup:kuraimi_pos:submit",
-            style: "success",
-          },
-        ],
-        [{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }],
-      ],
-    },
+    { inline_keyboard: rows },
     options.messageId,
     "sendKuraimiPosMenu"
   );

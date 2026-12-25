@@ -118,7 +118,7 @@
       submitTransfer: isAr ? "إرسال التحويل" : "Send Transfer",
       txid: isAr ? "رقم العملية" : "Transaction ID",
       amount: isAr ? "المبلغ" : "Amount",
-      payConfirm: isAr ? "تأكيد الدفع للشحن التلقائي" : "Confirm Auto Top-up",
+      payConfirm: isAr ? "تحقق من الدفع" : "Verify Payment",
       converter: isAr ? "الرصيد المتوقع" : "Expected Credit",
       copy: isAr ? "نسخ" : "Copy",
       copied: isAr ? "تم النسخ ✅" : "Copied ✅",
@@ -574,15 +574,16 @@
     }
 
     function payments() {
+      const hasKuraimiTab = BOOT.methods.some(x => x.key === 'kuraimi_pos');
       const tabs = BOOT.methods.map(m =>
-        `<button data-method="${m.key}" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start ${m.key === state.selectedMethod ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${m.key === 'jeeb' ? '📲 ' : '💸 '}${esc(isAr ? m.title_ar : m.title_en)}</button>`
+        `<button data-method="${m.key}" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start ${m.key === state.selectedMethod ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${m.key === 'jeeb' ? '📲 ' : m.key === 'kuraimi_pos' ? '🏪 ' : '💸 '}${esc(isAr ? m.title_ar : m.title_en)}</button>`
       ).join('');
       const m = BOOT.methods.find(x => x.key === state.selectedMethod) || BOOT.methods[0];
-      const isJeeb = m?.key === 'jeeb';
+      const isJeeb = m?.key === 'jeeb' || m?.key === 'kuraimi_pos';
       const rate = state.selectedMethod === 'binance' ? `1 USD = ${m?.rub_per_unit || 85} RUB` : (isJeeb ? `$1.00 = ${m?.yer_per_usd || 535} YER` : `1 RUB = ${m?.local_per_rub || 0} ${m?.local_currency || ''}`);
       const accNameRow = m?.account_name ? `<div class="text-xs text-vxmuted mt-2">${isAr ? 'اسم المستلم' : 'Recipient'}: <span class="text-[#eaf2ff] font-bold">${esc(m.account_name)}</span></div>` : '';
       const minRow = m?.min_local ? `<div class="text-[11px] text-vxmuted mt-1">${isAr ? 'الحد الأدنى' : 'Minimum'}: ${m.min_local} ${m.local_currency || ''}</div>` : '';
-      const refLabel = isJeeb ? (isAr ? 'رقم جوالك المرسل أو الرقم البديل' : 'Sender Phone / Alternative Number') : t.txid;
+      const refLabel = isJeeb ? (isAr ? 'رقم حسابك أو الرقم البديل' : 'Your Account / Alternative Number') : t.txid;
       const refPlaceholder = isJeeb ? (isAr ? 'هنا رقم حسابك أو الرقم البديل' : 'Your account or alternative number here') : 'TX123...';
       return `<section class="mt-3 space-y-2.5">
         <div class="glass rounded-2xl p-3 flex justify-between items-center">
@@ -591,7 +592,7 @@
         </div>
         <div class="glass rounded-2xl p-3 space-y-1.5">
           ${tabs}
-          <button data-bot-method="kuraimi_pos" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start bg-white/5 border-vxline">🏪 ${isAr ? "نقطة مشتريات كريمي" : "Kuraimi POS"}</button>
+          ${hasKuraimiTab ? '' : `<button data-bot-method="kuraimi_pos" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start bg-white/5 border-vxline">🏪 ${isAr ? "نقطة مشتريات كريمي" : "Kuraimi POS"}</button>`}
           <button data-bot-method="stars" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start bg-white/5 border-vxline">⭐ ${isAr ? "نجوم تيليجرام" : "Telegram Stars"}</button>
           <button data-bot-method="crypto" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-bold text-start bg-white/5 border-vxline">🪙 ${isAr ? "الشحن عبر العملات الرقمية" : "Pay with Crypto"}</button>
         </div>
@@ -823,20 +824,33 @@
         const tx = normDigits(document.getElementById('payTx')?.value || '').trim();
         const n = Number(amount);
         if (!Number.isFinite(n) || n <= 0 || !tx || tx.length < 4) {
-          toast(state.selectedMethod === 'jeeb' ? (isAr ? 'أدخل المبلغ ورقم جوالك المرسل (أو البديل) بشكل صحيح' : 'Check amount and sender phone/alt') : (isAr ? 'أدخل المبلغ ورقم العملية بشكل صحيح' : 'Check amount and Transaction ID'), false);
+          const invalidMsg = (state.selectedMethod === 'jeeb' || state.selectedMethod === 'kuraimi_pos')
+            ? (isAr ? 'أدخل المبلغ وهنا رقم حسابك أو الرقم البديل بشكل صحيح' : 'Check amount and account/alt number')
+            : (isAr ? 'أدخل المبلغ ورقم العملية بشكل صحيح' : 'Check amount and Transaction ID');
+          toast(invalidMsg, false);
+          if (tg?.showAlert) tg.showAlert(invalidMsg);
           return;
         }
         sp.disabled = true; sp.innerHTML = `<div class="loader"></div>`;
         try {
           const res = await submitGateway(state.selectedMethod, n, tx);
-          if (!res?.ok) { toast(res?.message || (isAr ? 'تعذر معالجة الطلب' : 'Payment failed'), false); sp.disabled = false; sp.textContent = t.payConfirm; return; }
+          if (!res?.ok || !res?.matched) {
+            const errMsg = res?.message || (isAr ? 'لا توجد عملية مطابقة للشحن الخاص بك.' : 'No matching payment found.');
+            toast(errMsg, false);
+            if (tg?.showAlert) tg.showAlert(errMsg);
+            sp.disabled = false; sp.textContent = t.payConfirm;
+            return;
+          }
           await Promise.all([refreshProfile(), loadOps()]);
-          toast(res.message || (isAr ? '✅ تم إرسال بيانات الدفع' : 'Payment submitted'), true);
-          if (tg?.showAlert) tg.showAlert(res.message || (isAr ? '✅ تم إرسال بيانات الدفع' : 'Payment submitted'));
+          const okMsg = res.message || (isAr ? 'تم تلقي إشعار الدفع ✅ تم شحن حسابك.' : 'Payment verified ✅');
+          toast(okMsg, true);
+          if (tg?.showAlert) tg.showAlert(okMsg);
           sp.disabled = false; sp.textContent = t.payConfirm;
-          if (tg?.close) setTimeout(() => tg.close(), 1100);
+          if (tg?.close) setTimeout(() => tg.close(), 1400);
         } catch (_) {
-          toast(isAr ? 'حدث خطأ أثناء الإرسال' : 'Submission error', false);
+          const errMsg = isAr ? 'حدث خطأ أثناء التحقق من الدفع' : 'Verification error';
+          toast(errMsg, false);
+          if (tg?.showAlert) tg.showAlert(errMsg);
           sp.disabled = false; sp.textContent = t.payConfirm;
         }
       };

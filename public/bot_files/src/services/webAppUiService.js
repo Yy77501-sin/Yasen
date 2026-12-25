@@ -67,7 +67,7 @@ function renderVaultXWebAppPage(req, res, appStore) {
   const userId = Number(req?.query?.user_id || 0);
   const user = appStore.findUserById(userId) || null;
 
-  const paymentMethods = ["jeeb", "binance"]
+  const paymentMethods = ["jeeb", "kuraimi_pos", "binance"]
     .map((key) => {
       const cfg = getGatewayMethodConfig(key, appStore) || {};
       const acc = String(cfg.account_id || "").trim();

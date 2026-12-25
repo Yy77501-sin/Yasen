@@ -1776,17 +1776,12 @@ async function handleTextMessage(bot, msg, appStore) {
         source: "chat_jeeb",
       });
 
-      if (!res.ok) {
-        let errText = lang === "ar" ? "❌ تعذر تسجيل الطلب." : "❌ Could not process payment.";
+      if (!res.ok || !res.matched) {
+        let errText = lang === "ar" ? "❌ لا توجد عملية مطابقة للشحن الخاص بك." : "❌ No matching payment found.";
         if (res.error === "invalid_input") {
           errText = lang === "ar"
             ? "❌ تأكد من كتابة رقم حسابك أو الرقم البديل والمبلغ بشكل صحيح."
-            : "❌ Invalid phone/alt number or amount.";
-        } else if (res.error === "already_pending" || res.error === "user_has_active_pending") {
-          clearUserState(msg.from.id);
-          errText = lang === "ar"
-            ? "⏳ لديك طلب شحن قيد انتظار إشعار محفظة جيب بالفعل. سيتم شحنه تلقائياً فور مطابقة الإشعار."
-            : "⏳ You already have a pending transfer awaiting confirmation.";
+            : "❌ Invalid account/alt number or amount.";
         } else if (res.error === "rate_limited") {
           clearUserState(msg.from.id);
           errText = lang === "ar"
@@ -1802,29 +1797,6 @@ async function handleTextMessage(bot, msg, appStore) {
       }
 
       clearUserState(msg.from.id);
-      if (!res.instant) {
-        await safeTelegramCall("jeeb.pendingAck", () =>
-          bot.sendMessage(
-            msg.chat.id,
-            lang === "ar"
-              ? [
-                  "⏳ <b>تم استلام بيانات التحويل بنجاح!</b>",
-                  `📱 رقم الجوال / البديل: <code>${escapeHtml(res.senderPhone || txId)}</code>`,
-                  `💵 المبلغ: <code>${amountLocal} YER</code>`,
-                  "",
-                  "✅ سيتم إضافة الرصيد لحسابك <b>تلقائياً</b> فور وصول إشعار التحويل من محفظة جيب (بدون انتظار موافقة).",
-                ].join("\n")
-              : [
-                  "⏳ <b>Transfer Details Received!</b>",
-                  `📱 Sender Phone / Alt: <code>${escapeHtml(res.senderPhone || txId)}</code>`,
-                  `💵 Amount: <code>${amountLocal} YER</code>`,
-                  "",
-                  "✅ Balance will be credited <b>automatically</b> as soon as the Jaib notification arrives.",
-                ].join("\n"),
-            { parse_mode: "HTML" }
-          )
-        );
-      }
       return;
     }
 
@@ -1868,7 +1840,7 @@ async function handleTextMessage(bot, msg, appStore) {
         return;
       }
 
-      const cfg = getGatewayMethodConfig("jeeb", appStore);
+      const cfg = getGatewayMethodConfig("kuraimi_pos", appStore);
       const minYer = Number(cfg?.min_local || 200);
       if (amountLocal < minYer) {
         await safeTelegramCall("kuraimi.minYer", () =>
@@ -1881,53 +1853,24 @@ async function handleTextMessage(bot, msg, appStore) {
         return;
       }
 
-      const yerPerUsd = Math.max(1, Number(process.env.KURAIMI_YER_PER_USD || cfg?.yer_per_usd || 535));
-      const amountRub = Number(((amountLocal / yerPerUsd) * Math.max(1, RUB_PER_USD)).toFixed(2));
-      const tx = appStore.addTransaction({
-        type: "topup_kuraimi_pending",
+      const res = await submitGatewayTopupRequest(bot, appStore, {
         userId: msg.from.id,
-        amount: amountRub,
+        method: "kuraimi_pos",
+        txId: refText,
         amountLocal,
-        reference: refText,
-        serviceKey: "balance_topup",
-        status: "pending",
+        source: "chat_kuraimi_pos",
       });
-      clearUserState(msg.from.id);
 
-      await safeTelegramCall("kuraimi.userAck", () =>
-        bot.sendMessage(
-          msg.chat.id,
-          lang === "ar"
-            ? "✅ <b>تم استلام بيانات السداد عبر نقطة مشتريات كريمي!</b>\nسيتم مراجعتها وإضافة الرصيد لحسابك فوراً."
-            : "✅ <b>Kuraimi POS payment details received!</b>\nYour balance will be credited shortly.",
-          { parse_mode: "HTML" }
-        )
-      );
-
-      if (ADMIN_ID) {
-        await safeTelegramCall("kuraimi.adminNotify", () =>
-          bot.sendMessage(
-            ADMIN_ID,
-            [
-              "🏪 <b>طلب شحن جديد — نقطة مشتريات كريمي</b>",
-              `👤 العميل: <code>${msg.from.id}</code> (${escapeHtml(msg.from.first_name || msg.from.username || "-")})`,
-              `💵 المبلغ: <code>${amountLocal} YER</code>`,
-              `🧾 المرجع / البيانات: <code>${escapeHtml(rawInput)}</code>`,
-            ].join("\n"),
-            {
-              parse_mode: "HTML",
-              reply_markup: {
-                inline_keyboard: [
-                  [
-                    { text: "✅ اعتماد وشحن الرصيد", callback_data: `admin:kuraimi_approve:${tx.id}`, style: "success" },
-                    { text: "❌ رفض", callback_data: `admin:kuraimi_reject:${tx.id}`, style: "danger" },
-                  ],
-                ],
-              },
-            }
-          )
-        );
+      if (!res.ok || !res.matched) {
+        const errText = res.error === "rate_limited"
+          ? (lang === "ar" ? "⏳ تم تجاوز الحد المسموح لمحاولات التحقق. يرجى المحاولة بعد 20 دقيقة." : "⏳ Rate limited.")
+          : (lang === "ar" ? "❌ لا توجد عملية مطابقة للشحن الخاص بك." : "❌ No matching payment found.");
+        if (res.error === "rate_limited") clearUserState(msg.from.id);
+        await safeTelegramCall("kuraimi.noMatch", () => bot.sendMessage(msg.chat.id, errText, { parse_mode: "HTML" }));
+        return;
       }
+
+      clearUserState(msg.from.id);
       return;
     }
 

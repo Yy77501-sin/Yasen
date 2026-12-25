@@ -91,8 +91,10 @@ function validateTelegramWebAppInitData(initDataRaw, botToken = BOT_TOKEN) {
 
 function normalizeMethod(method) {
   const v = String(method || "").trim().toLowerCase();
-  if (["binance", "jeeb", "jaib", "vodafone"].includes(v)) {
-    return v === "jaib" ? "jeeb" : v;
+  if (["binance", "jeeb", "jaib", "vodafone", "kuraimi_pos", "kuraimi", "hasib"].includes(v)) {
+    if (v === "jaib") return "jeeb";
+    if (v === "kuraimi" || v === "hasib") return "kuraimi_pos";
+    return v;
   }
   return "";
 }
@@ -299,6 +301,16 @@ function detectMethodFromSms(payload) {
 
   if (hay.includes("vodafone") || hay.includes("فودافون")) return "vodafone";
   if (
+    hay.includes("كريمي") ||
+    hay.includes("kuraimi") ||
+    hay.includes("حاسب") ||
+    hay.includes("hasib") ||
+    hay.includes("نقطة مشتريات") ||
+    hay.includes("امتياز")
+  ) {
+    return "kuraimi_pos";
+  }
+  if (
     hay.includes("جيب") ||
     hay.includes("jeeb") ||
     hay.includes("jaib") ||
@@ -353,15 +365,16 @@ function parseGatewaySmsPayload(payload = {}) {
   const hasSenderPhone = Boolean(senderPhoneNormalized);
 
   const amountLocal = explicitAmount > 0 ? explicitAmount : extractAmount(combinedText);
+  const isPhoneAmountMethod = method === "jeeb" || method === "kuraimi_pos";
   const defaultCurr = method === "vodafone" ? "EGP" : method === "binance" ? "USD" : "YER";
   const currency = payload?.currency
     ? String(payload.currency).trim().toUpperCase()
     : detectCurrencyFromText(combinedText, defaultCurr);
 
-  const isJeebReady = method === "jeeb" ? (amountLocal > 0 && hasSenderPhone) : amountLocal > 0;
+  const isMethodReady = isPhoneAmountMethod ? (amountLocal > 0 && (hasSenderPhone || hasTxId)) : amountLocal > 0;
 
   return {
-    ok: Boolean(method && isJeebReady),
+    ok: Boolean(method && isMethodReady),
     hasTxId,
     hasSenderPhone,
     ignored: false,
@@ -369,7 +382,7 @@ function parseGatewaySmsPayload(payload = {}) {
       ? "unknown_method"
       : amountLocal <= 0
         ? "missing_amount"
-        : (method === "jeeb" && !hasSenderPhone)
+        : (isPhoneAmountMethod && !hasSenderPhone && !hasTxId)
           ? "missing_sender_phone"
           : "",
     method,
@@ -615,7 +628,7 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
   // For unique-txId methods (binance/vodafone), block global txId reuse.
   // For Jaib ('jeeb'), customers identify via Sender Phone/Alt Number, so repeat deposits are allowed
   // while replay is blocked at the individual MacroDroid receipt record ('claimed = true') + pendingTx status.
-  if (method !== "jeeb" && isGatewayTxAlreadyPaid(appStore, method, pendingTx.gatewayTxId)) {
+  if (method !== "jeeb" && method !== "kuraimi_pos" && isGatewayTxAlreadyPaid(appStore, method, pendingTx.gatewayTxId)) {
     appStore.updateTransactionById(pendingTx.id, {
       status: "duplicate_blocked",
     });
@@ -637,7 +650,7 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
   const verifiedAmountLocal = Number(overrides.amountLocal || 0) > 0
     ? Number(overrides.amountLocal)
     : Number(pendingTx.gatewayAmountLocal || 0);
-  const currency = String(overrides.currency || pendingTx.gatewayCurrency || (method === "jeeb" ? "YER" : method === "binance" ? "USD" : "EGP")).toUpperCase();
+  const currency = String(overrides.currency || pendingTx.gatewayCurrency || ((method === "jeeb" || method === "kuraimi_pos") ? "YER" : method === "binance" ? "USD" : "EGP")).toUpperCase();
   const computedRub = localToRub(method, verifiedAmountLocal, { currency, appStore });
   const amountRub = Number(computedRub || pendingTx.amount || 0);
 
@@ -677,7 +690,11 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
     gatewayTxId: pendingTx.gatewayTxId,
     gatewayCurrency: currency,
     serviceKey: "balance_topup",
-    method: method === "jeeb" ? "محفظة جيب (تلقائي)" : `${method.toUpperCase()} Gateway`,
+    method: method === "jeeb"
+      ? "محفظة جيب (تلقائي)"
+      : method === "kuraimi_pos"
+        ? "نقطة مشتريات كريمي (تلقائي)"
+        : `${method.toUpperCase()} Gateway`,
     status: "completed",
     verifySource: source,
   });
@@ -691,35 +708,43 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
   const dispCur = getUserDisplayCurrency(targetUser);
   const addedFormatted = formatUsdInCurrency(usdAdded, dispCur);
   const totalFormatted = formatUserBalance(targetUser);
-  const methodTitle = method === "jeeb" ? (lang === "ar" ? "محفظة جيب (Jaib)" : "Jaib Wallet") : method.toUpperCase();
+  const methodTitle = method === "jeeb"
+    ? (lang === "ar" ? "محفظة جيب (Jaib)" : "Jaib Wallet")
+    : method === "kuraimi_pos"
+      ? (lang === "ar" ? "نقطة مشتريات كريمي" : "Kuraimi POS")
+      : method === "binance"
+        ? "Binance Pay"
+        : method.toUpperCase();
 
-  const refLabelAr = method === "jeeb" ? "رقم الجوال / البديل" : "رقم العملية";
-  const refLabelEn = method === "jeeb" ? "Sender Phone / Alt" : "Transaction ID";
+  const currLabelAr = currency === "YER" ? "ريال" : currency === "SAR" ? "ريال سعودي" : currency === "EGP" ? "جنيه" : currency === "USD" ? "دولار" : currency;
+  const refLabelAr = (method === "jeeb" || method === "kuraimi_pos") ? "رقم الجوال / البديل" : "رقم العملية";
+  const refLabelEn = (method === "jeeb" || method === "kuraimi_pos") ? "Sender Phone / Alt" : "Transaction ID";
+
+  const isUsdLike = currency === "USD" || currency === "USDT";
+  const creditLineAr = isUsdLike
+    ? `تم شحن حسابك بمبلغ <b>$${usdAdded.toFixed(2)} دولار</b> (الدفعة المستلمة: ${verifiedAmountLocal} ${escapeHtml(currency)}).`
+    : `تم شحن حسابك بـ <b>${verifiedAmountLocal} ${escapeHtml(currLabelAr)}</b> تساوي <b>$${usdAdded.toFixed(2)} دولار</b>.`;
+
+  const userMsgAr = [
+    "✅ <b>تم تلقي إشعار الدفع</b>",
+    creditLineAr,
+    "━━━━━━━━━━━━━━━━━━━",
+    `💳 <b>الوسيلة:</b> ${escapeHtml(methodTitle)}`,
+    `📱 <b>${refLabelAr}:</b> <code>${escapeHtml(pendingTx.gatewayTxId)}</code>`,
+    `🏦 <b>رصيدك الحالي:</b> <b>${escapeHtml(totalFormatted)}</b>`,
+  ].join("\n");
+
+  const userMsgEn = [
+    "✅ <b>Payment Notification Received</b>",
+    `Your account has been credited with <b>${verifiedAmountLocal} ${escapeHtml(currency)}</b> (equals <b>$${usdAdded.toFixed(2)} USD</b>).`,
+    "━━━━━━━━━━━━━━━━━━━",
+    `💳 <b>Method:</b> ${escapeHtml(methodTitle)}`,
+    `📱 <b>${refLabelEn}:</b> <code>${escapeHtml(pendingTx.gatewayTxId)}</code>`,
+    `🏦 <b>Current Balance:</b> <b>${escapeHtml(totalFormatted)}</b>`,
+  ].join("\n");
 
   await safeTelegramCall("finalizeGatewayTopup.notifyUser", () =>
-    bot.sendMessage(
-      userId,
-      lang === "ar"
-        ? [
-            "✅ <b>تم تأكيد الدفع التلقائي وإضافة الرصيد!</b>",
-            "━━━━━━━━━━━━━━━━━━━",
-            `💳 <b>الوسيلة:</b> ${escapeHtml(methodTitle)}`,
-            `📱 <b>${refLabelAr}:</b> <code>${escapeHtml(pendingTx.gatewayTxId)}</code>`,
-            `💵 <b>المبلغ المستلم:</b> <code>${verifiedAmountLocal} ${escapeHtml(currency)}</code>`,
-            `💰 <b>المضاف لرصيدك:</b> <b>${escapeHtml(addedFormatted)}</b> (<code>$${usdAdded.toFixed(2)}</code>)`,
-            `🏦 <b>رصيدك الحالي:</b> <b>${escapeHtml(totalFormatted)}</b>`,
-          ].join("\n")
-        : [
-            "✅ <b>Automatic Payment Confirmed!</b>",
-            "━━━━━━━━━━━━━━━━━━━",
-            `💳 <b>Method:</b> ${escapeHtml(methodTitle)}`,
-            `📱 <b>${refLabelEn}:</b> <code>${escapeHtml(pendingTx.gatewayTxId)}</code>`,
-            `💵 <b>Received:</b> <code>${verifiedAmountLocal} ${escapeHtml(currency)}</code>`,
-            `💰 <b>Credited:</b> <b>${escapeHtml(addedFormatted)}</b> (<code>$${usdAdded.toFixed(2)}</code>)`,
-            `🏦 <b>Current Balance:</b> <b>${escapeHtml(totalFormatted)}</b>`,
-          ].join("\n"),
-      { parse_mode: "HTML" }
-    )
+    bot.sendMessage(userId, lang === "ar" ? userMsgAr : userMsgEn, { parse_mode: "HTML" })
   );
 
   if (ADMIN_ID && Number(ADMIN_ID) !== userId) {
@@ -727,7 +752,7 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
       bot.sendMessage(
         ADMIN_ID,
         [
-          "✅ <b>تم شحن عميل تلقائياً (دفع فوري بدون تدخل)</b>",
+          "✅ <b>تم شحن عميل تلقائياً (دفع فوري)</b>",
           `👤 العميل: <code>${userId}</code> (${escapeHtml(targetUser.firstName || targetUser.username || "-")})`,
           `💳 الوسيلة: ${escapeHtml(methodTitle)} (${escapeHtml(source)})`,
           `📱 ${refLabelAr}: <code>${escapeHtml(pendingTx.gatewayTxId)}</code>`,
@@ -738,8 +763,13 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
     );
   }
 
-  await notifyTopupChannel(bot, userId, amountRub, lang, method === "jeeb" ? "محفظة جيب (Jaib)" : `${method.toUpperCase()} Gateway`);
-  return { userId, amountRub, usdAdded, amountLocal: verifiedAmountLocal, currency, method, newBalanceUsd: Number((Number(targetUser.balance || 0) / Math.max(1, RUB_PER_USD)).toFixed(2)) };
+  await notifyTopupChannel(bot, userId, amountRub, lang, methodTitle);
+  const summaryMessage = lang === "ar"
+    ? (isUsdLike
+      ? `تم تلقي إشعار الدفع ✅ تم شحن حسابك بمبلغ $${usdAdded.toFixed(2)} دولار (الدفعة المستلمة: ${verifiedAmountLocal} ${currency}).`
+      : `تم تلقي إشعار الدفع ✅ تم شحن حسابك بـ ${verifiedAmountLocal} ${currLabelAr} تساوي $${usdAdded.toFixed(2)} دولار.`)
+    : `Payment verified ✅ Credited ${verifiedAmountLocal} ${currency} ($${usdAdded.toFixed(2)} USD).`;
+  return { userId, amountRub, usdAdded, amountLocal: verifiedAmountLocal, currency, method, message: summaryMessage, newBalanceUsd: Number((Number(targetUser.balance || 0) / Math.max(1, RUB_PER_USD)).toFixed(2)) };
 }
 
 async function processSmsWebhook(bot, appStore, payload) {
@@ -765,7 +795,7 @@ async function processSmsWebhook(bot, appStore, payload) {
     };
   }
 
-  if (parsed.hasTxId && parsed.method !== "jeeb" && isGatewayTxAlreadyPaid(appStore, parsed.method, parsed.normalizedTxId)) {
+  if (parsed.hasTxId && parsed.method !== "jeeb" && parsed.method !== "kuraimi_pos" && isGatewayTxAlreadyPaid(appStore, parsed.method, parsed.normalizedTxId)) {
     return { ok: true, duplicate: true, matched: false, txId: parsed.txId };
   }
 
@@ -874,156 +904,103 @@ async function processSmsWebhook(bot, appStore, payload) {
 async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, amountLocal = 0, source = "chat" }) {
   const normMethod = normalizeMethod(method);
   const cleanTx = String(txId || "").trim();
-  const isJeeb = normMethod === "jeeb";
-  const normTx = isJeeb ? normalizePhoneOrAlt(cleanTx) : normalizeTxId(cleanTx);
+  const isPhoneAmountMethod = normMethod === "jeeb" || normMethod === "kuraimi_pos";
+  const normTx = isPhoneAmountMethod ? normalizePhoneOrAlt(cleanTx) : normalizeTxId(cleanTx);
   const parsedAmount = Number(amountLocal || 0);
 
   if (isGatewayUserRateLimited(userId)) {
-    return { ok: false, error: "rate_limited" };
+    return { ok: false, matched: false, error: "rate_limited", message: "تم تجاوز الحد المسموح لمحاولات التحقق، حاول بعد 20 دقيقة." };
   }
 
-  if (!normMethod || !normTx || normTx.length < 4 || /^(.)\1+$/.test(normTx) || (isJeeb && (!Number.isFinite(parsedAmount) || parsedAmount <= 0))) {
+  if (!normMethod || !normTx || normTx.length < 4 || /^(.)\1+$/.test(normTx) || (isPhoneAmountMethod && (!Number.isFinite(parsedAmount) || parsedAmount <= 0))) {
     if (Number(userId) > 0) recordUserGatewayAttempt(userId);
-    return { ok: false, error: "invalid_input" };
+    return { ok: false, matched: false, error: "invalid_input" };
   }
 
-  if (!isJeeb && isGatewayTxAlreadyPaid(appStore, normMethod, normTx)) {
-    return { ok: false, error: "already_paid" };
+  if (!isPhoneAmountMethod && isGatewayTxAlreadyPaid(appStore, normMethod, normTx)) {
+    return { ok: false, matched: false, error: "already_paid", message: "رقم العملية هذا تم استخدامه وشحنه مسبقاً." };
   }
 
-  const activeUserPending = findActiveUserPendingGatewayTransaction(appStore, userId, normMethod);
-  const defaultCurrency = isJeeb ? "YER" : normMethod === "binance" ? "USD" : "EGP";
+  const defaultCurrency = isPhoneAmountMethod ? "YER" : normMethod === "binance" ? "USD" : "EGP";
 
-  // Priority 1 (Jaib - PAY-FIRST SUPPORT): Always check unclaimed MacroDroid receipts BEFORE blocking on activeUserPending!
-  // This ensures if a user paid first (or clicked confirm once before MacroDroid arrived), they get credited immediately.
-  if (isJeeb && typeof appStore.findUnclaimedGatewayPaymentBySenderAndAmount === "function") {
-    const matchedRecord = appStore.findUnclaimedGatewayPaymentBySenderAndAmount("jeeb", normTx, parsedAmount, {
-      currency: "YER",
-      maxAgeMs: AUTO_MATCH_WINDOW_MS,
+  // Helper to immediately finalize a matched unclaimed receipt (NO lingering pending queue!)
+  const claimAndCredit = async (matchedRecord, verifySource) => {
+    const effectiveAmountLocal = Number(matchedRecord.amountLocal);
+    const currency = String(matchedRecord.currency || defaultCurrency).toUpperCase();
+    const amountRub = localToRub(normMethod, effectiveAmountLocal, { currency, appStore });
+    if (!Number.isFinite(amountRub) || amountRub <= 0) {
+      return { ok: false, matched: false, error: "invalid_rate" };
+    }
+
+    const txRecord = appStore.addTransaction({
+      type: "topup_gateway_pending",
+      userId: Number(userId),
+      amount: amountRub,
+      gatewayMethod: normMethod,
+      gatewayTxId: isPhoneAmountMethod ? normTx : cleanTx,
+      gatewaySenderPhone: isPhoneAmountMethod ? normTx : "",
+      gatewayAmountLocal: effectiveAmountLocal,
+      gatewayCurrency: currency,
+      serviceKey: "balance_topup",
+      status: "pending",
+      source,
     });
 
-    if (matchedRecord && !matchedRecord.claimed && isExactAmountMatch(parsedAmount, matchedRecord.amountLocal)) {
-      const effectiveAmountLocal = Number(matchedRecord.amountLocal);
-      const currency = String(matchedRecord.currency || "YER").toUpperCase();
-      const amountRub = localToRub("jeeb", effectiveAmountLocal, { currency, appStore });
-      if (!Number.isFinite(amountRub) || amountRub <= 0) {
-        return { ok: false, error: "invalid_rate" };
-      }
+    const finalized = await finalizeGatewayTopup(bot, appStore, txRecord, verifySource, {
+      amountLocal: effectiveAmountLocal,
+      currency,
+      webhookRecordId: matchedRecord.id,
+    });
 
-      const txToFinalize = activeUserPending
-        ? (appStore.updateTransactionById(activeUserPending.id, {
-            amount: amountRub,
-            gatewayTxId: normTx,
-            gatewaySenderPhone: normTx,
-            gatewayAmountLocal: effectiveAmountLocal,
-            gatewayCurrency: currency,
-          }) || activeUserPending)
-        : appStore.addTransaction({
-            type: "topup_gateway_pending",
-            userId: Number(userId),
-            amount: amountRub,
-            gatewayMethod: "jeeb",
-            gatewayTxId: normTx,
-            gatewaySenderPhone: normTx,
-            gatewayAmountLocal: effectiveAmountLocal,
-            gatewayCurrency: currency,
-            serviceKey: "balance_topup",
-            status: "pending",
-            source,
-          });
+    if (!finalized) {
+      return { ok: false, matched: false, error: "no_matching_payment", message: "لا توجد عملية مطابقة للشحن الخاص بك." };
+    }
 
-      const finalized = await finalizeGatewayTopup(bot, appStore, txToFinalize, "macrodroid_phone_amount_auto", {
-        amountLocal: effectiveAmountLocal,
-        currency,
-        webhookRecordId: matchedRecord.id,
+    return {
+      ok: true,
+      instant: true,
+      matched: true,
+      txId: isPhoneAmountMethod ? normTx : cleanTx,
+      senderPhone: isPhoneAmountMethod ? normTx : "",
+      ...finalized,
+    };
+  };
+
+  // --- Phone + Exact Amount Instant Verification (Jaib & Kuraimi POS) ---
+  if (isPhoneAmountMethod) {
+    // 1. Exact Sender Phone / Alt Number + Exact Amount
+    if (typeof appStore.findUnclaimedGatewayPaymentBySenderAndAmount === "function") {
+      const matchedRecord = appStore.findUnclaimedGatewayPaymentBySenderAndAmount(normMethod, normTx, parsedAmount, {
+        currency: "YER",
+        maxAgeMs: AUTO_MATCH_WINDOW_MS,
       });
-
-      return {
-        ok: true,
-        instant: true,
-        matched: Boolean(finalized),
-        txId: normTx,
-        senderPhone: normTx,
-        ...(finalized || {}),
-      };
-    }
-  }
-
-  // Priority 1.5 (Jaib STRICT anti-theft fallback):
-  // Only match by exact amount if the SMS receipt itself had NO parseable sender phone AND strictly ONE receipt matches within 30 min.
-  if (isJeeb && typeof appStore.findUnclaimedGatewayPaymentByAmount === "function") {
-    const matchedRecordAmt = appStore.findUnclaimedGatewayPaymentByAmount("jeeb", parsedAmount, {
-      currency: "YER",
-      maxAgeMs: 30 * 60 * 1000,
-      requireMissingSender: true,
-      requireUnique: true,
-    });
-    if (matchedRecordAmt && !matchedRecordAmt.claimed && isExactAmountMatch(parsedAmount, matchedRecordAmt.amountLocal)) {
-      const effectiveAmountLocal = Number(matchedRecordAmt.amountLocal);
-      const currency = String(matchedRecordAmt.currency || "YER").toUpperCase();
-      const amountRub = localToRub("jeeb", effectiveAmountLocal, { currency, appStore });
-      if (Number.isFinite(amountRub) && amountRub > 0) {
-        const txToFinalize = activeUserPending
-          ? (appStore.updateTransactionById(activeUserPending.id, {
-              amount: amountRub,
-              gatewayTxId: normTx,
-              gatewaySenderPhone: normTx,
-              gatewayAmountLocal: effectiveAmountLocal,
-              gatewayCurrency: currency,
-            }) || activeUserPending)
-          : appStore.addTransaction({
-              type: "topup_gateway_pending",
-              userId: Number(userId),
-              amount: amountRub,
-              gatewayMethod: "jeeb",
-              gatewayTxId: normTx,
-              gatewaySenderPhone: normTx,
-              gatewayAmountLocal: effectiveAmountLocal,
-              gatewayCurrency: currency,
-              serviceKey: "balance_topup",
-              status: "pending",
-              source,
-            });
-
-        const finalized = await finalizeGatewayTopup(bot, appStore, txToFinalize, "macrodroid_unique_amount_fallback", {
-          amountLocal: effectiveAmountLocal,
-          currency,
-          webhookRecordId: matchedRecordAmt.id,
-        });
-
-        return {
-          ok: true,
-          instant: true,
-          matched: Boolean(finalized),
-          txId: normTx,
-          senderPhone: normTx,
-          ...(finalized || {}),
-        };
+      if (matchedRecord && !matchedRecord.claimed && isExactAmountMatch(parsedAmount, matchedRecord.amountLocal)) {
+        return claimAndCredit(matchedRecord, `${normMethod}_phone_amount_auto`);
       }
     }
-  }
 
-  // Only block duplicate pending claims AFTER checking unclaimed receipts above
-  if (activeUserPending) {
-    if (
-      isJeeb &&
-      normalizePhoneOrAlt(activeUserPending.gatewaySenderPhone || activeUserPending.gatewayTxId) === normTx &&
-      isExactAmountMatch(activeUserPending.gatewayAmountLocal, parsedAmount)
-    ) {
-      return { ok: false, error: "already_pending", pendingTx: activeUserPending };
+    // 2. Also match by reference/txId if Kuraimi POS notification carried a reference code instead of phone
+    if (normMethod === "kuraimi_pos" && typeof appStore.findReceivedGatewayPayment === "function") {
+      const refRec = appStore.findReceivedGatewayPayment("kuraimi_pos", normalizeTxId(cleanTx));
+      if (refRec && !refRec.claimed && isExactAmountMatch(parsedAmount, refRec.amountLocal)) {
+        return claimAndCredit(refRec, "kuraimi_ref_amount_auto");
+      }
     }
-    return { ok: false, error: "user_has_active_pending", pendingTx: activeUserPending };
-  }
 
-  if (!isJeeb) {
-    const existingPending = findPendingGatewayTransaction(appStore, normMethod, normTx);
-    if (existingPending) {
-      return { ok: false, error: "already_pending", pendingTx: existingPending };
+    // 3. Anti-theft fallback: ONLY if the receipt itself had NO parseable sender phone AND strictly ONE receipt matches within 30 min
+    if (typeof appStore.findUnclaimedGatewayPaymentByAmount === "function") {
+      const matchedAmt = appStore.findUnclaimedGatewayPaymentByAmount(normMethod, parsedAmount, {
+        currency: "YER",
+        maxAgeMs: 30 * 60 * 1000,
+        requireMissingSender: true,
+        requireUnique: true,
+      });
+      if (matchedAmt && !matchedAmt.claimed && isExactAmountMatch(parsedAmount, matchedAmt.amountLocal)) {
+        return claimAndCredit(matchedAmt, `${normMethod}_unique_amount_auto`);
+      }
     }
-  }
-
-  // Priority 1 (Non-Jaib): Match by exact unique txId
-  if (!isJeeb) {
+  } else {
+    // --- Unique Transaction ID Instant Verification (Binance Pay & Vodafone Cash) ---
     const exactTxRecord = typeof appStore.findReceivedGatewayPayment === "function"
       ? appStore.findReceivedGatewayPayment(normMethod, normTx)
       : null;
@@ -1033,82 +1010,25 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
         recordUserGatewayAttempt(userId);
         return {
           ok: false,
+          matched: false,
           error: "amount_mismatch",
           expectedAmount: parsedAmount,
           receivedAmount: exactTxRecord.amountLocal,
           currency: exactTxRecord.currency || defaultCurrency,
         };
       }
-
-      const effectiveAmountLocal = Number(exactTxRecord.amountLocal);
-      const currency = String(exactTxRecord.currency || defaultCurrency).toUpperCase();
-      const amountRub = localToRub(normMethod, effectiveAmountLocal, { currency, appStore });
-      if (!Number.isFinite(amountRub) || amountRub <= 0) {
-        return { ok: false, error: "invalid_rate" };
-      }
-
-      const pendingTx = appStore.addTransaction({
-        type: "topup_gateway_pending",
-        userId: Number(userId),
-        amount: amountRub,
-        gatewayMethod: normMethod,
-        gatewayTxId: cleanTx,
-        gatewayAmountLocal: effectiveAmountLocal,
-        gatewayCurrency: currency,
-        serviceKey: "balance_topup",
-        status: "pending",
-        source,
-      });
-
-      const finalized = await finalizeGatewayTopup(bot, appStore, pendingTx, "macrodroid_pre_matched", {
-        amountLocal: effectiveAmountLocal,
-        currency,
-        webhookRecordId: exactTxRecord.id,
-      });
-
-      return {
-        ok: true,
-        instant: true,
-        matched: Boolean(finalized),
-        txId: cleanTx,
-        ...(finalized || {}),
-      };
+      return claimAndCredit(exactTxRecord, `${normMethod}_instant_auto`);
     }
   }
 
-  // Track unmatched tries against rate limiter to prevent brute-force probing
+  // No matching incoming payment found -> DO NOT create a pending request! Return instant error.
   recordUserGatewayAttempt(userId);
-
-  // MacroDroid webhook hasn't arrived yet — store pending claim (with phone + amount!) so webhook auto-credits on arrival
-  const pendingAmountRub = parsedAmount > 0
-    ? localToRub(normMethod, parsedAmount, { currency: defaultCurrency, appStore })
-    : 0;
-
-  if (parsedAmount > 0 && (!Number.isFinite(pendingAmountRub) || pendingAmountRub <= 0)) {
-    return { ok: false, error: "invalid_rate" };
-  }
-
-  const pendingTx = appStore.addTransaction({
-    type: "topup_gateway_pending",
-    userId: Number(userId),
-    amount: pendingAmountRub,
-    gatewayMethod: normMethod,
-    gatewayTxId: isJeeb ? normTx : cleanTx,
-    gatewaySenderPhone: isJeeb ? normTx : "",
-    gatewayAmountLocal: parsedAmount > 0 ? parsedAmount : 0,
-    gatewayCurrency: defaultCurrency,
-    serviceKey: "balance_topup",
-    status: "pending",
-    source,
-  });
-
   return {
-    ok: true,
+    ok: false,
     instant: false,
     matched: false,
-    txId: isJeeb ? normTx : cleanTx,
-    senderPhone: isJeeb ? normTx : "",
-    pendingTx,
+    error: "no_matching_payment",
+    message: "لا توجد عملية مطابقة للشحن الخاص بك.",
   };
 }
 
@@ -1148,37 +1068,24 @@ async function handleGatewayWebAppData(bot, msg, appStore) {
     });
 
     if (!result.ok) {
-      let errMsg = "❌ تعذر معالجة الطلب.";
+      let errMsg = "❌ لا توجد عملية مطابقة للشحن الخاص بك.";
       if (result.error === "already_paid") {
         errMsg = "⚠️ رقم العملية هذا تم استخدامه وشحنه مسبقاً.";
-      } else if (result.error === "already_pending") {
-        errMsg = "✅ تم استلام هذه العملية مسبقاً وهي قيد التحقق.";
-      } else if (result.error === "user_has_active_pending") {
-        errMsg = "⏳ لديك طلب دفع جيب معلق حالياً بانتظار وصول الإشعار. يرجى الانتظار قليلاً قبل إرسال طلب جديد.";
       } else if (result.error === "rate_limited") {
-        errMsg = "🚫 تم تجاوز الحد المسموح لمحاولات التأكيد. يرجى الانتظار 20 دقيقة ثم المحاولة مرة أخرى.";
+        errMsg = "🚫 تم تجاوز الحد المسموح لمحاولات التحقق. يرجى الانتظار 20 دقيقة ثم المحاولة مرة أخرى.";
       } else if (result.error === "invalid_input") {
-        errMsg = method === "jeeb"
-          ? "❌ يرجى إدخال المبلغ ورقم الجوال المرسل (أو الرقم البديل) بشكل صحيح."
+        errMsg = (method === "jeeb" || method === "kuraimi_pos")
+          ? "❌ يرجى إدخال المبلغ وهنا رقم حسابك أو الرقم البديل بشكل صحيح."
           : "❌ يرجى إدخال رقم عملية صحيح والمبلغ المحول بدقة.";
       } else if (result.error === "amount_mismatch") {
         errMsg = `⚠️ رقم العملية مسجل عندنا بمبلغ مختلف (${result.receivedAmount} ${result.currency}). تأكد من المبلغ.`;
       } else if (result.error === "invalid_rate") {
         errMsg = "❌ تعذر احتساب قيمة الرصيد.";
+      } else if (result.error === "no_matching_payment") {
+        errMsg = "❌ لا توجد عملية مطابقة للشحن الخاص بك.";
       }
       await safeTelegramCall("handleGatewayWebAppData.err", () => bot.sendMessage(msg.chat.id, errMsg));
       return true;
-    }
-
-    if (!result.instant) {
-      await safeTelegramCall("handleGatewayWebAppData.ack", () =>
-        bot.sendMessage(
-          msg.chat.id,
-          method === "binance"
-            ? "✅ تم استلام طلبك. جاري التحقق من عملية Binance تلقائياً عبر البريد."
-            : "✅ تم استلام طلبك! سيتم شحن رصيدك تلقائياً فور وصول إشعار التحويل."
-        )
-      );
     }
 
     return true;
@@ -1214,7 +1121,7 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
   const currency = String(cfg.local_currency || "").toUpperCase();
   const rubPerUnit = Number(cfg.rub_per_unit || RUB_PER_USD || 85);
   const localPerRub = Number(cfg.local_per_rub || 0);
-  const isJeeb = method === "jeeb";
+  const isJeeb = method === "jeeb" || method === "kuraimi_pos";
 
   const toRubScript = method === "binance"
     ? `return amount * ${Number.isFinite(rubPerUnit) && rubPerUnit > 0 ? rubPerUnit : RUB_PER_USD};`
@@ -1222,7 +1129,7 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
 
   const i18n = {
     ar: {
-      heading: "تأكيد الدفع",
+      heading: "تحقق من الدفع",
       amount: `المبلغ المحوّل (${currency})`,
       txid: isJeeb ? "رقم جوالك المرسل أو الرقم البديل" : "رقم العملية",
       txPlaceholder: isJeeb ? "هنا رقم حسابك أو الرقم البديل" : "TX123456...",
@@ -1231,14 +1138,14 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
       account: "رقم الحساب المستلم",
       converted: "الرصيد المتوقع (USD)",
       hint: isJeeb
-        ? "انسخ رقم الحساب وحوّل عبر جيب أولاً، ثم أدخل المبلغ وهنا رقم حسابك أو الرقم البديل للشحن الفوري."
-        : "اكتب المبلغ ورقم العملية بدقة ثم اضغط تأكيد.",
-      submit: "تأكيد وإيداع فوري",
-      processing: "جارٍ المعالجة...",
+        ? "انسخ رقم الحساب وحوّل المبلغ أولاً، ثم أدخل المبلغ وهنا رقم حسابك أو الرقم البديل واضغط تحقق من الدفع."
+        : "حوّل المبلغ أولاً ثم اكتب المبلغ ورقم العملية واضغط تحقق من الدفع.",
+      submit: "تحقق من الدفع",
+      processing: "جارٍ التحقق...",
       invalid: isJeeb ? "تحقق من المبلغ ورقم الجوال / البديل." : "تحقق من المبلغ ورقم العملية.",
     },
     en: {
-      heading: "Payment Confirmation",
+      heading: "Verify Payment",
       amount: `Amount Sent (${currency})`,
       txid: isJeeb ? "Your Sender Phone / Alternative Number" : "Transaction ID",
       txPlaceholder: isJeeb ? "Your account or alternative number here" : "TX123456...",
@@ -1247,10 +1154,10 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
       account: "Receiver Account",
       converted: "Expected Credit (USD)",
       hint: isJeeb
-        ? "Copy the account above, send via Jaib, then enter Amount + your Sender Phone (or Alternative Number) for instant credit."
-        : "Enter amount and transaction ID accurately, then confirm.",
-      submit: "Confirm & Deposit",
-      processing: "Processing...",
+        ? "Copy the account above, send first, then enter Amount + your account or alternative number and tap Verify Payment."
+        : "Send first, enter amount and transaction ID, then tap Verify Payment.",
+      submit: "Verify Payment",
+      processing: "Verifying...",
       invalid: isJeeb ? "Please check amount and sender phone/alt number." : "Please check amount and transaction ID.",
     },
   }[lang];
@@ -1474,12 +1381,31 @@ async function pollBinanceEmailsAndMatch(bot, appStore) {
 
       const source = String(msg?.source || "");
       const { txId, amountUsd } = parseBinanceEmailText(source);
-      const pendingTx = findPendingGatewayTransaction(appStore, "binance", txId);
-      if (pendingTx && amountUsd > 0 && isAmountWithinTolerance(pendingTx.gatewayAmountLocal, amountUsd)) {
-        await finalizeGatewayTopup(bot, appStore, pendingTx, "email", {
-          amountLocal: amountUsd,
-          currency: "USD",
-        });
+      if (txId && amountUsd > 0) {
+        const normalizedTxId = normalizeTxId(txId);
+        let webhookRecord = null;
+        if (typeof appStore.recordReceivedGatewayPayment === "function") {
+          const recRes = appStore.recordReceivedGatewayPayment({
+            method: "binance",
+            hasTxId: true,
+            txId,
+            normalizedTxId,
+            amountLocal: amountUsd,
+            currency: "USD",
+            sender: fromAddress,
+            rawPreview: source.slice(0, 260),
+            source: "gmail_imap",
+          });
+          webhookRecord = recRes.record;
+        }
+        const pendingTx = findPendingGatewayTransaction(appStore, "binance", txId);
+        if (pendingTx && isAmountWithinTolerance(pendingTx.gatewayAmountLocal, amountUsd)) {
+          await finalizeGatewayTopup(bot, appStore, pendingTx, "email", {
+            amountLocal: amountUsd,
+            currency: "USD",
+            webhookRecordId: webhookRecord?.id || null,
+          });
+        }
       }
 
       await client.messageFlagsAdd(seq, ["\\Seen"]);

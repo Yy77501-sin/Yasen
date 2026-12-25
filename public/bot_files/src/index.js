@@ -495,7 +495,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
           const method = normalizeMethod(payload?.method);
-          const isJeeb = method === "jeeb";
+          const isJeeb = method === "jeeb" || method === "kuraimi_pos";
           const txId = String(payload?.sender_phone || payload?.phone || payload?.tx_id || payload?.txId || "").trim();
           const rawAmt = String(payload?.amount_local || payload?.amount || 0)
             .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
@@ -506,9 +506,10 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({
               ok: false,
+              matched: false,
               error: "invalid_input",
               message: isJeeb
-                ? "أدخل المبلغ ورقم جوالك المرسل (أو الرقم البديل) بشكل صحيح."
+                ? "أدخل المبلغ وهنا رقم حسابك أو الرقم البديل بشكل صحيح."
                 : "أدخل المبلغ ورقم العملية بشكل صحيح.",
             }));
             return;
@@ -520,8 +521,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({
               ok: false,
+              matched: false,
               error: "below_minimum",
-              message: `الحد الأدنى للشحن عبر جيب هو ${minLocal} ر.ي`,
+              message: `الحد الأدنى للشحن هو ${minLocal} ر.ي`,
             }));
             return;
           }
@@ -534,54 +536,44 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             source: "webapp_api",
           });
 
-          if (!result.ok) {
+          if (!result.ok || !result.matched) {
             const errorMessages = {
               invalid_input: isJeeb
-                ? "رقم الجوال أو الرقم البديل غير صالح (أدخل 4 أرقام فأكثر بشكل صحيح)."
+                ? "رقم الحساب أو الرقم البديل غير صالح."
                 : "رقم العملية غير صالح (أدخل 4 خانات فأكثر).",
               already_paid: "⚠️ رقم العملية هذا تم استخدامه وشحنه مسبقاً.",
-              already_pending: "⏳ تم استلام هذا الطلب مسبقاً وهو قيد انتظار إشعار محفظة جيب.",
-              user_has_active_pending: "⏳ لديك طلب شحن معلق بالفعل؛ يرجى الانتظار قليلاً لوصول الإشعار.",
-              rate_limited: "⏳ تم تجاوز الحد المسموح لمحاولات التأكيد، حاول بعد 20 دقيقة.",
+              rate_limited: "⏳ تم تجاوز الحد المسموح لمحاولات التحقق، حاول بعد 20 دقيقة.",
               amount_mismatch: `⚠️ المبلغ المدخل لا يطابق الإشعار المسجل (${result.receivedAmount || ""} ${result.currency || ""}).`,
               invalid_rate: "تعذر احتساب قيمة التحويل.",
+              no_matching_payment: "لا توجد عملية مطابقة للشحن الخاص بك.",
             };
             res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({
               ok: false,
-              error: result.error,
-              message: errorMessages[result.error] || "تعذر معالجة طلب الدفع.",
+              matched: false,
+              error: result.error || "no_matching_payment",
+              message: result.message || errorMessages[result.error] || "لا توجد عملية مطابقة للشحن الخاص بك.",
             }));
             return;
           }
 
-          if (!result.instant) {
-            await safeTelegramCall("webapp.gatewayTopup.pendingChat", () =>
-              bot.sendMessage(
-                verifiedUserId,
-                [
-                  "⏳ <b>تم استلام بيانات التحويل بنجاح!</b>",
-                  `${isJeeb ? "📱 <b>رقم الجوال / البديل:</b>" : "🧾 <b>رقم العملية:</b>"} <code>${String(result.txId || txId).replace(/[<>&]/g, "")}</code>`,
-                  `💵 <b>المبلغ:</b> <code>${amountLocal} ${isJeeb ? "YER" : ""}</code>`,
-                  "",
-                  "✅ سيتم شحن رصيدك <b>تلقائياً</b> فور وصول إشعار الدفع من محفظة جيب (بدون انتظار موافقة).",
-                ].join("\n"),
-                { parse_mode: "HTML" }
-              )
-            );
-          }
+          const currLabel = String(result.currency || "YER").toUpperCase() === "YER"
+            ? "ريال"
+            : String(result.currency || "USD").toUpperCase() === "USD"
+              ? "دولار"
+              : String(result.currency || "");
 
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({
             ok: true,
-            instant: Boolean(result.instant),
-            matched: Boolean(result.matched),
+            instant: true,
+            matched: true,
             txId: result.txId || txId,
+            amountLocal: result.amountLocal || amountLocal,
+            currency: result.currency || (isJeeb ? "YER" : "USD"),
             usdAdded: result.usdAdded || 0,
             newBalanceUsd: result.newBalanceUsd || null,
-            message: result.instant
-              ? `✅ تم تأكيد الدفع وشحن $${Number(result.usdAdded || 0).toFixed(2)} إلى رصيدك تلقائياً!`
-              : "✅ تم استلام بيانات الدفع! سيتم شحن رصيدك تلقائياً فور وصول إشعار التحويل.",
+            message: result.message || `تم تلقي إشعار الدفع ✅ تم شحن حسابك بـ ${result.amountLocal || amountLocal} ${currLabel} تساوي $${Number(result.usdAdded || 0).toFixed(2)} دولار.`,
           }));
         } catch (error) {
           logBotError("http.webapp.gateway_topup", error);
