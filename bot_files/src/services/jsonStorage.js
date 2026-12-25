@@ -19,6 +19,16 @@ function recordCount(resolvedPath, data) {
   }
 }
 
+function shouldWriteBackup(resolvedPath) {
+  try {
+    const stat = fs.statSync(resolvedPath);
+    // Avoid overwriting .bak with empty array "[]" or empty object "{}"
+    return stat.size > 4;
+  } catch (_) {
+    return false;
+  }
+}
+
 function writeAtomicSync(resolvedPath, data, options = {}) {
   const dir = path.dirname(resolvedPath);
   const bakPath = `${resolvedPath}.bak`;
@@ -43,24 +53,55 @@ function writeAtomicSync(resolvedPath, data, options = {}) {
 
   fs.mkdirSync(dir, { recursive: true });
 
-  // Maintain rolling .bak backup of the previous valid file
-  if (fs.existsSync(resolvedPath)) {
+  // Maintain rolling .bak backup of the previous valid non-empty file (O(1) stat check, no redundant JSON.parse)
+  if (shouldWriteBackup(resolvedPath)) {
     try {
-      const prev = readJsonSafe(resolvedPath);
-      if (prev.ok) {
-        const shouldBackup = !Array.isArray(prev.data) || prev.data.length > 0;
-        if (shouldBackup) {
-          fs.copyFileSync(resolvedPath, bakPath);
-        }
-      }
+      fs.copyFileSync(resolvedPath, bakPath);
     } catch (_) {}
   }
 
-  const serialized = JSON.stringify(data, null, 2);
+  const serialized = JSON.stringify(data);
   fs.writeFileSync(tmpPath, serialized, "utf8");
   fs.renameSync(tmpPath, resolvedPath);
   recordCount(resolvedPath, data);
   return true;
+}
+
+const inFlightWrites = new Set();
+async function writeAtomicAsync(resolvedPath, data, options = {}) {
+  if (inFlightWrites.has(resolvedPath)) {
+    // Re-queue so the latest snapshot still gets flushed after current write completes
+    saveData(resolvedPath, memoryCache.has(resolvedPath) ? memoryCache.get(resolvedPath) : data, options);
+    return false;
+  }
+  const dir = path.dirname(resolvedPath);
+  const bakPath = `${resolvedPath}.bak`;
+  const tmpPath = `${resolvedPath}.tmp.${process.pid}.${Date.now()}`;
+
+  if (!options.allowEmpty && Array.isArray(data) && data.length === 0) {
+    const known = lastKnownCount.get(resolvedPath) || 0;
+    if (known > 0) return false;
+  }
+
+  inFlightWrites.add(resolvedPath);
+  try {
+    await fs.promises.mkdir(dir, { recursive: true });
+    if (shouldWriteBackup(resolvedPath)) {
+      try {
+        await fs.promises.copyFile(resolvedPath, bakPath);
+      } catch (_) {}
+    }
+    const serialized = JSON.stringify(data);
+    await fs.promises.writeFile(tmpPath, serialized, "utf8");
+    await fs.promises.rename(tmpPath, resolvedPath);
+    recordCount(resolvedPath, data);
+    return true;
+  } catch (err) {
+    console.error(`[jsonStorage] Async write error for ${resolvedPath}:`, err.message);
+    return false;
+  } finally {
+    inFlightWrites.delete(resolvedPath);
+  }
 }
 
 function loadData(filePath, fallback) {
@@ -120,22 +161,19 @@ function saveData(filePath, data, options = {}) {
     return;
   }
 
-  // Short debounced atomic write queue (250ms) for high concurrency + minimal loss window
+  // Non-blocking debounced async atomic write queue so button clicks never wait on disk I/O
   if (writeTimers.has(resolvedPath)) {
-    clearTimeout(writeTimers.get(resolvedPath));
+    return;
   }
 
+  const delayMs = Number.isFinite(options.debounceMs) ? options.debounceMs : 800;
   writeTimers.set(
     resolvedPath,
     setTimeout(() => {
       writeTimers.delete(resolvedPath);
       const latest = memoryCache.has(resolvedPath) ? memoryCache.get(resolvedPath) : data;
-      try {
-        writeAtomicSync(resolvedPath, latest, options);
-      } catch (err) {
-        console.error(`[jsonStorage] Error writing ${resolvedPath}:`, err.message);
-      }
-    }, 250)
+      writeAtomicAsync(resolvedPath, latest, options).catch(() => {});
+    }, delayMs)
   );
 }
 

@@ -376,7 +376,10 @@ async function confirmCustomEmailCreate(bot, query, appStore, lang) {
 
 async function handleTemporaryEmailCallback(bot, query, appStore) {
   const data = String(query.data || "");
-  const user = appStore.getOrCreateUser(query.from);
+  if (!data.startsWith("service_menu:temporary_emails:item:") && !data.startsWith("te:")) {
+    return false;
+  }
+  const user = query.__cachedUser || appStore.getOrCreateUser(query.from);
   const lang = getUserLang(user);
 
   if (data.startsWith("service_menu:temporary_emails:item:")) {

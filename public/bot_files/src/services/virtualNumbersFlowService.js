@@ -1475,7 +1475,14 @@ async function handleVirtualNumbersTextInput(bot, msg, appStore) {
 async function handleVirtualNumbersCallback(bot, query, appStore) {
   try {
     const raw = String(query.data || "");
-    const user = appStore.getOrCreateUser(query.from);
+    if (
+      raw !== "service:virtual_numbers" &&
+      !raw.startsWith("vnm:") &&
+      !raw.startsWith("service_menu:virtual_numbers:")
+    ) {
+      return false;
+    }
+    const user = query.__cachedUser || appStore.getOrCreateUser(query.from);
     const lang = getUserLang(user);
     const text = getText(lang);
     const chatId = query.message.chat.id;

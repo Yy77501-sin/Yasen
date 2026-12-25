@@ -1029,9 +1029,12 @@ async function handleProAccountsCallback(bot, query, appStore) {
       return false;
     }
 
-    await safeTelegramCall("pro.callback.answer", () => bot.answerCallbackQuery(query.id));
+    if (!query.__answered) {
+      query.__answered = true;
+      safeTelegramCall("pro.callback.answer", () => bot.answerCallbackQuery(query.id)).catch(() => {});
+    }
 
-    const user = appStore.getOrCreateUser(query.from);
+    const user = query.__cachedUser || appStore.getOrCreateUser(query.from);
     const chatId = query.message.chat.id;
     const messageId = query.message.message_id;
     let data = String(query.data);

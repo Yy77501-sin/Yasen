@@ -1679,30 +1679,63 @@ async function handleAdminCallbacks(bot, query, appStore) {
   }
 }
 
+function shouldDeferCallbackAnswer(data) {
+  return (
+    data.startsWith("admin:") ||
+    data.startsWith("adte:") ||
+    data.startsWith("tg_ready:buy:") ||
+    data.startsWith("tg_ready:copy:") ||
+    data.startsWith("wa_ready:buy:") ||
+    data.startsWith("buy_num_") ||
+    data.startsWith("vnm:buy:") ||
+    data.startsWith("captcha:") ||
+    data.startsWith("cancel_num_") ||
+    data === "sub:verify" ||
+    data.startsWith("api:copy") ||
+    data.startsWith("jeeb:copy") ||
+    data.startsWith("topup:copy")
+  );
+}
+
 async function handleCallbackQuery(bot, query, appStore, appContext) {
   try {
-    // Instantly acknowledge callback to remove loading clock/spinner in fractions of a second
-    safeTelegramCall("handleCallbackQuery.earlyAnswer", () => bot.answerCallbackQuery(query.id)).catch(() => {});
+    const data = String(query.data || "");
 
-    if (query.data.startsWith("admin:") || query.data.startsWith("adte:")) {
+    // Instantly remove Telegram loading spinner for navigation buttons without swallowing native alert popups
+    if (!query.__answered && !shouldDeferCallbackAnswer(data)) {
+      query.__answered = true;
+      safeTelegramCall("handleCallbackQuery.earlyAnswer", () => bot.answerCallbackQuery(query.id)).catch(() => {});
+    }
+
+    if (data.startsWith("admin:") || data.startsWith("adte:")) {
       return await handleAdminCallbacks(bot, query, appStore);
     }
 
-    if (query.data.startsWith("setlang_")) {
+    if (data.startsWith("setlang_")) {
       return false;
     }
 
-    if (query.data === "captcha:refresh") {
+    if (data === "captcha:refresh") {
       return await handleCaptchaRefresh(bot, query, appStore);
     }
 
-    if (query.data === "sub:verify") {
+    const gateUser = query.__cachedUser || appStore.getOrCreateUser(query.from);
+
+    if (data === "sub:verify") {
       const chatIdV = query.message?.chat?.id || query.from?.id;
       const msgIdV = query.message?.message_id;
-      const subUser = appStore.getOrCreateUser(query.from);
-      const subLang = getUserLang(subUser);
+      const subLang = getUserLang(gateUser);
       const check = await checkAllRequiredChannels(bot, query.from.id, { force: true });
       if (!check.ok) {
+        if (!query.__answered) {
+          query.__answered = true;
+          safeTelegramCall("sub.verify.missingToast", () =>
+            bot.answerCallbackQuery(query.id, {
+              text: subLang === "ar" ? "⚠️ لم تنضم إلى جميع القنوات بعد." : "⚠️ Please join all channels first.",
+              show_alert: true,
+            })
+          ).catch(() => {});
+        }
         const payload = buildForceJoinPayload(check.missing, subLang);
         const stillText = subLang === "ar"
           ? `${payload.text}\n\n⚠️ <i>لم يتم العثور على اشتراكك في القنوات أعلاه بعد. يرجى الانضمام ثم الضغط على التحقق مرة أخرى.</i>`
@@ -1719,13 +1752,18 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         return true;
       }
 
-      if (!isAdminUser(subUser.userId)) {
-        if (!subUser.languageSelected) {
+      if (!query.__answered) {
+        query.__answered = true;
+        safeTelegramCall("sub.verify.okToast", () => bot.answerCallbackQuery(query.id)).catch(() => {});
+      }
+
+      if (!isAdminUser(gateUser.userId)) {
+        if (!gateUser.languageSelected) {
           await sendLanguageMenu(bot, chatIdV, msgIdV);
           return true;
         }
-        if (!subUser.isVerified) {
-          await sendCaptchaChallenge(bot, chatIdV, subUser.userId, subLang, {
+        if (!gateUser.isVerified) {
+          await sendCaptchaChallenge(bot, chatIdV, gateUser.userId, subLang, {
             resetAttempts: true,
           });
           return true;
@@ -1734,12 +1772,11 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
       const { sendPersistentHomeBar } = require("../services/profileService");
       await sendPersistentHomeBar(bot, chatIdV, subLang);
-      await sendMainMenu(bot, chatIdV, subUser, { messageId: msgIdV });
+      await sendMainMenu(bot, chatIdV, gateUser, { messageId: msgIdV });
       return true;
     }
 
     // Fast onboarding + forced-join + ban gate (admins bypass)
-    const gateUser = appStore.getOrCreateUser(query.from);
     const gateChatId = query.message?.chat?.id || query.from?.id;
     if (!isAdminUser(query.from?.id) && gateUser?.isBanned) {
       await safeTelegramCall("callback.bannedNotice", () =>
@@ -1770,38 +1807,56 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
       }
     }
 
-    const proHandled = await handleProAccountsCallback(bot, query, appStore);
-    if (proHandled) {
+    if (data.startsWith("pro:") || data.startsWith("service_menu:pro_accounts:")) {
+      const proHandled = await handleProAccountsCallback(bot, query, appStore);
+      if (proHandled) {
+        return true;
+      }
+    }
+
+    if (data.startsWith("cloud:") || data === "service:cloud_services" || data.startsWith("service_menu:cloud_services:item:")) {
+      const cloudHandled = await handleCloudServicesCallback(bot, query, appStore);
+      if (cloudHandled) {
+        return true;
+      }
+    }
+
+    if (data.startsWith("ds:") || data === "service:other_services" || data.startsWith("service_menu:other_services:")) {
+      const digitalHandled = await handleDigitalServicesCallback(bot, query, appStore);
+      if (digitalHandled) {
+        return true;
+      }
+    }
+
+    if (data === "gt:confirm" || data === "gt:cancel") {
+      const gameTopupHandled = await handleGameTopupCallback(bot, query, appStore);
+      if (gameTopupHandled) {
+        return true;
+      }
+    }
+
+    if (data.startsWith("te:") || data.startsWith("service_menu:temporary_emails:item:")) {
+      const tempEmailsHandled = await handleTemporaryEmailCallback(bot, query, appStore);
+      if (tempEmailsHandled) {
+        return true;
+      }
+    }
+
+    if (data === "noop") {
+      if (!query.__answered) {
+        query.__answered = true;
+        safeTelegramCall("callback.noop", () => bot.answerCallbackQuery(query.id)).catch(() => {});
+      }
       return true;
     }
 
-    const cloudHandled = await handleCloudServicesCallback(bot, query, appStore);
-    if (cloudHandled) {
-      return true;
+    // For non-deferred buttons, early ACK was already fired non-blocking at entry (zero extra wait!)
+    if (!query.__answered && !shouldDeferCallbackAnswer(data)) {
+      query.__answered = true;
+      safeTelegramCall("callback.fastAck", () => bot.answerCallbackQuery(query.id)).catch(() => {});
     }
 
-    const digitalHandled = await handleDigitalServicesCallback(bot, query, appStore);
-    if (digitalHandled) {
-      return true;
-    }
-
-    const gameTopupHandled = await handleGameTopupCallback(bot, query, appStore);
-    if (gameTopupHandled) {
-      return true;
-    }
-
-    const tempEmailsHandled = await handleTemporaryEmailCallback(bot, query, appStore);
-    if (tempEmailsHandled) {
-      return true;
-    }
-
-    try {
-      await bot.answerCallbackQuery(query.id);
-    } catch (_) {}
-    if (query.data === "noop") {
-      return true;
-    }
-    const user = appStore.getOrCreateUser(query.from);
+    const user = gateUser;
     const chatId = query.message?.chat?.id || query.from?.id;
     const messageId = query.message?.message_id;
     const socialCategoryLabels = getArray(getUserLang(user), "socialAccounts_categories").reduce((acc, item) => {

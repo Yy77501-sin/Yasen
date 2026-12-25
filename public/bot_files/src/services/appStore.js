@@ -195,6 +195,7 @@ class AppStore {
   loadAll() {
     const legacyStore = loadData(STORE_DB_PATH, null);
     this.users = loadData(USERS_DB_PATH, legacyStore?.users || []).map((user) => this.normalizeUser(user));
+    this.rebuildUsersIndex();
     const defaults = this.getDefaultConfig();
     const loaded = loadData(
       CONFIG_DB_PATH,
@@ -277,10 +278,31 @@ class AppStore {
     this.persistAll();
   }
 
-  persistAll(options = {}) {
+  rebuildUsersIndex() {
+    this.usersById = new Map();
+    for (const u of this.users) {
+      if (u && Number.isFinite(Number(u.userId))) {
+        this.usersById.set(Number(u.userId), u);
+      }
+    }
+  }
+
+  persistUsers(options = {}) {
     saveData(USERS_DB_PATH, this.users, options);
+  }
+
+  persistConfig(options = {}) {
     saveData(CONFIG_DB_PATH, this.config, options);
+  }
+
+  persistTransactions(options = {}) {
     saveData(TRANSACTIONS_DB_PATH, this.transactions, options);
+  }
+
+  persistAll(options = {}) {
+    this.persistUsers(options);
+    this.persistConfig(options);
+    this.persistTransactions(options);
   }
 
   flushAll() {
@@ -326,7 +348,8 @@ class AppStore {
       }
     }
     this.users = Array.from(byId.values());
-    this.persistAll({ immediate: true });
+    this.rebuildUsersIndex();
+    this.persistUsers({ immediate: true });
     return { added, updated, total: this.users.length };
   }
 
@@ -376,7 +399,12 @@ class AppStore {
   }
 
   findUserById(userId) {
-    return this.users.find((user) => user.userId === Number(userId));
+    const id = Number(userId);
+    if (!Number.isFinite(id)) return undefined;
+    if (this.usersById) {
+      return this.usersById.get(id);
+    }
+    return this.users.find((user) => user.userId === id);
   }
 
   createUser(telegramUser, invitedBy = null) {
@@ -390,7 +418,8 @@ class AppStore {
     });
 
     this.users.push(user);
-    this.persistAll();
+    if (this.usersById) this.usersById.set(user.userId, user);
+    this.persistUsers();
     return user;
   }
 
@@ -399,10 +428,31 @@ class AppStore {
     const existing = this.findUserById(telegramUser.id);
 
     if (existing) {
+      const nextUsername = telegramUser.username || existing.username;
+      const nextFirstName = telegramUser.first_name || existing.firstName;
+      const nextInvitedBy = existing.invitedBy || invitedBy || null;
+      const lastSeenMs = Date.parse(existing.lastSeenAt || "");
+      const isStaleLastSeen = !Number.isFinite(lastSeenMs) || (Date.now() - lastSeenMs > 5 * 60 * 1000);
+      const changed =
+        nextUsername !== existing.username ||
+        nextFirstName !== existing.firstName ||
+        nextInvitedBy !== existing.invitedBy ||
+        existing.isActive !== true;
+
+      if (!changed && !isStaleLastSeen) {
+        return existing;
+      }
+
+      if (!changed && isStaleLastSeen) {
+        existing.lastSeenAt = new Date().toISOString();
+        this.persistUsers({ debounceMs: 5000 });
+        return existing;
+      }
+
       return this.updateUser(existing.userId, {
-        username: telegramUser.username || existing.username,
-        firstName: telegramUser.first_name || existing.firstName,
-        invitedBy: existing.invitedBy || invitedBy || null,
+        username: nextUsername,
+        firstName: nextFirstName,
+        invitedBy: nextInvitedBy,
         lastSeenAt: new Date().toISOString(),
         isActive: true,
       });
@@ -412,7 +462,19 @@ class AppStore {
   }
 
   updateUser(userId, updates) {
-    const index = this.users.findIndex((user) => user.userId === Number(userId));
+    const id = Number(userId);
+    const existing = this.usersById ? this.usersById.get(id) : null;
+    if (existing) {
+      const normalized = this.normalizeUser({
+        ...existing,
+        ...updates,
+      });
+      Object.assign(existing, normalized);
+      this.persistUsers();
+      return existing;
+    }
+
+    const index = this.users.findIndex((user) => user.userId === id);
     if (index === -1) {
       return null;
     }
@@ -421,7 +483,8 @@ class AppStore {
       ...this.users[index],
       ...updates,
     });
-    this.persistAll();
+    if (this.usersById) this.usersById.set(id, this.users[index]);
+    this.persistUsers();
     return this.users[index];
   }
 
@@ -839,7 +902,8 @@ class AppStore {
 
   incrementRequestCount() {
     this.config.botStats.totalRequests += 1;
-    this.persistAll();
+    // Save stats lazily in background (config.json only) — never block button presses
+    this.persistConfig({ debounceMs: 5000 });
   }
 
   addProfit(amount) {

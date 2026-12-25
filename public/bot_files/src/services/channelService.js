@@ -45,9 +45,10 @@ const REQUIRED_CHANNELS = [
   },
 ];
 
-// Fast in-memory verified subscription cache (60s TTL) to avoid Telegram rate limits
-const VERIFIED_CACHE_TTL_MS = 60 * 1000;
+// Fast in-memory verified subscription cache (5m TTL) to keep button taps instantaneous
+const VERIFIED_CACHE_TTL_MS = 5 * 60 * 1000;
 const verifiedCache = new Map();
+const inFlightChannelChecks = new Map();
 const channelWarnCooldown = new Map();
 const adminWarnCooldown = new Map();
 const publishedActivations = new Set();
@@ -99,7 +100,7 @@ async function callWithChannelFallback(channel, fn) {
 }
 
 async function getBotIdentity(bot) {
-  if (cachedBotIdentity && Date.now() - cachedBotIdentityAt < 10 * 60 * 1000) {
+  if (cachedBotIdentity && Date.now() - cachedBotIdentityAt < 60 * 60 * 1000) {
     return cachedBotIdentity;
   }
   try {
@@ -260,19 +261,32 @@ async function checkAllRequiredChannels(bot, userId, options = {}) {
     }
   }
 
-  const results = await Promise.all(
-    REQUIRED_CHANNELS.map((ch) => checkSingleChannel(bot, uid, ch))
-  );
-  const missing = results.filter((r) => !r.ok).map((r) => r.channel);
-  const skipped = results.filter((r) => r.skipped).map((r) => r.channel);
-
-  if (missing.length === 0) {
-    verifiedCache.set(uid, Date.now());
-  } else {
-    verifiedCache.delete(uid);
+  if (!options.force && inFlightChannelChecks.has(uid)) {
+    return inFlightChannelChecks.get(uid);
   }
 
-  return { ok: missing.length === 0, missing, skipped };
+  const checkPromise = (async () => {
+    const results = await Promise.all(
+      REQUIRED_CHANNELS.map((ch) => checkSingleChannel(bot, uid, ch))
+    );
+    const missing = results.filter((r) => !r.ok).map((r) => r.channel);
+    const skipped = results.filter((r) => r.skipped).map((r) => r.channel);
+
+    if (missing.length === 0) {
+      verifiedCache.set(uid, Date.now());
+    } else {
+      verifiedCache.delete(uid);
+    }
+
+    return { ok: missing.length === 0, missing, skipped };
+  })().finally(() => {
+    inFlightChannelChecks.delete(uid);
+  });
+
+  if (!options.force) {
+    inFlightChannelChecks.set(uid, checkPromise);
+  }
+  return checkPromise;
 }
 
 function buildForceJoinPayload(missingChannels, lang = "ar") {

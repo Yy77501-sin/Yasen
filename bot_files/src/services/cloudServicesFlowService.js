@@ -552,9 +552,12 @@ async function handleCloudServicesCallback(bot, query, appStore) {
       return false;
     }
 
-    await safeTelegramCall("cloud.callback.answer", () => bot.answerCallbackQuery(query.id));
+    if (!query.__answered) {
+      query.__answered = true;
+      safeTelegramCall("cloud.callback.answer", () => bot.answerCallbackQuery(query.id)).catch(() => {});
+    }
 
-    const user = appStore.getOrCreateUser(query.from);
+    const user = query.__cachedUser || appStore.getOrCreateUser(query.from);
     const chatId = query.message.chat.id;
     const messageId = query.message.message_id;
     const lang = langOf(user);

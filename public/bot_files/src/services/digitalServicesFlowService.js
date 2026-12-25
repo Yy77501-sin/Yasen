@@ -385,9 +385,12 @@ async function handleDigitalServicesCallback(bot, query, appStore) {
       return false;
     }
 
-    await safeTelegramCall("digital.cb.answer", () => bot.answerCallbackQuery(query.id));
+    if (!query.__answered) {
+      query.__answered = true;
+      safeTelegramCall("digital.cb.answer", () => bot.answerCallbackQuery(query.id)).catch(() => {});
+    }
 
-    const user = appStore.getOrCreateUser(query.from);
+    const user = query.__cachedUser || appStore.getOrCreateUser(query.from);
     const lang = getUserLang(user);
     const chatId = query.message.chat.id;
     const messageId = query.message.message_id;

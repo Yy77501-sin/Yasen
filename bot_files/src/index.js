@@ -134,11 +134,20 @@ const telegramBaseApiUrl = String(process.env.TELEGRAM_BASE_API_URL || "").trim(
 const botOptions = {
   polling: {
     autoStart: true,
-    params: { timeout: 20 },
-    interval: 800,
+    params: {
+      timeout: 25,
+      allowed_updates: ["message", "callback_query", "pre_checkout_query"],
+    },
+    interval: 100,
   },
   request: {
     forever: true,
+    agentOptions: {
+      keepAlive: true,
+      keepAliveMsecs: 30000,
+      maxSockets: 100,
+      maxFreeSockets: 25,
+    },
   },
 };
 if (telegramProxyUrl) {
@@ -1599,19 +1608,28 @@ bot.onText(/\/settings/, async (msg) => {
 bot.on("callback_query", async (query) => {
   try {
     appStore.incrementRequestCount();
-    if (query.data && query.data.startsWith("setlang_")) {
+    const rawData = String(query.data || "");
+    if (rawData.startsWith("setlang_")) {
       await handleLanguageSelection(bot, query, appStore);
       return;
     }
 
-    const virtualNumbersHandled = await handleVirtualNumbersCallback(bot, query, appStore);
-    if (virtualNumbersHandled) {
-      return;
+    const user = appStore.getOrCreateUser(query.from);
+    query.__cachedUser = user;
+
+    if (
+      rawData === "service:virtual_numbers" ||
+      rawData.startsWith("vnm:") ||
+      rawData.startsWith("service_menu:virtual_numbers:")
+    ) {
+      const virtualNumbersHandled = await handleVirtualNumbersCallback(bot, query, appStore);
+      if (virtualNumbersHandled) {
+        return;
+      }
     }
 
     const chatId = query.message?.chat?.id;
     const messageId = query.message?.message_id;
-    const user = appStore.getOrCreateUser(query.from);
     const lang = getUserLang(user);
 
     // Part A: display from daily cache for virtual numbers app item

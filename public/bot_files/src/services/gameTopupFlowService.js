@@ -565,7 +565,10 @@ async function handleGameTopupCallback(bot, query, appStore) {
       return false;
     }
 
-    await safeTelegramCall("gameTopup.callback.answer", () => bot.answerCallbackQuery(query.id));
+    if (!query.__answered) {
+      query.__answered = true;
+      safeTelegramCall("gameTopup.callback.answer", () => bot.answerCallbackQuery(query.id)).catch(() => {});
+    }
 
     const user = appStore.getOrCreateUser(query.from);
     const lang = getUserLang(user);
