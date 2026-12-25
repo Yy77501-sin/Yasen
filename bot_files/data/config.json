@@ -59,7 +59,7 @@
   "temporaryEmailInventory": {},
   "receivedGatewayPayments": [],
   "jeebSettings": {
-    "accountId": "777000111",
+    "accountId": "",
     "accountName": "",
     "yerPerUsd": 535,
     "minYer": 200

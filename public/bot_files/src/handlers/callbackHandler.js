@@ -2398,7 +2398,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         if (query.data.startsWith("tg_ready:buy:")) {
           const [, , countryId, pageStr] = query.data.split(":");
           const page = parseInt(pageStr, 10) || 0;
-          await executeReadyTelegramBuy(bot, chatId, user, countryId, page, appStore, appContext);
+          await executeReadyTelegramBuy(bot, chatId, user, countryId, page, appStore, appContext, query.id);
           return true;
         }
 
@@ -2486,7 +2486,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         if (query.data.startsWith("wa_ready:buy:")) {
           const [, , countryId, pageStr] = query.data.split(":");
           const page = parseInt(pageStr, 10) || 0;
-          await executeReadyBuy(bot, chatId, user, countryId, page, appStore, "wa", appContext);
+          await executeReadyBuy(bot, chatId, user, countryId, page, appStore, "wa", appContext, query.id);
           return true;
         }
 
@@ -2836,7 +2836,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
                     "🏪 <b>تأكيد السداد عبر نقطة مشتريات كريمي</b>",
                     "━━━━━━━━━━━━━━━━━━━",
                     "أرسل الآن <b>المبلغ بالريال اليمني + رقم المرجع أو اسمك/جوالك</b> في رسالة واحدة:",
-                    "• مثال: <code>1070 775060652</code>",
+                    "• مثال: <code>1070</code> + هنا رقم حسابك أو الرقم البديل",
                     "",
                     "💡 أرسل <code>Cancel</code> للإلغاء.",
                   ].join("\n")
@@ -2844,7 +2844,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
                     "🏪 <b>Confirm Kuraimi POS Payment</b>",
                     "━━━━━━━━━━━━━━━━━━━",
                     "Send the <b>Amount (YER) + Reference / Phone</b> in one message:",
-                    "• Example: <code>1070 775060652</code>",
+                    "• Example: <code>1070</code> + your account or alternative number here",
                     "",
                     "💡 Send <code>Cancel</code> to cancel.",
                   ].join("\n"),
@@ -2863,7 +2863,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           const lang = getUserLang(user);
           const cfg = getGatewayMethodConfig("jeeb", appStore);
           const acc = String(cfg?.account_id || "").trim();
-          if (!acc || acc === "123456789") {
+          if (!acc || acc === "123456789" || acc === "777000111") {
             await safeTelegramCall("topup.jeeb.unconfigured", () =>
               bot.answerCallbackQuery(query.id, {
                 text: lang === "ar" ? "محفظة جيب غير مفعّلة حالياً من الإدارة." : "Jaib wallet is not configured yet.",
@@ -2872,35 +2872,19 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
             );
             return true;
           }
-          setUserState(user.userId, "AWAITING_JEEB_PAYMENT");
-          await safeTelegramCall("topup.jeeb.prompt", () =>
-            bot.sendMessage(
-              chatId,
-              lang === "ar"
-                ? [
-                    "🧾 <b>تأكيد حوالة محفظة جيب (شحن فوري تلقائي)</b>",
-                    "━━━━━━━━━━━━━━━━━━━",
-                    "أرسل الآن <b>رقم جوالك المرسل (أو الرقم البديل) والمبلغ باليمني</b> معاً في رسالة واحدة:",
-                    "• مثال: <code>775060652 200</code>",
-                    "• أو: <code>200 775060652</code>",
-                    "",
-                    "💡 أرسل <code>Cancel</code> للإلغاء.",
-                  ].join("\n")
-                : [
-                    "🧾 <b>Confirm Jaib Transfer (Instant Auto-Credit)</b>",
-                    "━━━━━━━━━━━━━━━━━━━",
-                    "Send both your <b>Sender Phone / Alternative Number and Amount (YER)</b> in one message:",
-                    "• Example: <code>775060652 200</code>",
-                    "",
-                    "💡 Send <code>Cancel</code> to cancel.",
-                  ].join("\n"),
-              {
-                parse_mode: "HTML",
-                reply_markup: {
-                  inline_keyboard: [[{ text: lang === "ar" ? "↩️ رجوع لمحفظة جيب" : "↩️ Back to Jaib", callback_data: "topup:auto:jeeb" }]],
-                },
-              }
-            )
+          await sendJeebTopupMenu(bot, chatId, {
+            messageId,
+            lang,
+            userId: user.userId,
+            appStore,
+          });
+          await safeTelegramCall("topup.jeeb.useMiniApp", () =>
+            bot.answerCallbackQuery(query.id, {
+              text: lang === "ar"
+                ? "يرجى إتمام تأكيد دفع جيب من التطبيق المصغر."
+                : "Please confirm your Jaib payment via the Mini App.",
+              show_alert: true,
+            })
           );
           return true;
         }

@@ -75,7 +75,7 @@ function renderVaultXWebAppPage(req, res, appStore) {
         key,
         title_ar: cfg.title_ar || key,
         title_en: cfg.title_en || key,
-        account_id: acc && acc !== "123456789" ? acc : "",
+        account_id: acc && acc !== "123456789" && acc !== "777000111" ? acc : "",
         account_name: String(cfg.account_name || "").trim(),
         local_currency: cfg.local_currency || (key === "binance" ? "USD" : key === "jeeb" ? "YER" : "EGP"),
         yer_per_usd: Number(cfg.yer_per_usd || 535),

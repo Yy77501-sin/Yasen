@@ -945,7 +945,7 @@ function buildJeebAdminHub(appStore) {
     (t) => t.type === "topup_gateway_pending" && t.status === "pending" && t.gatewayMethod === "jeeb"
   ).length;
 
-  const accOk = Boolean(settings.accountId && settings.accountId !== "123456789");
+  const accOk = Boolean(settings.accountId && settings.accountId !== "123456789" && settings.accountId !== "777000111");
   const lines = [
     "📲 <b>إدارة الدفع التلقائي — محفظة جيب (MacroDroid)</b>",
     LINE,

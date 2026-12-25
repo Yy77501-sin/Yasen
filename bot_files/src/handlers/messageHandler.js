@@ -1745,8 +1745,8 @@ async function handleTextMessage(bot, msg, appStore) {
           bot.sendMessage(
             msg.chat.id,
             lang === "ar"
-              ? "❌ أرسل <b>رقم جوالك المرسل (أو البديل) والمبلغ معاً</b> في رسالة واحدة، مثال:\n<code>775060652 200</code>"
-              : "❌ Send both your <b>Sender Phone / Alt Number and Amount</b> separated by a space, e.g.:\n<code>775060652 200</code>",
+              ? "❌ أرسل <b>هنا رقم حسابك أو الرقم البديل مع المبلغ</b> في رسالة واحدة (الرقم ثم المبلغ)."
+              : "❌ Send <b>your account or alternative number and Amount</b> separated by a space.",
             { parse_mode: "HTML" }
           )
         );
@@ -1780,7 +1780,7 @@ async function handleTextMessage(bot, msg, appStore) {
         let errText = lang === "ar" ? "❌ تعذر تسجيل الطلب." : "❌ Could not process payment.";
         if (res.error === "invalid_input") {
           errText = lang === "ar"
-            ? "❌ تأكد من كتابة رقم الجوال (أو البديل) والمبلغ بشكل صحيح، مثال: <code>775060652 200</code>"
+            ? "❌ تأكد من كتابة رقم حسابك أو الرقم البديل والمبلغ بشكل صحيح."
             : "❌ Invalid phone/alt number or amount.";
         } else if (res.error === "already_pending" || res.error === "user_has_active_pending") {
           clearUserState(msg.from.id);
@@ -1860,8 +1860,8 @@ async function handleTextMessage(bot, msg, appStore) {
           bot.sendMessage(
             msg.chat.id,
             lang === "ar"
-              ? "❌ أرسل <b>المبلغ باليمني + رقم المرجع أو اسمك</b>، مثال:\n<code>1070 775060652</code>"
-              : "❌ Send <b>Amount (YER) + Reference/Phone</b>, e.g.:\n<code>1070 775060652</code>",
+              ? "❌ أرسل <b>المبلغ باليمني + هنا رقم حسابك أو الرقم البديل</b>."
+              : "❌ Send <b>Amount (YER) + your account or alternative number here</b>.",
             { parse_mode: "HTML" }
           )
         );

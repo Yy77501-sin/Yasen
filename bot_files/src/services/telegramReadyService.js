@@ -738,29 +738,22 @@ async function sendReadyCountryDetails(bot, chatId, user, countryId, page = 0, o
   const displayPrice = formatUsdInCurrency(country.priceUsd, displayCurrency);
 
   const text = [
-    `💠  <b>${meta.bannerAr}</b>  💠`,
-    `• ⚡ <b>${meta.headerBadgeAr}</b> ⚡ •`,
-    `━━━━━━━━━━━━━━━━━━━━`,
-    `🌍 <b>الدولة:</b> ${country.flag} ${country.name_ar} (<code>+${country.dialCode}</code>)`,
-    `📱 <b>الخدمة:</b> ${meta.appNameAr}`,
-    `💰 <b>السعر:</b> <code>${displayPrice}</code>${displayCurrency !== "USD" ? ` (<code>$${country.priceUsd}</code>)` : ""}`,
-    `📦 <b>المخزون المتوفر:</b> ${country.stock} رقم متاح الآن`,
-    `🛡️ <b>الضمان:</b> كود فوري وتلقائي 100% ⚡`,
-    `━━━━━━━━━━━━━━━━━━━━`,
-    `💳 <b>رصيدك الحالي:</b> <code>${displayBal}</code>`,
-    userBal < country.priceRub
-      ? `\n⚠️ <i>رصيدك غير كافٍ، يرجى شحن حسابك أولاً لإتمام الشراء.</i>`
-      : `\n✅ <i>سيتم خصم السعر من رصيدك فور الضغط على تأكيد الشراء.</i>`,
+    `<b>${meta.appNameAr}</b>`,
+    `━━━━━━━━━━━━━━━━━━━`,
+    `الدولة: ${country.flag} ${country.name_ar} (<code>+${country.dialCode}</code>)`,
+    `السعر: <code>${displayPrice}</code>`,
+    `المتاح: <code>${country.stock}</code>`,
+    `رصيدك: <code>${displayBal}</code>`,
   ].join("\n");
 
   const keyboard = [
     [
       {
-        text: `🛒 تأكيد شراء ${meta.itemAr} (${displayPrice})`,
+        text: `شراء (${displayPrice})`,
         callback_data: `${meta.prefix}:buy:${country.id}:${page}`,
       },
     ],
-    [{ text: "🔙 عودة لقائمة الدول", callback_data: `${meta.prefix}:page:${page}` }],
+    [{ text: "رجوع", callback_data: `${meta.prefix}:page:${page}` }],
   ];
 
   const reply_markup = { inline_keyboard: keyboard };
@@ -838,57 +831,40 @@ async function handleReadySearch(bot, chatId, user, queryText) {
 /**
  * Execute Purchase of a Ready Number (Telegram or WhatsApp)
  */
-async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, serviceCode = "tg", appContext = null) {
+async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, serviceCode = "tg", appContext = null, queryId = null) {
   const meta = getReadyServiceMeta(serviceCode);
   const svcConfig = getReadyServiceConfig(meta.code, appStore);
+  const alertPopup = async (msgText) => {
+    if (!queryId || !bot || typeof bot.answerCallbackQuery !== "function") return false;
+    try {
+      await bot.answerCallbackQuery(queryId, { text: String(msgText).slice(0, 195), show_alert: true });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
   if (svcConfig.enabled === false) {
+    if (await alertPopup(`قسم ${meta.appNameAr} متوقف مؤقتاً للصيانة.`)) return false;
     return await bot.sendMessage(
       chatId,
-      `⏸️ <b>عذراً، قسم ${meta.appNameAr} متوقف مؤقتاً للصيانة.</b>`,
+      `⏸️ <b>قسم ${meta.appNameAr} متوقف مؤقتاً للصيانة.</b>`,
       {
         parse_mode: "HTML",
-        reply_markup: { inline_keyboard: [[{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }]] },
+        reply_markup: { inline_keyboard: [[{ text: "رجوع", callback_data: "menu:main" }]] },
       }
     );
   }
 
   const providerCandidates = getReadyProviderCandidates(meta.code, appStore);
   if (!providerCandidates.length) {
+    if (await alertPopup("الخدمة غير متاحة حالياً.")) return false;
     return await bot.sendMessage(
       chatId,
-      `⚠️ <b>لا توجد مواقع مفعّلة ومربوطة بـ API لقسم ${meta.appNameAr} حالياً.</b>\nيرجى المحاولة لاحقاً أو التواصل مع الدعم.`,
+      `⚠️ <b>الخدمة غير متاحة حالياً.</b>`,
       {
         parse_mode: "HTML",
-        reply_markup: { inline_keyboard: [[{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }]] },
-      }
-    );
-  }
-
-  const activeServer = getSelectedReadyServer(user?.userId || chatId, meta.code);
-  // STRICT ANTI-LOSS GUARD: always force-refresh the live supplier price & stock right before buying
-  const allCountries = await getReadyCountries(meta.code, appStore, {
-    forceRefresh: true,
-    providerKey: activeServer !== "all" ? activeServer : undefined,
-  });
-  const country = allCountries.find((c) => String(c.id) === String(countryId));
-
-  if (!country || !country.isLive || !(country.stock > 0) || !(country.supplierUsd > 0) || country.priceUsd < country.supplierUsd) {
-    return await bot.sendMessage(
-      chatId,
-      [
-        `⚠️ <b>تعذر إتمام الشراء لحماية السعر والمخزون!</b>`,
-        `━━━━━━━━━━━━━━━━━━━━`,
-        `انتهى المخزون الحي لهذه الدولة أو تغيّر سعرها لدى المزود الآن.`,
-        `لم يتم خصم أي مبلغ من رصيدك.`,
-      ].join("\n"),
-      {
-        parse_mode: "HTML",
-        reply_markup: {
-          inline_keyboard: [
-            [{ text: "🔄 تحديث القائمة", callback_data: `${meta.prefix}:refresh:${page}` }],
-            [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
-          ],
-        },
+        reply_markup: { inline_keyboard: [[{ text: "رجوع", callback_data: "menu:main" }]] },
       }
     );
   }
@@ -897,28 +873,59 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     ? (appStore.findUserById(user.userId) || user)
     : user;
   const currentBal = Number(currentUser.balance || 0);
-
   const displayCurrency = getUserDisplayCurrency(currentUser);
-  const displayPrice = formatUsdInCurrency(country.priceUsd, displayCurrency);
   const displayBal = formatUserBalance(currentUser);
 
-  if (currentBal < country.priceRub) {
+  const activeServer = getSelectedReadyServer(user?.userId || chatId, meta.code);
+  // Fast pre-check against cached price so insufficient balance pops up immediately without delay
+  const cachedCountries = await getReadyCountries(meta.code, appStore, {
+    forceRefresh: false,
+    providerKey: activeServer !== "all" ? activeServer : undefined,
+  });
+  const cachedCountry = cachedCountries.find((c) => String(c.id) === String(countryId));
+  if (queryId && cachedCountry && Number(cachedCountry.priceRub || 0) > 0 && currentBal < cachedCountry.priceRub) {
+    const cachedPriceLabel = formatUsdInCurrency(cachedCountry.priceUsd, displayCurrency);
+    await alertPopup(`رصيدك غير كافٍ.\nالسعر: ${cachedPriceLabel}\nرصيدك: ${displayBal}`);
+    return false;
+  }
+
+  // STRICT ANTI-LOSS GUARD: always force-refresh the live supplier price & stock right before buying
+  const allCountries = await getReadyCountries(meta.code, appStore, {
+    forceRefresh: true,
+    providerKey: activeServer !== "all" ? activeServer : undefined,
+  });
+  const country = allCountries.find((c) => String(c.id) === String(countryId));
+
+  if (!country || !country.isLive || !(country.stock > 0) || !(country.supplierUsd > 0) || country.priceUsd < country.supplierUsd) {
+    if (await alertPopup("نفد المخزون أو تغيّر السعر حالياً. لم يتم خصم أي مبلغ.")) return false;
     return await bot.sendMessage(
       chatId,
-      [
-        `❌ <b>عذراً، رصيدك الحالي غير كافٍ!</b>`,
-        `━━━━━━━━━━━━━━━━━━━━`,
-        `💰 سعر الرقم: <code>${displayPrice}</code>`,
-        `💳 رصيدك الحالي: <code>${displayBal}</code>`,
-        `━━━━━━━━━━━━━━━━━━━━`,
-        `يرجى شحن رصيدك لتتمكن من إتمام عملية الشراء بنجاح.`,
-      ].join("\n"),
+      `⚠️ <b>نفد المخزون أو تغيّر السعر حالياً. لم يتم خصم أي مبلغ.</b>`,
       {
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [{ text: "💰 شحن الرصيد الآن", callback_data: "service:balance_topup", style: "success" }],
-            [{ text: "🔙 عودة لقائمة الدول", callback_data: `${meta.prefix}:page:${page}` }],
+            [{ text: "تحديث القائمة", callback_data: `${meta.prefix}:refresh:${page}` }],
+            [{ text: "رجوع", callback_data: "menu:main" }],
+          ],
+        },
+      }
+    );
+  }
+
+  const displayPrice = formatUsdInCurrency(country.priceUsd, displayCurrency);
+
+  if (currentBal < country.priceRub) {
+    if (await alertPopup(`رصيدك غير كافٍ.\nالسعر: ${displayPrice}\nرصيدك: ${displayBal}`)) return false;
+    return await bot.sendMessage(
+      chatId,
+      `⚠️ <b>رصيدك غير كافٍ.</b> (${displayPrice})`,
+      {
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "شحن الرصيد", callback_data: "service:balance_topup", style: "primary" }],
+            [{ text: "رجوع", callback_data: `${meta.prefix}:page:${page}` }],
           ],
         },
       }
@@ -1117,8 +1124,8 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   return true;
 }
 
-async function executeReadyTelegramBuy(bot, chatId, user, countryId, page, appStore, appContext = null) {
-  return executeReadyBuy(bot, chatId, user, countryId, page, appStore, "tg", appContext);
+async function executeReadyTelegramBuy(bot, chatId, user, countryId, page, appStore, appContext = null, queryId = null) {
+  return executeReadyBuy(bot, chatId, user, countryId, page, appStore, "tg", appContext, queryId);
 }
 
 /**

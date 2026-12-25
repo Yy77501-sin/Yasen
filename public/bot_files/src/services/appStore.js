@@ -579,7 +579,8 @@ class AppStore {
     const saved = this.config?.jeebSettings || {};
     const envAcc = String(process.env.JEEB_ACCOUNT_ID || "").trim();
     const savedAcc = String(saved.accountId || "").trim();
-    const accountId = (savedAcc && savedAcc !== "123456789") ? savedAcc : envAcc;
+    const DUMMY_ACCS = new Set(["123456789", "777000111", "000000000"]);
+    const accountId = (savedAcc && !DUMMY_ACCS.has(savedAcc)) ? savedAcc : (!DUMMY_ACCS.has(envAcc) ? envAcc : "");
     return {
       accountId,
       accountName: String(saved.accountName || process.env.JEEB_ACCOUNT_NAME || "").trim(),
@@ -606,7 +607,7 @@ class AppStore {
       if (Number.isFinite(min) && min >= 1) next.minYer = min;
     }
     this.config.jeebSettings = next;
-    this.persistAll();
+    this.persistAll({ immediate: true });
     return this.getJeebSettings();
   }
 
@@ -651,7 +652,10 @@ class AppStore {
       if (targetCurr && String(rec.currency || "").toUpperCase() !== targetCurr) continue;
 
       const recSender = String(rec.senderPhoneNormalized || rec.senderPhone || "").trim().toLowerCase();
-      if (!recSender || recSender !== targetSender) continue;
+      if (!recSender) continue;
+      const phoneMatches = recSender === targetSender
+        || (recSender.length >= 9 && targetSender.length >= 9 && recSender.slice(-9) === targetSender.slice(-9));
+      if (!phoneMatches) continue;
 
       const recAmt = Number(rec.amountLocal || 0);
       if (!Number.isFinite(recAmt) || Math.abs(recAmt - targetAmt) > 0.01) continue;
@@ -670,14 +674,17 @@ class AppStore {
     if (!m || !Number.isFinite(targetAmt) || targetAmt <= 0) return null;
 
     const targetCurr = options.currency ? String(options.currency).trim().toUpperCase() : "";
-    const maxAgeMs = Math.max(60 * 1000, Number(options.maxAgeMs || 45 * 60 * 1000));
+    const maxAgeMs = Math.max(60 * 1000, Number(options.maxAgeMs || 30 * 60 * 1000));
+    const requireMissingSender = Boolean(options.requireMissingSender);
     const nowMs = Date.now();
     const list = this.getReceivedGatewayPayments(m);
+    const matches = [];
 
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const rec = list[i];
       if (!rec || rec.claimed) continue;
       if (targetCurr && String(rec.currency || "").toUpperCase() !== targetCurr) continue;
+      if (requireMissingSender && String(rec.senderPhoneNormalized || "").trim()) continue;
 
       const recAmt = Number(rec.amountLocal || 0);
       if (!Number.isFinite(recAmt) || Math.abs(recAmt - targetAmt) > 0.01) continue;
@@ -685,9 +692,11 @@ class AppStore {
       const receivedMs = Date.parse(rec.receivedAt || "");
       if (Number.isFinite(receivedMs) && nowMs - receivedMs > maxAgeMs) continue;
 
-      return rec;
+      matches.push(rec);
     }
-    return null;
+    // Anti-theft guard: only return if there is strictly ONE unambiguous matching receipt
+    if (options.requireUnique && matches.length !== 1) return null;
+    return matches[0] || null;
   }
 
   recordReceivedGatewayPayment(entry = {}) {
@@ -761,7 +770,7 @@ class AppStore {
     if (this.config.receivedGatewayPayments.length > 1000) {
       this.config.receivedGatewayPayments = this.config.receivedGatewayPayments.slice(-1000);
     }
-    this.persistAll();
+    this.persistAll({ immediate: true });
     return { record, isDuplicate: false };
   }
 

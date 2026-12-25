@@ -69,7 +69,8 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
 
   const runtime = appStore && typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings() : {};
   const fileAcc = String(base?.account_id || "").trim();
-  const effectiveAcc = String(runtime.accountId || JEEB_ACCOUNT_ID || (fileAcc !== "123456789" ? fileAcc : "")).trim();
+  const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
+  const effectiveAcc = String(!isDummy(runtime.accountId) ? runtime.accountId : (!isDummy(JEEB_ACCOUNT_ID) ? JEEB_ACCOUNT_ID : (!isDummy(fileAcc) ? fileAcc : ""))).trim();
   const yerPerUsd = Math.max(1, Number(runtime.yerPerUsd || JEEB_YER_PER_USD || base?.yer_per_usd || YER_PER_USD || 535));
   const minLocal = Math.max(1, Number(runtime.minYer || JEEB_MIN_YER || base?.min_local || 200));
   const localPerRub = Number((yerPerUsd / RUB_PER_USD).toFixed(4));
@@ -518,7 +519,7 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
   const yerPerUsd = Math.max(1, Number(cfg?.yer_per_usd || YER_PER_USD || 535));
   const minYer = Math.max(1, Number(cfg?.min_local || JEEB_MIN_YER || 200));
 
-  if (!accountId || accountId === "123456789") {
+  if (!accountId || accountId === "123456789" || accountId === "777000111" || accountId === "000000000") {
     const unconfText = isAr
       ? [
           "📲 <b>محفظة جيب (Jaib) — الدفع التلقائي</b>",
@@ -552,7 +553,7 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
         `📉 <b>الحد الأدنى للإيداع:</b> <code>${minYer} ر.ي</code>`,
         "━━━━━━━━━━━━━━━━━━━",
         "1️⃣ حوّل المبلغ المطلوب من تطبيق <b>جيب (Jaib)</b> إلى الرقم/الحساب أعلاه (اضغط على الرقم للنسخ).",
-        "2️⃣ بعد التحويل، افتح <b>«🌐 نموذج الدفع السريع»</b> أو اضغط <b>«✅ تم التحويل — تأكيد الدفع»</b> وأدخل <b>المبلغ + رقم جوالك المرسل (أو الرقم البديل)</b> ليتم الشحن لحسابك فوراً وتلقائياً.",
+        "2️⃣ بعد إتمام التحويل، افتح <b>«التطبيق المصغر»</b> بالأسفل وأدخل <b>المبلغ + هنا رقم حسابك أو الرقم البديل</b> ليتم شحن رصيدك فوراً وتلقائياً.",
       ]
     : [
         "📲 <b>Top Up via Jaib Wallet (Auto 24/7)</b>",
@@ -563,7 +564,7 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
         `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
         "━━━━━━━━━━━━━━━━━━━",
         "1️⃣ Transfer the desired amount in <b>Jaib</b> app to the account above (tap to copy).",
-        "2️⃣ After sending, open <b>«🌐 Open Quick Payment Form»</b> or tap <b>«✅ I Paid — Confirm Payment»</b> and enter <b>Amount + Sender Phone (or Alternative Number)</b> for instant automatic credit.",
+        "2️⃣ After sending, open the <b>Mini App</b> below and enter <b>Amount + your account or alternative number</b> for instant automatic credit.",
       ];
 
   const hasPendingJeeb = Boolean(
@@ -578,15 +579,7 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
       )
   );
 
-  const inline_keyboard = [
-    [
-      {
-        text: isAr ? "✅ تم التحويل — تأكيد الدفع" : "✅ I Paid — Confirm Payment",
-        callback_data: "topup:jeeb:submit",
-        style: "success",
-      },
-    ],
-  ];
+  const inline_keyboard = [];
 
   const webAppUrl = buildPublicUrl("/webapp/recharge", {
     method: "jeeb",
@@ -597,8 +590,9 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
   if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
     inline_keyboard.push([
       {
-        text: isAr ? "🌐 فتح نموذج الدفع السريع" : "🌐 Open Quick Payment Form",
+        text: isAr ? "🌐 الدفع والشحن عبر التطبيق المصغر" : "🌐 Pay & Top Up via Mini App",
         web_app: { url: webAppUrl },
+        style: "primary",
       },
     ]);
   }
