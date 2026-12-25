@@ -757,7 +757,8 @@
 
       const sup = document.querySelector('[data-action="open-support"]');
       if (sup) sup.onclick = () => {
-        if (tg?.openTelegramLink) tg.openTelegramLink('https://t.me/Engineeer000');
+        const supportUrl = (BOOT && BOOT.supportUrl) || 'https://t.me/Yas_in7';
+        if (tg?.openTelegramLink) tg.openTelegramLink(supportUrl);
         else sendAction('open_support', { source: 'topsim_mini_app' });
       };
 

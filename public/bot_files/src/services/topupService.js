@@ -14,6 +14,7 @@ const {
   JEEB_ACCOUNT_NAME,
   JEEB_YER_PER_USD,
   JEEB_MIN_YER,
+  SUPPORT_URL,
 } = require("../config");
 const {
   getTopupHomeKeyboard,
@@ -667,7 +668,7 @@ async function sendKuraimiPosMenu(bot, chatId, options = {}) {
       text,
       {
         inline_keyboard: [
-          [{ text: isAr ? "💬 تواصل مع الدعم للشحن" : "💬 Contact Support", url: "https://t.me/Engineeer000" }],
+          [{ text: isAr ? "💬 تواصل مع الدعم للشحن" : "💬 Contact Support", url: SUPPORT_URL }],
           [{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }],
         ],
       },

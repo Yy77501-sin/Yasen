@@ -98,6 +98,22 @@ const INSTRUCTIONS_CHANNEL_ID = parseChannelTarget(process.env.INSTRUCTIONS_CHAN
 const PRO_ACCOUNTS_CHANNEL_ID = parseChannelId(process.env.PRO_ACCOUNTS_CHANNEL_ID, null);
 const ADMIN_CHANNEL_ID = parseChannelTarget(process.env.ADMIN_CHANNEL_ID, PRO_ACCOUNTS_CHANNEL_ID);
 
+function resolveSupportUsername(rawVal, fallback = "Yas_in7") {
+  const cleaned = String(rawVal || "")
+    .trim()
+    .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, "")
+    .replace(/^@+/, "")
+    .replace(/[/?#].*$/, "")
+    .trim();
+  return /^[a-zA-Z0-9_]{3,64}$/.test(cleaned) ? cleaned : fallback;
+}
+
+const SUPPORT_USERNAME = resolveSupportUsername(
+  process.env.SUPPORT_USERNAME || process.env.SUPPORT_URL || process.env.ADMIN_USERNAME,
+  "Yas_in7"
+);
+const SUPPORT_URL = `https://t.me/${SUPPORT_USERNAME}`;
+
 function isAdminUser(userId) {
   const num = Number(userId);
   if (!Number.isFinite(num) || num <= 0) return false;
@@ -134,6 +150,8 @@ module.exports = {
   INSTRUCTIONS_CHANNEL_ID,
   PRO_ACCOUNTS_CHANNEL_ID,
   ADMIN_CHANNEL_ID,
+  SUPPORT_USERNAME,
+  SUPPORT_URL,
   DATA_DIR: DATA_DIR,
   USERS_DB_PATH: path.join(DATA_DIR, "users.json"),
   CONFIG_DB_PATH: path.join(DATA_DIR, "config.json"),

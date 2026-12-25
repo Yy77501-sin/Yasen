@@ -1,5 +1,5 @@
 const { t } = require("../locales");
-const { PUBLIC_BASE_URL, getRuntimePublicBaseUrl, TELEGRAM_WEBAPP_URL } = require("../config");
+const { PUBLIC_BASE_URL, getRuntimePublicBaseUrl, TELEGRAM_WEBAPP_URL, SUPPORT_URL } = require("../config");
 
 function getVaultXWebAppUrl(lang = "ar") {
   const version = String(process.env.WEBAPP_VERSION || "2026-12-25-1");
@@ -55,7 +55,7 @@ function getMainMenuKeyboard(lang = "ar", options = {}) {
       { text: L.social_boost, callback_data: "service:social_boost" },
     ],
     [
-      { text: L.support, callback_data: "menu:support" },
+      { text: L.support, url: SUPPORT_URL },
       { text: L.api_key, callback_data: "menu:api_key" },
     ],
     [
@@ -112,7 +112,7 @@ function getApiKeyMenuKeyboard(lang = "ar", hasKey = false) {
 function getPolicyMenuKeyboard(lang = "ar") {
   return {
     inline_keyboard: [
-      [{ text: lang === "ar" ? "🛡 الدعم والمساعدة" : "🛡 Support & Help", url: "https://t.me/Engineeer000" }],
+      [{ text: lang === "ar" ? "🛡 الدعم والمساعدة" : "🛡 Support & Help", url: SUPPORT_URL }],
       [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
     ],
   };

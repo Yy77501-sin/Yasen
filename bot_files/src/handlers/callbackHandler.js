@@ -1,4 +1,4 @@
-const { ADMIN_ID, isAdminUser, CRYPTO_PAY_TOKEN, CRYPTOMUS_MERCHANT_ID } = require("../config");
+const { ADMIN_ID, isAdminUser, CRYPTO_PAY_TOKEN, CRYPTOMUS_MERCHANT_ID, SUPPORT_USERNAME, SUPPORT_URL } = require("../config");
 const { SERVICE_KEYS } = require("../constants/menu");
 const { getArray, t, getUserLang } = require("../locales");
 const { escapeHtml, RUB_PER_USD, formatUsdInCurrency, getUserDisplayCurrency, formatUserBalance } = require("../utils/formatters");
@@ -1894,6 +1894,27 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         clearUserState(user.userId);
         await sendPolicyMenu(bot, chatId, user, { messageId });
         return true;
+
+      case "menu:support": {
+        clearUserState(user.userId);
+        const lang = getUserLang(user);
+        await bot.sendMessage(
+          chatId,
+          lang === "ar"
+            ? `🛡 <b>الدعم والمساعدة</b>\n\nللتواصل المباشر مع الإدارة والدعم الفني:\n@${SUPPORT_USERNAME}`
+            : `🛡 <b>Support & Help</b>\n\nContact our support team directly:\n@${SUPPORT_USERNAME}`,
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: lang === "ar" ? "💬 مراسلة الدعم" : "💬 Message Support", url: SUPPORT_URL }],
+                [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
+              ],
+            },
+          }
+        ).catch(() => {});
+        return true;
+      }
 
       case "menu:more":
         clearUserState(user.userId);

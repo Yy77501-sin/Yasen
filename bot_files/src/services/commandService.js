@@ -2,7 +2,7 @@ const { getBotCommands, getUserLang, t } = require("../locales");
 const { sendMainMenu, sendAccountMenu, sendSettingsMenu } = require("./profileService");
 const { sendTopupHome } = require("./topupService");
 const { safeTelegramCall } = require("./telegramSafe");
-const { PUBLIC_BASE_URL, TELEGRAM_WEBAPP_URL } = require("../config");
+const { PUBLIC_BASE_URL, TELEGRAM_WEBAPP_URL, SUPPORT_URL } = require("../config");
 const { ensureOnboardingComplete } = require("../handlers/startHandler");
 
 function resolveWebAppUrl(lang = "ar") {
@@ -55,7 +55,7 @@ async function handleSupportCommand(bot, msg, appStore) {
     bot.sendMessage(msg.chat.id, t(lang, "support_text"), {
       parse_mode: "HTML",
       reply_markup: {
-        inline_keyboard: [[{ text: t(lang, "btn_support"), url: "https://t.me/Engineeer000" }]],
+        inline_keyboard: [[{ text: t(lang, "btn_support"), url: SUPPORT_URL }]],
       },
     })
   );

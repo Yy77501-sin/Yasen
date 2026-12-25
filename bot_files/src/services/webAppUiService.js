@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { getGatewayMethodConfig } = require("./topupService");
 const { RUB_PER_USD, getUserUsdBalance } = require("../utils/formatters");
+const { SUPPORT_URL } = require("../config");
 
 const TEMPLATE_PATH = path.resolve(__dirname, "..", "webapp", "vaultx-app.html");
 
@@ -98,6 +99,7 @@ function renderVaultXWebAppPage(req, res, appStore) {
       balance: 0,
       transactionsCount: 0,
     }),
+    supportUrl: SUPPORT_URL,
     methods: paymentMethods,
   };
 
