@@ -819,17 +819,27 @@ function explainSmmError(rawError, lang = "ar") {
 
       appStore.deductBalance(user.userId, total);
       appStore.incrementTransactions(user.userId);
-      appStore.addProfit(total);
+      const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : null;
+      const smmMargin = Math.max(0, Number(smmCfg?.profitMarginPercent ?? 30));
+      const profitRub = smmMargin > 0
+        ? Math.max(0, Number((total - total / (1 + smmMargin / 100)).toFixed(2)))
+        : 0;
+      const rubPerUsd = Math.max(1, Number(process.env.RUB_PER_USD || 85));
+      const supplierCostUsd = Number(((total - profitRub) / rubPerUsd).toFixed(4));
+      appStore.addProfit(profitRub);
       appStore.addTransaction({
         type: "social_boost_order",
         userId: user.userId,
         serviceKey: "social_boost",
+        providerKey: String(order.providerId || "storm_smm"),
         platformKey: state.platformKey,
         categoryKey: state.categoryKey,
         serviceId: String(state.serviceId),
         link: state.link,
         quantity,
         amount: total,
+        profitRub,
+        supplierCostUsd,
         providerOrderId: String(order.orderId || ""),
       });
 

@@ -159,5 +159,7 @@ module.exports = {
   STATES_DB_PATH: path.join(DATA_DIR, "states.json"),
   STORE_DB_PATH: path.join(DATA_DIR, "store.json"),
   BOT_ERRORS_PATH: path.join(DATA_DIR, "bot-errors.json"),
+  PAYMENTS_ARCHIVE_PATH: path.join(DATA_DIR, "payments_archive.json"),
+  ACCOUNTING_LEDGER_PATH: path.join(DATA_DIR, "accounting_ledger.json"),
   USERS_EXPORT_PATH: path.join(__dirname, "..", "..", "runtime", "users-export.txt"),
 };

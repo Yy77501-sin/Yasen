@@ -32,10 +32,17 @@ async function handleSuccessfulPayment(bot, msg, appStore) {
       return false;
     }
 
-    // Strict replay protection using Telegram's unique charge ID
+    // Strict permanent replay protection using Telegram's unique charge ID (never evicted)
     const chargeId = String(payment.telegram_payment_charge_id || "").trim();
-    if (chargeId && (appStore.transactions || []).some((tx) => tx.type === "topup_stars" && String(tx.chargeId || "") === chargeId)) {
-      return true;
+    if (chargeId) {
+      const dupInTx = (appStore.transactions || []).some((tx) => tx.type === "topup_stars" && String(tx.chargeId || "") === chargeId);
+      let dupInArchive = false;
+      try {
+        dupInArchive = require("../services/accountingService").getAccountingService().isPaymentArchived("stars", chargeId);
+      } catch (_) {}
+      if (dupInTx || dupInArchive) {
+        return true;
+      }
     }
 
     const starsPaid = Number(payment.total_amount || 0);

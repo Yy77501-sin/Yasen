@@ -201,7 +201,11 @@ async function handleCryptoWebhookEvent(event) {
   const duplicate = appStore.transactions.find((tx) =>
     tx.type === "topup_crypto_paid" && Number(tx.cryptoInvoiceId) === invoiceId
   );
-  if (duplicate) {
+  let dupInArchive = false;
+  try {
+    dupInArchive = require("./services/accountingService").getAccountingService().isPaymentArchived("crypto", String(invoiceId));
+  } catch (_) {}
+  if (duplicate || dupInArchive) {
     return { ok: true, duplicate: true };
   }
 
@@ -323,7 +327,12 @@ async function handleCryptomusWebhookEvent(rawBody, parsedPayload) {
       && (String(tx.cryptomusOrderId || "") === orderId
         || (invoiceUuid && String(tx.cryptomusInvoiceId || "") === invoiceUuid))
   );
-  if (duplicate) {
+  let dupInArchive = false;
+  try {
+    const acc = require("./services/accountingService").getAccountingService();
+    dupInArchive = acc.isPaymentArchived("crypto", orderId) || (invoiceUuid && acc.isPaymentArchived("crypto", invoiceUuid));
+  } catch (_) {}
+  if (duplicate || dupInArchive) {
     return { ok: true, duplicate: true };
   }
 
@@ -664,6 +673,155 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           logBotError("http.webapp.crypto_invoice", error);
           res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({ ok: false, error: "crypto_error", message: "تعذر إنشاء فاتورة العملات الرقمية حالياً." }));
+        }
+        return;
+      }
+
+      // --- Strictly Owner-Only Full Accounting & Analytics Dashboard ---
+      if (req.method === "GET" && requestUrl.pathname === "/admin/accounting") {
+        try {
+          const fsMod = require("fs");
+          const pathMod = require("path");
+          const htmlPath = pathMod.join(__dirname, "webapp", "admin-accounting.html");
+          const html = fsMod.readFileSync(htmlPath, "utf8");
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          res.end(html);
+        } catch (err) {
+          logBotError("http.admin.accounting_html", err);
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Accounting dashboard unavailable.");
+        }
+        return;
+      }
+
+      if (
+        req.method === "POST" &&
+        (requestUrl.pathname === "/admin/api/accounting" ||
+          requestUrl.pathname === "/admin/api/accounting/entry" ||
+          requestUrl.pathname === "/admin/api/accounting/export")
+      ) {
+        try {
+          const { isAdminUser } = require("./config");
+          const { getAccountingService } = require("./services/accountingService");
+          const payload = await readJsonBody(req);
+          const initCheck = validateTelegramWebAppInitData(payload?.initData, BOT_TOKEN);
+          if (!initCheck.ok || !isAdminUser(initCheck.user?.id)) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "forbidden", message: "هذه اللوحة مخصصة للمالك فقط." }));
+            return;
+          }
+          const ownerId = Number(initCheck.user.id);
+          const acc = getAccountingService();
+
+          if (requestUrl.pathname === "/admin/api/accounting") {
+            const range = ["today", "7d", "30d", "all"].includes(payload?.range) ? payload.range : "all";
+            acc.syncFromAppStore(appStore);
+
+            if (payload?.refreshLive) {
+              const { checkSmsProviderBalance, checkSmmProviderBalance } = require("./services/providerManagementService");
+              const tgList = Object.values(appStore.getTgReadyProviders?.() || {});
+              const waList = Object.values(appStore.getWaReadyProviders?.() || {});
+              const smmList = appStore.getSmmProviders?.() || [];
+              await Promise.all([
+                ...tgList.map(async (p) => {
+                  const r = await checkSmsProviderBalance(p.key, appStore);
+                  if (r && r.success) acc.updateSupplierLiveBalance(p.key, { balanceRaw: r.balance, currency: r.currency || "USD" });
+                }),
+                ...waList.map(async (p) => {
+                  const r = await checkSmsProviderBalance(p.key, appStore);
+                  if (r && r.success) acc.updateSupplierLiveBalance(p.key, { balanceRaw: r.balance, currency: r.currency || "USD" });
+                }),
+                ...smmList.map(async (p) => {
+                  const r = await checkSmmProviderBalance(p);
+                  if (r && r.success) acc.updateSupplierLiveBalance(String(p.id || p.name), { balanceRaw: r.balance, currency: r.currency || "USD" });
+                }),
+              ]);
+            }
+
+            const rubRate = Math.max(1, Number(process.env.RUB_PER_USD || 85));
+            const customers = [...(appStore.getUsers ? appStore.getUsers() : [])]
+              .map((u) => ({
+                userId: u.userId,
+                firstName: u.firstName || "",
+                username: u.username || "",
+                totalUsd: Number((Number(u.usdBalance || 0) + Number(u.balance || 0) / rubRate).toFixed(2)),
+                totalDeposits: Number(u.totalDeposits || 0),
+                transactionsCount: Number(u.transactionsCount || 0),
+              }))
+              .sort((a, b) => b.totalUsd - a.totalUsd || b.transactionsCount - a.transactionsCount)
+              .slice(0, 60);
+
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({
+              ok: true,
+              report: acc.getFullAccountingReport(appStore, range),
+              depts: {
+                tg: acc.getDepartmentStats(appStore, "tg", range),
+                wa: acc.getDepartmentStats(appStore, "wa", range),
+                smm: acc.getDepartmentStats(appStore, "smm", range),
+              },
+              archive: acc.getArchivedPayments({
+                method: payload?.archiveMethod || "all",
+                query: payload?.archiveQuery || "",
+                limit: 50,
+              }),
+              customers,
+            }));
+            return;
+          }
+
+          if (requestUrl.pathname === "/admin/api/accounting/entry") {
+            const result = acc.addManualEntry({
+              kind: String(payload?.kind || ""),
+              accountKey: String(payload?.accountKey || "cash_other"),
+              toAccountKey: payload?.toAccountKey ? String(payload.toAccountKey) : null,
+              supplierKey: payload?.supplierKey ? String(payload.supplierKey) : null,
+              department: String(payload?.department || "other"),
+              amountUsd: Number(payload?.amountUsd),
+              note: String(payload?.note || ""),
+              createdBy: ownerId,
+            });
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify(result));
+            return;
+          }
+
+          if (requestUrl.pathname === "/admin/api/accounting/export") {
+            const format = String(payload?.format || "json").toLowerCase();
+            const stamp = new Date().toISOString().slice(0, 10);
+            if (format === "csv") {
+              const buf = Buffer.from(acc.buildAccountingCsv(appStore), "utf8");
+              await bot.sendDocument(
+                ownerId,
+                buf,
+                { caption: "📄 <b>تقرير الدفتر المحاسبي (Excel CSV)</b>", parse_mode: "HTML" },
+                { filename: `topsim-accounting-${stamp}.csv`, contentType: "text/csv; charset=utf-8" }
+              );
+            } else {
+              const bundle = acc.buildFullBackupBundle(appStore);
+              const buf = Buffer.from(JSON.stringify(bundle, null, 2), "utf8");
+              await bot.sendDocument(
+                ownerId,
+                buf,
+                {
+                  caption: `💾 <b>نسخة احتياطية كاملة — TopSIM</b>\nالعملاء: ${bundle.users.length} | المدفوعات المؤرشفة: ${bundle.paymentsArchive.length} | القيود: ${bundle.accountingLedger.journal.length}`,
+                  parse_mode: "HTML",
+                },
+                { filename: `topsim-full-backup-${stamp}.json`, contentType: "application/json" }
+              );
+            }
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+        } catch (err) {
+          logBotError("http.admin.accounting_api", err);
+          res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, error: "accounting_error", message: err.message || "تعذر تنفيذ العملية." }));
         }
         return;
       }

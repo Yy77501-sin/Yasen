@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>TopSIM — النظام المحاسبي الكلي</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #08101c;
+      --card: #0f1b2d;
+      --card2: #14243b;
+      --line: rgba(148, 163, 184, 0.16);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --emerald: #10b981;
+      --red: #f43f5e;
+      --cyan: #06b6d4;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0;
+      background: radial-gradient(circle at top right, #0e223d 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, sans-serif;
+      min-height: 100vh;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 14px 12px 92px; }
+    .hdr {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 12px 14px; background: linear-gradient(135deg, #10243e, #0c1726);
+      border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 12px;
+    }
+    .hdr h1 { margin: 0; font-size: 16px; font-weight: 800; }
+    .hdr .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .badge {
+      padding: 5px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35);
+      white-space: nowrap;
+    }
+    .ranges, .tabs {
+      display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px;
+    }
+    .chip {
+      border: 1px solid var(--line); background: var(--card); color: var(--muted);
+      padding: 7px 12px; border-radius: 10px; font-size: 12px; font-weight: 700;
+      cursor: pointer; white-space: nowrap; transition: all .15s;
+    }
+    .chip.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+    .kpis {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px;
+    }
+    @media (min-width: 680px) { .kpis { grid-template-columns: repeat(4, 1fr); } }
+    .kpi {
+      background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 12px; position: relative; overflow: hidden;
+    }
+    .kpi .lbl { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+    .kpi .val { font-size: 19px; font-weight: 800; direction: ltr; text-align: right; }
+    .kpi .hint { font-size: 10px; color: var(--muted); margin-top: 4px; }
+    .pos { color: var(--emerald); }
+    .neg { color: var(--red); }
+    .cyn { color: var(--cyan); }
+    .amb { color: var(--amber); }
+    .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 14px; margin-bottom: 12px;
+    }
+    .card h2 {
+      margin: 0 0 10px; font-size: 14px; font-weight: 800;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .row-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+    @media (min-width: 680px) { .row-grid.g2 { grid-template-columns: repeat(2, 1fr); } .row-grid.g3 { grid-template-columns: repeat(3, 1fr); } }
+    .item {
+      background: var(--card2); border: 1px solid var(--line); border-radius: 11px; padding: 10px 12px;
+    }
+    .item-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; }
+    .item-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--muted); margin-top: 6px; }
+    .bar-bg { height: 7px; background: rgba(255,255,255,0.07); border-radius: 999px; overflow: hidden; margin-top: 8px; }
+    .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--cyan), var(--emerald)); }
+    .tbl-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: right; padding: 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th { color: var(--muted); font-weight: 700; font-size: 11px; }
+    .btn {
+      border: 0; border-radius: 10px; padding: 9px 14px; font-size: 12px; font-weight: 800;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      background: var(--blue); color: #fff;
+    }
+    .btn.green { background: var(--emerald); }
+    .btn.red { background: var(--red); }
+    .btn.ghost { background: var(--card2); border: 1px solid var(--line); color: var(--text); }
+    .btn:disabled { opacity: 0.55; cursor: wait; }
+    input, select, textarea {
+      width: 100%; padding: 10px 11px; border-radius: 10px; border: 1px solid var(--line);
+      background: #0a1423; color: var(--text); font-size: 13px; outline: none;
+    }
+    label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; font-weight: 700; }
+    .form-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    @media (min-width: 640px) { .form-grid.f2 { grid-template-columns: repeat(2, 1fr); } }
+    .mini-bars { display: flex; align-items: flex-end; gap: 5px; height: 54px; margin-top: 10px; }
+    .mini-bar { flex: 1; background: rgba(6,182,212,0.22); border-radius: 5px 5px 0 0; position: relative; min-height: 4px; }
+    .mini-bar span { position: absolute; bottom: -16px; left: 50%; transform: translateX(-50%); font-size: 9px; color: var(--muted); }
+    .err-box {
+      padding: 20px; text-align: center; background: rgba(244,63,94,0.12);
+      border: 1px solid rgba(244,63,94,0.35); border-radius: var(--radius); color: #fda4af;
+    }
+    .actions-bar { display: flex; gap: 8px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hdr">
+      <div>
+        <h1>📒 TopSIM — النظام المحاسبي الكلي</h1>
+        <div class="sub">حساباتك • الموردين • الدخل والخرج • إحصائيات الأقسام • الأرشيف الدائم</div>
+      </div>
+      <div class="badge">🔐 للمالك فقط</div>
+    </div>
+
+    <div id="content">
+      <div class="card" style="text-align:center;color:var(--muted)">⏳ جاري تحميل البيانات المحاسبية بأمان...</div>
+    </div>
+  </div>
+
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) { try { tg.ready(); tg.expand(); } catch (_) {} }
+    const initData = tg ? (tg.initData || "") : "";
+
+    const state = {
+      range: "all",
+      tab: "overview",
+      archiveMethod: "all",
+      archiveQuery: "",
+      busy: false,
+      data: null,
+    };
+
+    const fmt = (n) => "$" + Number(n || 0).toFixed(2);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const notify = (msg) => {
+      if (tg && typeof tg.showAlert === "function") tg.showAlert(msg);
+      else alert(msg);
+    };
+
+    async function api(path, body = {}) {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, initData }),
+      });
+      const json = await res.json().catch(() => ({ ok: false, message: "تعذر قراءة الاستجابة." }));
+      if (!res.ok || !json.ok) throw new Error(json.message || "غير مصرح.");
+      return json;
+    }
+
+    async function loadData(refreshLive = false) {
+      state.busy = true;
+      render();
+      try {
+        const json = await api("/admin/api/accounting", {
+          range: state.range,
+          refreshLive,
+          archiveMethod: state.archiveMethod,
+          archiveQuery: state.archiveQuery,
+        });
+        state.data = json;
+      } catch (err) {
+        document.getElementById("content").innerHTML = `<div class="err-box"><b>🔒 تعذر فتح لوحة المحاسبة</b><p style="font-size:13px">${esc(err.message)}</p><p style="font-size:11px;color:var(--muted)">افتح هذه الصفحة من زر «النظام المحاسبي» داخل لوحة المالك في تيليجرام.</p></div>`;
+        state.busy = false;
+        return;
+      }
+      state.busy = false;
+      render();
+    }
+
+    function renderOverview(d) {
+      const r = d.report;
+      const p = r.pnl;
+      const bs = r.balanceSheet;
+      const isProfit = p.netProfitLossUsd >= 0;
+      const maxDep = Math.max(1, ...Object.values(p.depositsByWallet || {}));
+      const walletNames = { jeeb: "📲 محفظة جيب", kuraimi_pos: "🏪 نقطة كريمي", binance: "💸 باينانس باي", stars: "⭐ نجوم تيليجرام", crypto: "🪙 كريبتو", manual_admin: "👤 إضافة يدوية", cash_other: "💼 أخرى" };
+      const depEntries = Object.entries(p.depositsByWallet || {});
+
+      return `
+        <div class="kpis">
+          <div class="kpi"><div class="lbl">${isProfit ? "صافي الربح" : "صافي الخسارة"}</div><div class="val ${isProfit ? "pos" : "neg"}">${isProfit ? "+" : ""}${fmt(p.netProfitLossUsd)}</div><div class="hint">هامش المبيعات: ${p.profitMarginPercent}%</div></div>
+          <div class="kpi"><div class="lbl">إجمالي الدخل</div><div class="val cyn">${fmt(p.totalIncomeUsd)}</div><div class="hint">عملاء: ${fmt(p.customerDepositsUsd)}</div></div>
+          <div class="kpi"><div class="lbl">الخرج والمصروفات</div><div class="val neg">${fmt(p.expensesUsd + p.refundsUsd)}</div><div class="hint">موردين: ${fmt(p.supplierFundedPeriodUsd)}</div></div>
+          <div class="kpi"><div class="lbl">صافي المركز المالي</div><div class="val ${bs.netEquityUsd >= 0 ? "pos" : "amb"}">${bs.netEquityUsd >= 0 ? "+" : ""}${fmt(bs.netEquityUsd)}</div><div class="hint">التزامات العملاء: ${fmt(bs.customerLiabilitiesUsd)}</div></div>
+        </div>
+
+        <div class="card">
+          <h2>🧾 قائمة الدخل والخرج (P&amp;L)</h2>
+          <div class="row-grid g2">
+            <div class="item"><div class="item-top"><span>إجمالي المبيعات (Revenue)</span><span class="cyn">${fmt(p.salesRevenueUsd)}</span></div></div>
+            <div class="item"><div class="item-top"><span>تكلفة الموردين (COGS)</span><span class="amb">${fmt(p.salesCostUsd)}</span></div></div>
+            <div class="item"><div class="item-top"><span>ربح المبيعات التشغيلي</span><span class="pos">${fmt(p.salesProfitUsd)}</span></div></div>
+            <div class="item"><div class="item-top"><span>دخل إضافي يدوي</span><span class="pos">${fmt(p.manualIncomeUsd)}</span></div></div>
+            <div class="item"><div class="item-top"><span>مصروفات وسحوبات</span><span class="neg">${fmt(p.expensesUsd)}</span></div></div>
+            <div class="item"><div class="item-top"><span>ملغيات / مستردات</span><span class="neg">${fmt(p.refundsUsd)}</span></div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>💳 الإيداعات حسب المحفظة</h2>
+          <div class="row-grid g2">
+            ${depEntries.length ? depEntries.map(([k, v]) => `
+              <div class="item">
+                <div class="item-top"><span>${esc(walletNames[k] || k)}</span><span class="pos">${fmt(v)}</span></div>
+                <div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, Math.round((v / maxDep) * 100))}%"></div></div>
+              </div>
+            `).join("") : `<div class="item" style="color:var(--muted)">لا توجد إيداعات مسجلة ضمن هذه الفترة.</div>`}
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>🛡 سلامة الحفظ والأرشيف الدائم</h2>
+          <div class="row-grid g3">
+            <div class="item"><div class="lbl" style="font-size:11px;color:var(--muted)">إجمالي الدفعات المؤرشفة</div><div style="font-size:18px;font-weight:800;margin-top:4px">${r.archiveStats.totalPaymentsArchived}</div></div>
+            <div class="item"><div class="lbl" style="font-size:11px;color:var(--muted)">القيود المحاسبية</div><div style="font-size:18px;font-weight:800;margin-top:4px">${r.archiveStats.totalJournalEntries}</div></div>
+            <div class="item"><div class="lbl" style="font-size:11px;color:var(--muted)">العملاء المسجلين</div><div style="font-size:18px;font-weight:800;margin-top:4px">${r.customers.totalUsers}</div></div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDepts(d) {
+      const list = [d.depts.tg, d.depts.wa, d.depts.smm];
+      return `
+        <div class="row-grid g3">
+          ${list.map((st) => {
+            const maxBar = Math.max(1, ...(st.dailySeries || []).map((x) => x.orders));
+            return `
+              <div class="card">
+                <h2><span>${st.icon} ${esc(st.labelAr)}</span><span class="pos">${st.successRate}%</span></h2>
+                <div class="item" style="margin-bottom:8px">
+                  <div class="item-top"><span>صافي الربح</span><span class="pos">${fmt(st.profitUsd)}</span></div>
+                  <div class="item-meta"><span>مبيعات: ${fmt(st.revenueUsd)}</span><span>تكلفة: ${fmt(st.costUsd)}</span><span>هامش: ${st.marginPercent}%</span></div>
+                </div>
+                <div class="item-meta" style="justify-content:space-between">
+                  <span>📦 ${st.total} طلب</span><span>✅ ${st.completed}</span><span>⏳ ${st.pending}</span><span>↩️ ${st.cancelled}</span><span>❌ ${st.failed}</span>
+                </div>
+                <div class="mini-bars">
+                  ${(st.dailySeries || []).map((x) => `<div class="mini-bar" style="height:${Math.max(8, Math.round((x.orders / maxBar) * 100))}%" title="${x.date}: ${x.orders} طلب"><span>${x.date.slice(8)}</span></div>`).join("")}
+                </div>
+                <div style="height:18px"></div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `;
+    }
+
+    function renderWalletsSuppliers(d) {
+      const r = d.report;
+      return `
+        <div class="card">
+          <h2><span>💳 حساباتي (المحافظ)</span><span class="cyn">${fmt(r.balanceSheet.totalWalletsBookUsd)}</span></h2>
+          <div class="row-grid g2">
+            ${r.wallets.map((w) => `
+              <div class="item">
+                <div class="item-top"><span>${w.icon} ${esc(w.labelAr)}</span><span class="${w.bookBalanceUsd >= 0 ? "pos" : "neg"}">${fmt(w.bookBalanceUsd)}</span></div>
+                <div class="item-meta">
+                  <span>افتتاحي: ${fmt(w.openingUsd)}</span>
+                  <span>داخل: ${fmt(w.inflowsUsd + w.manualIncomeUsd)}</span>
+                  <span>خرج/موردين: ${fmt(w.expensesUsd + w.supplierFundedUsd)}</span>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>🔌 المواقع المزودة والموردين (${r.suppliers.length})</span>
+            <button class="btn ghost" data-action="refresh-live" ${state.busy ? "disabled" : ""}>🔄 تحديث API</button>
+          </h2>
+          <div class="row-grid g2">
+            ${r.suppliers.length ? r.suppliers.map((s) => `
+              <div class="item">
+                <div class="item-top">
+                  <span>${esc(s.name)} <small style="color:var(--muted)">[${esc(s.department.toUpperCase())}]</small></span>
+                  <span class="cyn">${s.lastLiveBalanceUsd !== null ? fmt(s.lastLiveBalanceUsd) : fmt(s.bookBalanceUsd)}</span>
+                </div>
+                <div class="item-meta">
+                  <span>${s.lastLiveBalanceUsd !== null ? "رصيد مباشر API" : "رصيد دفتري"}</span>
+                  <span>طلبات: ${s.ordersCount}</span>
+                  <span>مبيعات: ${fmt(s.salesRevenueUsd)}</span>
+                  <span class="pos">ربح: ${fmt(s.profitUsd)}</span>
+                </div>
+              </div>
+            `).join("") : `<div class="item" style="color:var(--muted)">لا توجد مواقع مزودة مسجلة.</div>`}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderArchiveAndCustomers(d) {
+      const arch = d.archive || { total: 0, records: [] };
+      const users = d.customers || [];
+      return `
+        <div class="card">
+          <h2>🛡 الأرشيف الدائم للمدفوعات (${arch.total})</h2>
+          <div class="actions-bar" style="margin-bottom:10px">
+            <select id="archMethod" style="max-width:160px">
+              ${[["all","كل المحافظ"],["jeeb","جيب"],["kuraimi_pos","كريمي"],["binance","باينانس"],["stars","نجوم"],["crypto","كريبتو"]].map(([k,v]) => `<option value="${k}" ${state.archiveMethod===k?"selected":""}>${v}</option>`).join("")}
+            </select>
+            <input id="archQuery" value="${esc(state.archiveQuery)}" placeholder="بحث بالرقم / المرجع / آيدي العميل" style="flex:1;min-width:180px" />
+            <button class="btn" data-action="search-archive">🔍 بحث</button>
+          </div>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>المحفظة</th><th>المبلغ</th><th>المرجع/الجوال</th><th>العميل</th><th>الحالة</th><th>التاريخ</th></tr></thead>
+              <tbody>
+                ${arch.records.length ? arch.records.map((r) => `
+                  <tr>
+                    <td>${esc(r.method)}</td>
+                    <td style="direction:ltr">${esc(r.amountLocal)} ${esc(r.currency)}</td>
+                    <td style="direction:ltr">${esc(r.senderPhone || r.refId || "-")}</td>
+                    <td>${r.userId || "-"}</td>
+                    <td>${r.status === "claimed" ? '<span class="pos">مستخدم</span>' : '<span class="amb">مستلم</span>'}</td>
+                    <td style="direction:ltr">${esc(String(r.receivedAt || "").replace("T", " ").slice(0, 16))}</td>
+                  </tr>
+                `).join("") : `<tr><td colspan="6" style="text-align:center;color:var(--muted)">لا توجد سجلات مطابقة.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>👥 العملاء (${users.length} أعلى/أحدث)</h2>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>العميل</th><th>الآيدي</th><th>الرصيد ($)</th><th>الإيداعات (RUB)</th><th>العمليات</th></tr></thead>
+              <tbody>
+                ${users.map((u) => `
+                  <tr>
+                    <td>${esc(u.firstName || u.username || "-")}</td>
+                    <td style="direction:ltr">${u.userId}</td>
+                    <td class="pos" style="direction:ltr">${fmt(u.totalUsd)}</td>
+                    <td style="direction:ltr">${Number(u.totalDeposits || 0).toFixed(0)}</td>
+                    <td>${u.transactionsCount || 0}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderEntryAndBackup(d) {
+      const sups = (d.report && d.report.suppliers) || [];
+      return `
+        <div class="card">
+          <h2>➕ تسجيل قيد محاسبي جديد</h2>
+          <div class="form-grid f2">
+            <div>
+              <label>نوع القيد</label>
+              <select id="eKind">
+                <option value="income">📈 دخل إضافي</option>
+                <option value="expense">📤 مصروف / سحب</option>
+                <option value="supplier_fund">🔌 إيداع لمورد API</option>
+                <option value="wallet_transfer">🔄 تحويل بين محفظتين</option>
+                <option value="opening">💼 ضبط رصيد افتتاحي</option>
+              </select>
+            </div>
+            <div>
+              <label>المبلغ بالدولار (USD)</label>
+              <input id="eAmount" type="number" step="0.01" min="0" placeholder="مثال: 25.00" />
+            </div>
+            <div>
+              <label>المحفظة (من / إلى)</label>
+              <select id="eAccount">
+                <option value="jeeb">📲 محفظة جيب</option>
+                <option value="kuraimi_pos">🏪 نقطة مشتريات كريمي</option>
+                <option value="binance">💸 باينانس باي</option>
+                <option value="stars">⭐ نجوم تيليجرام</option>
+                <option value="crypto">🪙 العملات الرقمية</option>
+                <option value="cash_other">💼 صندوق / أخرى</option>
+              </select>
+            </div>
+            <div>
+              <label>المورد (عند إيداع لمورد أو رصيد افتتاحي لمورد)</label>
+              <select id="eSupplier">
+                <option value="">— بدون مورد —</option>
+                ${sups.map((s) => `<option value="${esc(s.key)}">${esc(s.name)} [${esc(s.department)}]</option>`).join("")}
+              </select>
+            </div>
+          </div>
+          <div style="margin-top:10px">
+            <label>وصف / ملاحظة</label>
+            <input id="eNote" placeholder="مثال: شحن رصيد ستورم / دفع استضافة Render" />
+          </div>
+          <div style="margin-top:12px" class="actions-bar">
+            <button class="btn green" data-action="save-entry" ${state.busy ? "disabled" : ""}>✅ حفظ القيد بالدفتر</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>💾 النسخ الاحتياطي والتصدير</h2>
+          <p style="font-size:12px;color:var(--muted);margin-top:0">يُرسل ملف النسخة الاحتياطية مباشرة إلى محادثتك في تيليجرام (يضم جميع العملاء، المعاملات، أرشيف المدفوعات الدائم، الموردين، والدفتر المحاسبي).</p>
+          <div class="actions-bar">
+            <button class="btn" data-action="export-json">💾 إرسال نسخة كاملة (JSON)</button>
+            <button class="btn green" data-action="export-csv">📄 إرسال الدفتر (Excel CSV)</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function render() {
+      if (!state.data) return;
+      const d = state.data;
+      let body = "";
+      if (state.tab === "overview") body = renderOverview(d);
+      else if (state.tab === "depts") body = renderDepts(d);
+      else if (state.tab === "wallets") body = renderWalletsSuppliers(d);
+      else if (state.tab === "archive") body = renderArchiveAndCustomers(d);
+      else if (state.tab === "entry") body = renderEntryAndBackup(d);
+
+      document.getElementById("content").innerHTML = `
+        <div class="ranges">
+          ${[["today","اليوم"],["7d","7 أيام"],["30d","30 يوماً"],["all","الكل"]].map(([k,v]) => `<button class="chip ${state.range===k?"active":""}" data-range="${k}">${v}</button>`).join("")}
+        </div>
+        <div class="tabs">
+          ${[["overview","📒 نظرة عامة"],["depts","📊 الأقسام"],["wallets","🏦 المحافظ والموردين"],["archive","🛡 الأرشيف والعملاء"],["entry","➕ قيد وتصدير"]].map(([k,v]) => `<button class="chip ${state.tab===k?"active":""}" data-tab="${k}">${v}</button>`).join("")}
+        </div>
+        ${body}
+      `;
+      bind();
+    }
+
+    function bind() {
+      document.querySelectorAll("[data-range]").forEach((el) => {
+        el.onclick = () => { state.range = el.dataset.range; loadData(false); };
+      });
+      document.querySelectorAll("[data-tab]").forEach((el) => {
+        el.onclick = () => { state.tab = el.dataset.tab; render(); };
+      });
+      const refreshBtn = document.querySelector('[data-action="refresh-live"]');
+      if (refreshBtn) refreshBtn.onclick = () => loadData(true);
+
+      const searchBtn = document.querySelector('[data-action="search-archive"]');
+      if (searchBtn) {
+        searchBtn.onclick = () => {
+          state.archiveMethod = document.getElementById("archMethod").value;
+          state.archiveQuery = document.getElementById("archQuery").value.trim();
+          loadData(false);
+        };
+      }
+
+      const saveBtn = document.querySelector('[data-action="save-entry"]');
+      if (saveBtn) {
+        saveBtn.onclick = async () => {
+          const kind = document.getElementById("eKind").value;
+          const amountUsd = Number(document.getElementById("eAmount").value);
+          const accountKey = document.getElementById("eAccount").value;
+          const supplierKey = document.getElementById("eSupplier").value || null;
+          const note = document.getElementById("eNote").value.trim();
+          if (!Number.isFinite(amountUsd) || (kind !== "opening" && amountUsd <= 0)) {
+            notify("أدخل مبلغاً صحيحاً بالدولار.");
+            return;
+          }
+          try {
+            saveBtn.disabled = true;
+            await api("/admin/api/accounting/entry", { kind, amountUsd, accountKey, supplierKey, note });
+            notify("✅ تم حفظ القيد المحاسبي بنجاح.");
+            await loadData(false);
+          } catch (err) {
+            notify("❌ " + err.message);
+            saveBtn.disabled = false;
+          }
+        };
+      }
+
+      const expJson = document.querySelector('[data-action="export-json"]');
+      if (expJson) {
+        expJson.onclick = async () => {
+          try {
+            await api("/admin/api/accounting/export", { format: "json" });
+            notify("✅ تم إرسال النسخة الاحتياطية الكاملة (JSON) إلى محادثتك في تيليجرام.");
+          } catch (err) { notify("❌ " + err.message); }
+        };
+      }
+
+      const expCsv = document.querySelector('[data-action="export-csv"]');
+      if (expCsv) {
+        expCsv.onclick = async () => {
+          try {
+            await api("/admin/api/accounting/export", { format: "csv" });
+            notify("✅ تم إرسال ملف Excel CSV إلى محادثتك في تيليجرام.");
+          } catch (err) { notify("❌ " + err.message); }
+        };
+      }
+    }
+
+    loadData(false);
+  </script>
+</body>
+</html>

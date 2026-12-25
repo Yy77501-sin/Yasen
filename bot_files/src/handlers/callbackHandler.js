@@ -1,4 +1,5 @@
-const { ADMIN_ID, isAdminUser, CRYPTO_PAY_TOKEN, CRYPTOMUS_MERCHANT_ID, SUPPORT_USERNAME, SUPPORT_URL } = require("../config");
+const { ADMIN_ID, isAdminUser, CRYPTO_PAY_TOKEN, CRYPTOMUS_MERCHANT_ID, SUPPORT_USERNAME, SUPPORT_URL, getRuntimePublicBaseUrl, PUBLIC_BASE_URL } = require("../config");
+const { getAccountingService } = require("../services/accountingService");
 const { SERVICE_KEYS } = require("../constants/menu");
 const { getArray, t, getUserLang } = require("../locales");
 const { escapeHtml, RUB_PER_USD, formatUsdInCurrency, getUserDisplayCurrency, formatUserBalance } = require("../utils/formatters");
@@ -235,6 +236,145 @@ async function handleAdminCallbacks(bot, query, appStore) {
           logBotError("admin:finance_center", err);
           await safeTelegramCall("admin.finance.err", () =>
             bot.sendMessage(chatId, `❌ تعذر إعداد التقرير المالي: ${escapeHtml(err.message)}`, { parse_mode: "HTML" })
+          );
+        }
+        return true;
+      }
+
+      case "admin:acc_wallets": {
+        const acc = getAccountingService();
+        const menu = acc.buildWalletsAndSuppliersMessage(appStore);
+        await safeTelegramCall("admin.accWallets", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:acc_refresh_live": {
+        const waitMsg = await safeTelegramCall("admin.accRefresh.wait", () =>
+          bot.sendMessage(chatId, "⏳ جاري جلب الأرصدة الحقيقية من جميع المواقع المزودة وحفظها بالنظام المحاسبي...")
+        );
+        try {
+          const acc = getAccountingService();
+          acc.syncFromAppStore(appStore);
+          const tgList = Object.values(appStore.getTgReadyProviders?.() || {});
+          const waList = Object.values(appStore.getWaReadyProviders?.() || {});
+          const smmList = appStore.getSmmProviders?.() || [];
+          await Promise.all([
+            ...tgList.map(async (p) => {
+              const r = await checkSmsProviderBalance(p.key, appStore);
+              if (r && r.success) acc.updateSupplierLiveBalance(p.key, { balanceRaw: r.balance, currency: r.currency || "USD" });
+            }),
+            ...waList.map(async (p) => {
+              const r = await checkSmsProviderBalance(p.key, appStore);
+              if (r && r.success) acc.updateSupplierLiveBalance(p.key, { balanceRaw: r.balance, currency: r.currency || "USD" });
+            }),
+            ...smmList.map(async (p) => {
+              const r = await checkSmmProviderBalance(p);
+              if (r && r.success) acc.updateSupplierLiveBalance(String(p.id || p.name), { balanceRaw: r.balance, currency: r.currency || "USD" });
+            }),
+          ]);
+          const menu = acc.buildWalletsAndSuppliersMessage(appStore);
+          if (waitMsg?.message_id) {
+            await safeTelegramCall("admin.accRefresh.edit", () =>
+              bot.editMessageText(menu.text, {
+                chat_id: chatId,
+                message_id: waitMsg.message_id,
+                parse_mode: "HTML",
+                reply_markup: menu.keyboard,
+              })
+            );
+          } else {
+            await safeTelegramCall("admin.accRefresh.send", () =>
+              bot.sendMessage(chatId, menu.text, { parse_mode: "HTML", reply_markup: menu.keyboard })
+            );
+          }
+        } catch (err) {
+          logBotError("admin:acc_refresh_live", err);
+          await safeTelegramCall("admin.accRefresh.err", () =>
+            bot.sendMessage(chatId, `❌ تعذر تحديث الأرصدة: ${escapeHtml(err.message)}`, { parse_mode: "HTML" })
+          );
+        }
+        return true;
+      }
+
+      case "admin:acc_new_entry": {
+        const text = [
+          "➕ <b>تسجيل قيد محاسبي جديد</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          "اختر نوع القيد الذي تريد إضافته إلى الدفتر المحاسبي:",
+        ].join("\n");
+        const keyboard = {
+          inline_keyboard: [
+            [
+              { text: "📈 دخل إضافي", callback_data: "admin:acc_entry:income", style: "success" },
+              { text: "📤 مصروف / سحب", callback_data: "admin:acc_entry:expense", style: "danger" },
+            ],
+            [
+              { text: "🔌 إيداع لمورد API", callback_data: "admin:acc_entry:supplier_fund" },
+              { text: "💼 ضبط رصيد افتتاحي", callback_data: "admin:acc_entry:opening" },
+            ],
+            [{ text: "🔙 العودة للنظام المحاسبي", callback_data: "admin:acc_hub:all" }],
+          ],
+        };
+        await safeTelegramCall("admin.accNewEntry", () =>
+          bot.editMessageText(text, { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: keyboard })
+        );
+        return true;
+      }
+
+      case "admin:acc_export_json": {
+        await safeTelegramCall("admin.accExportJson.wait", () =>
+          bot.sendMessage(chatId, "💾 جاري تجهيز النسخة الاحتياطية الكاملة (العملاء + المعاملات + أرشيف الدفعات + الموردين + الدفتر المحاسبي)...")
+        );
+        try {
+          const acc = getAccountingService();
+          const bundle = acc.buildFullBackupBundle(appStore);
+          const buf = Buffer.from(JSON.stringify(bundle, null, 2), "utf8");
+          const stamp = new Date().toISOString().slice(0, 10);
+          await safeTelegramCall("admin.accExportJson.doc", () =>
+            bot.sendDocument(
+              chatId,
+              buf,
+              {
+                caption: `💾 <b>نسخة احتياطية كاملة — TopSIM</b>\n• العملاء: <code>${bundle.users.length}</code>\n• المعاملات: <code>${bundle.transactions.length}</code>\n• أرشيف المدفوعات: <code>${bundle.paymentsArchive.length}</code>\n• القيود المحاسبية: <code>${bundle.accountingLedger.journal.length}</code>`,
+                parse_mode: "HTML",
+              },
+              { filename: `topsim-full-backup-${stamp}.json`, contentType: "application/json" }
+            )
+          );
+        } catch (err) {
+          logBotError("admin:acc_export_json", err);
+          await safeTelegramCall("admin.accExportJson.err", () =>
+            bot.sendMessage(chatId, `❌ تعذر إنشاء النسخة الاحتياطية: ${escapeHtml(err.message)}`, { parse_mode: "HTML" })
+          );
+        }
+        return true;
+      }
+
+      case "admin:acc_export_csv": {
+        try {
+          const acc = getAccountingService();
+          const csv = acc.buildAccountingCsv(appStore);
+          const buf = Buffer.from(csv, "utf8");
+          const stamp = new Date().toISOString().slice(0, 10);
+          await safeTelegramCall("admin.accExportCsv.doc", () =>
+            bot.sendDocument(
+              chatId,
+              buf,
+              { caption: "📄 <b>تقرير الدفتر المحاسبي (Excel CSV)</b>\nيدعم اللغة العربية مباشرة.", parse_mode: "HTML" },
+              { filename: `topsim-accounting-${stamp}.csv`, contentType: "text/csv; charset=utf-8" }
+            )
+          );
+        } catch (err) {
+          logBotError("admin:acc_export_csv", err);
+          await safeTelegramCall("admin.accExportCsv.err", () =>
+            bot.sendMessage(chatId, `❌ تعذر تصدير CSV: ${escapeHtml(err.message)}`, { parse_mode: "HTML" })
           );
         }
         return true;
@@ -1224,6 +1364,79 @@ async function handleAdminCallbacks(bot, query, appStore) {
               parse_mode: "HTML",
               reply_markup: menu.keyboard,
             })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:acc_hub:")) {
+          const range = query.data.split(":")[2] || "all";
+          const acc = getAccountingService();
+          const base = String(getRuntimePublicBaseUrl() || PUBLIC_BASE_URL || "").replace(/\/+$/, "");
+          const webUrl = base ? `${base}/admin/accounting` : "";
+          const menu = acc.buildAccountingHubMessage(appStore, range, webUrl);
+          await safeTelegramCall("admin.accHub", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:stats_hub:")) {
+          const parts = query.data.split(":");
+          const dept = parts[2] || "tg";
+          const range = parts[3] || "all";
+          const acc = getAccountingService();
+          const menu = acc.buildDepartmentStatsMessage(appStore, dept, range);
+          await safeTelegramCall("admin.statsHub", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:acc_archive:")) {
+          const parts = query.data.split(":");
+          const method = parts[2] || "all";
+          const page = Math.max(0, Number(parts[3] || 0));
+          const acc = getAccountingService();
+          const menu = acc.buildPaymentsArchiveMessage(appStore, method, page);
+          await safeTelegramCall("admin.accArchive", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:acc_entry:")) {
+          const kind = query.data.split(":")[2] || "expense";
+          const hints = {
+            income: "📈 <b>تسجيل دخل إضافي</b>\nأرسل سطراً بالشكل التالي:\n<code>المبلغ المحفظة الوصف</code>\nمثال:\n<code>25 binance ربح بيع خارجي</code>\n\nالمحافظ المتاحة: <code>jeeb</code>, <code>kuraimi_pos</code>, <code>binance</code>, <code>stars</code>, <code>crypto</code>, <code>cash_other</code>",
+            expense: "📤 <b>تسجيل مصروف أو سحب</b>\nأرسل سطراً بالشكل التالي:\n<code>المبلغ المحفظة الوصف</code>\nمثال:\n<code>10 jeeb اشتراك استضافة Render</code>\n\nالمحافظ المتاحة: <code>jeeb</code>, <code>kuraimi_pos</code>, <code>binance</code>, <code>stars</code>, <code>crypto</code>, <code>cash_other</code>",
+            supplier_fund: "🔌 <b>تسجيل إيداع لمورد API</b>\nأرسل سطراً بالشكل التالي:\n<code>المبلغ المحفظة معرّف_المورد الوصف</code>\nمثال:\n<code>50 binance tg_storm شحن ستورم</code>\n(أو اكتب <code>auto</code> كمعرف مورد)",
+            opening: "💼 <b>ضبط رصيد افتتاحي لمحفظة</b>\nأرسل سطراً بالشكل التالي:\n<code>المبلغ المحفظة</code>\nمثال:\n<code>120 binance</code>",
+          };
+          setUserState(query.from.id, "ADMIN_ACC_ENTRY", { kind });
+          await safeTelegramCall("admin.accEntryPrompt", () =>
+            bot.sendMessage(
+              chatId,
+              `${hints[kind] || hints.expense}\n\nأو أرسل <b>إلغاء</b> للتراجع.`,
+              {
+                parse_mode: "HTML",
+                reply_markup: { inline_keyboard: [[{ text: "❌ إلغاء", callback_data: "admin:acc_hub:all" }]] },
+              }
+            )
           );
           return true;
         }

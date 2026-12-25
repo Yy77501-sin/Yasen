@@ -8,6 +8,14 @@ const {
 } = require("../config");
 const { loadData, saveData, flushAllPendingWrites } = require("./jsonStorage");
 
+function safeGetAccounting() {
+  try {
+    return require("./accountingService").getAccountingService();
+  } catch (_) {
+    return null;
+  }
+}
+
 class AppStore {
   constructor() {
     this.users = [];
@@ -307,6 +315,8 @@ class AppStore {
 
   flushAll() {
     this.persistAll({ immediate: true });
+    const acc = safeGetAccounting();
+    if (acc) acc.flushAll();
     flushAllPendingWrites();
   }
 
@@ -580,13 +590,18 @@ class AppStore {
   }
 
   addTransaction(entry) {
-    this.transactions.push({
+    const tx = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       createdAt: new Date().toISOString(),
       ...entry,
-    });
+    };
+    this.transactions.push(tx);
     this.persistAll();
-    return this.transactions[this.transactions.length - 1];
+    try {
+      const acc = safeGetAccounting();
+      if (acc) acc.hookTransaction(tx, this);
+    } catch (_) {}
+    return tx;
   }
 
   getRecentTransactionsForUser(userId, limit = 5) {
@@ -617,6 +632,10 @@ class AppStore {
       ...updates,
     };
     this.persistAll();
+    try {
+      const acc = safeGetAccounting();
+      if (acc) acc.hookTransaction(this.transactions[index], this);
+    } catch (_) {}
     return this.transactions[index];
   }
 
@@ -695,6 +714,19 @@ class AppStore {
         return rec;
       }
     }
+    try {
+      const acc = safeGetAccounting();
+      const archived = acc ? acc.findArchivedPayment(m, tx) : null;
+      if (archived) {
+        return {
+          ...archived,
+          normalizedTxId: archived.refId || tx,
+          txId: archived.refId || tx,
+          claimed: archived.status === "claimed",
+          claimedByUserId: archived.userId || null,
+        };
+      }
+    } catch (_) {}
     return null;
   }
 
@@ -833,6 +865,30 @@ class AppStore {
     if (this.config.receivedGatewayPayments.length > 1000) {
       this.config.receivedGatewayPayments = this.config.receivedGatewayPayments.slice(-1000);
     }
+    // Archive permanently in unlimited payments_archive.json (NEVER evicted!)
+    try {
+      const acc = safeGetAccounting();
+      if (acc) {
+        acc.archivePayment({
+          id: record.id,
+          method: record.method,
+          refId: record.hasTxId ? record.txId : record.normalizedTxId,
+          claimedTxId: record.claimedTxId || "",
+          userId: record.claimedByUserId || null,
+          senderPhone: record.senderPhone || record.senderPhoneNormalized || "",
+          amountLocal: record.amountLocal,
+          currency: record.currency,
+          amountUsd: currency === "YER"
+            ? Number((amountLocal / Math.max(1, Number(this.getJeebSettings().yerPerUsd || 535))).toFixed(2))
+            : Number(amountLocal.toFixed(2)),
+          status: record.claimed ? "claimed" : "received",
+          source: record.source,
+          rawPreview: record.rawPreview,
+          receivedAt: record.receivedAt,
+          claimedAt: record.claimedAt,
+        }, { immediate: true });
+      }
+    } catch (_) {}
     this.persistAll({ immediate: true });
     return { record, isDuplicate: false };
   }
@@ -848,6 +904,17 @@ class AppStore {
       target.claimedTxId = String(claimedTxId).trim().toLowerCase();
     }
     target.claimedAt = new Date().toISOString();
+    try {
+      const acc = safeGetAccounting();
+      if (acc) {
+        acc.markArchivedPaymentClaimed(
+          target.method,
+          target.hasTxId ? target.txId : target.normalizedTxId,
+          userId,
+          { claimedTxId }
+        );
+      }
+    } catch (_) {}
     this.persistAll();
     return target;
   }

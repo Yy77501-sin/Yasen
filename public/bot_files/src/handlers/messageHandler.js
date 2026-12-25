@@ -441,6 +441,54 @@ async function handleAdminState(bot, msg, appStore) {
       return true;
     }
 
+    if (state.name === "ADMIN_ACC_ENTRY") {
+      const kind = String(state.kind || "expense");
+      const normalized = textTrim.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+      const parts = normalized.split(/\s+/);
+      const amountUsd = Number(parts[0]);
+      if (!Number.isFinite(amountUsd) || amountUsd < 0 || (kind !== "opening" && amountUsd <= 0)) {
+        await safeTelegramCall("handleAdminState.accInvalidAmt", () =>
+          bot.sendMessage(msg.chat.id, "⚠️ المبلغ غير صالح. مثال: <code>15 jeeb وصف العملية</code>", { parse_mode: "HTML" })
+        );
+        return true;
+      }
+      const accountKey = parts[1] || "cash_other";
+      let supplierKey = null;
+      let note = "";
+      if (kind === "supplier_fund") {
+        supplierKey = parts[2] && parts[2] !== "auto" ? parts[2] : null;
+        note = parts.slice(3).join(" ");
+      } else {
+        note = parts.slice(2).join(" ");
+      }
+
+      try {
+        const acc = require("../services/accountingService").getAccountingService();
+        acc.syncFromAppStore(appStore);
+        acc.addManualEntry({
+          kind,
+          accountKey,
+          supplierKey,
+          amountUsd,
+          note: note || `قيد يدوي (${kind})`,
+          createdBy: msg.from.id,
+        });
+        clearUserState(msg.from.id);
+        const menu = acc.buildAccountingHubMessage(appStore, "all");
+        await safeTelegramCall("handleAdminState.accDone", () =>
+          bot.sendMessage(msg.chat.id, `✅ تم تسجيل القيد بنجاح (<b>$${amountUsd.toFixed(2)}</b> — <code>${escapeHtml(accountKey)}</code>).`, { parse_mode: "HTML" })
+        );
+        await safeTelegramCall("handleAdminState.accHub", () =>
+          bot.sendMessage(msg.chat.id, menu.text, { parse_mode: "HTML", reply_markup: menu.keyboard })
+        );
+      } catch (err) {
+        await safeTelegramCall("handleAdminState.accErr", () =>
+          bot.sendMessage(msg.chat.id, `❌ خطأ: ${escapeHtml(err.message)}`, { parse_mode: "HTML" })
+        );
+      }
+      return true;
+    }
+
     if (state.name === "AWAITING_ADD_BALANCE_ID") {
       const targetUserId = Number(msg.text.trim());
       const target = appStore.findUserById(targetUserId);

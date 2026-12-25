@@ -257,7 +257,11 @@ function getAdminPanelKeyboard(lang = "ar") {
   return {
     inline_keyboard: [
       [
-        { text: isAr ? "💰 المركز المالي والأرصدة" : "💰 Financial Center", callback_data: "admin:finance_center", style: "success" },
+        { text: isAr ? "📒 النظام المحاسبي الكلي" : "📒 Full Accounting", callback_data: "admin:acc_hub:all", style: "success" },
+        { text: isAr ? "📊 إحصائيات الأقسام" : "📊 Dept Stats", callback_data: "admin:stats_hub:tg:all", style: "primary" },
+      ],
+      [
+        { text: isAr ? "💰 المركز المالي والأرصدة" : "💰 Financial Center", callback_data: "admin:finance_center" },
         { text: isAr ? "🩺 المشكلات والتشخيص" : "🩺 Diagnostics", callback_data: "admin:diagnostics", style: "danger" },
       ],
       [
@@ -277,7 +281,7 @@ function getAdminPanelKeyboard(lang = "ar") {
         { text: isAr ? "💳 شحن رصيدي (المالك)" : "💳 Topup Owner", callback_data: "admin:add_my_balance" },
       ],
       [
-        { text: isAr ? "📦 النسخ الاحتياطي" : "📦 Backup", callback_data: "admin:upload_data" },
+        { text: isAr ? "💾 نسخة احتياطية كاملة" : "💾 Full Backup", callback_data: "admin:acc_export_json" },
         { text: isAr ? "🔙 العودة للقائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" },
       ],
     ],
