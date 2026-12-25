@@ -49,6 +49,8 @@ class AppStore {
       giftCodes: {},
       temporaryEmailInventory: {},
       receivedGatewayPayments: [],
+      maintenanceMode: false,
+      maintenanceMessage: "Bot stopped update",
       jeebSettings: {
         accountId: String(process.env.JEEB_ACCOUNT_ID || "").trim(),
         accountName: String(process.env.JEEB_ACCOUNT_NAME || "").trim(),
@@ -252,6 +254,10 @@ class AppStore {
       receivedGatewayPayments: Array.isArray(loaded.receivedGatewayPayments)
         ? loaded.receivedGatewayPayments.slice(-1000)
         : [],
+      maintenanceMode: Boolean(loaded.maintenanceMode),
+      maintenanceMessage:
+        String(loaded.maintenanceMessage || defaults.maintenanceMessage || "Bot stopped update").trim() ||
+        "Bot stopped update",
       webhookAttempts: Array.isArray(loaded.webhookAttempts)
         ? loaded.webhookAttempts.slice(-25)
         : [],
@@ -1101,6 +1107,10 @@ class AppStore {
       temporaryEmailInventory: {},
       receivedGatewayPayments: [],
       webhookAttempts: [],
+      maintenanceMode: Boolean(this.config?.maintenanceMode),
+      maintenanceMessage:
+        String(this.config?.maintenanceMessage || baseCfg.maintenanceMessage || "Bot stopped update").trim() ||
+        "Bot stopped update",
     };
     try {
       const acc = safeGetAccounting();
@@ -1638,6 +1648,32 @@ class AppStore {
       this.users.find((u) => String(u.username || "").toLowerCase().includes(q) || String(u.firstName || "").toLowerCase().includes(q)) ||
       null
     );
+  }
+
+  isMaintenanceMode() {
+    return Boolean(this.config?.maintenanceMode);
+  }
+
+  getMaintenanceMessage() {
+    return String(this.config?.maintenanceMessage || "Bot stopped update").trim() || "Bot stopped update";
+  }
+
+  setMaintenanceMode(enabled, message = null) {
+    this.config.maintenanceMode = Boolean(enabled);
+    if (message !== null && message !== undefined && String(message).trim()) {
+      this.config.maintenanceMessage = String(message).trim();
+    } else if (!this.config.maintenanceMessage) {
+      this.config.maintenanceMessage = "Bot stopped update";
+    }
+    this.flushAll();
+    return {
+      maintenanceMode: this.config.maintenanceMode,
+      maintenanceMessage: this.getMaintenanceMessage(),
+    };
+  }
+
+  toggleMaintenanceMode() {
+    return this.setMaintenanceMode(!this.isMaintenanceMode());
   }
 }
 

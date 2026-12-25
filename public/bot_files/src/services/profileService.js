@@ -532,9 +532,13 @@ function buildAdminPanelText(lang, appStore = null) {
   const tgCount = Object.keys(appStore.getTgReadyProviders ? appStore.getTgReadyProviders() : {}).length;
   const smmCount = (appStore.getSmmProviders ? appStore.getSmmProviders() : []).length;
 
+  const isMaintenance = typeof appStore.isMaintenanceMode === "function" ? appStore.isMaintenanceMode() : false;
+  const maintenanceLabel = typeof appStore.getMaintenanceMessage === "function" ? appStore.getMaintenanceMessage() : "Bot stopped update";
+
   return [
     "👑 <b>مركز قيادة المالك (سري للمالك فقط)</b>",
     FRAME,
+    `🚦 <b>حالة البوت:</b> ${isMaintenance ? `🔴 <b>متوقف للصيانة</b> (<code>${maintenanceLabel}</code>)` : "🟢 <b>يعمل بشكل طبيعي</b>"}`,
     `👥 <b>العملاء:</b> <code>${fin.totalUsers}</code> | <b>محافظ العملاء:</b> <code>$${formatUsd(fin.totalLiabilityUsd)}</code> (<code>${formatRuble(fin.totalRub)} ₽</code>)`,
     `💹 <b>أرباح اليوم:</b> <code>${formatRuble(fin.todayProfitsRub)} ₽</code> | ⚠️ <b>أخطاء مسجلة:</b> <code>${errCount}</code>`,
     FRAME,
@@ -647,15 +651,19 @@ module.exports = {
     sendOrEditMessage(bot, chatId, buildPublicStatsText(options.lang || "ar", stats), getBackToMainMenuKeyboard(options.lang || "ar"), options.messageId, "sendPublicStats"),
   sendTransferInstructions: (bot, chatId, options = {}) =>
     sendOrEditMessage(bot, chatId, buildTransferText(options.lang || "ar"), getBackToMainMenuKeyboard(options.lang || "ar"), options.messageId, "sendTransferInstructions"),
-  sendAdminPanel: (bot, chatId, options = {}) =>
-    sendOrEditMessage(
+  sendAdminPanel: (bot, chatId, options = {}) => {
+    const isMaintenance = Boolean(
+      options.appStore && typeof options.appStore.isMaintenanceMode === "function" && options.appStore.isMaintenanceMode()
+    );
+    return sendOrEditMessage(
       bot,
       chatId,
       buildAdminPanelText(options.lang || "ar", options.appStore || null),
-      getAdminPanelKeyboard(options.lang || "ar"),
+      getAdminPanelKeyboard(options.lang || "ar", { maintenanceMode: isMaintenance }),
       options.messageId,
       "sendAdminPanel"
-    ),
+    );
+  },
   sendServiceToggleMenu: (bot, chatId, services, options = {}) =>
     sendOrEditMessage(bot, chatId, `<b>${t(options.lang || "ar", "admin_btn_manage_services")}</b>`, getServicesManagementKeyboard(services, "toggle", options.lang || "ar"), options.messageId, "sendServiceToggleMenu"),
   sendServicePricesMenu: (bot, chatId, services, options = {}) =>

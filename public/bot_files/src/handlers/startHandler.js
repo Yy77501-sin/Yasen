@@ -295,8 +295,25 @@ async function applyReferralReward(bot, user, appStore) {
   }
 }
 
+function isBlockedByMaintenance(userId, appStore) {
+  if (!appStore || typeof appStore.isMaintenanceMode !== "function") {
+    return false;
+  }
+  if (!appStore.isMaintenanceMode()) {
+    return false;
+  }
+  return !isAdminUser(userId);
+}
+
 async function handleStart(bot, msg, appStore) {
   try {
+    if (isBlockedByMaintenance(msg.from?.id, appStore)) {
+      await safeTelegramCall("handleStart.maintenance", () =>
+        bot.sendMessage(msg.chat.id, appStore.getMaintenanceMessage())
+      );
+      return;
+    }
+
     const rawText = String(msg.text || "");
     const payload = rawText.split(/\s+/)[1] || null;
     const invitedBy = payload && /^\d+$/.test(payload) && Number(payload) !== msg.from.id ? payload : null;
@@ -452,4 +469,5 @@ module.exports = {
   sendCaptchaChallenge,
   ensureOnboardingComplete,
   notifyAdmin,
+  isBlockedByMaintenance,
 };

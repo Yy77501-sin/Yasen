@@ -252,10 +252,20 @@ function getChannelsKeyboard(lang = "ar") {
   };
 }
 
-function getAdminPanelKeyboard(lang = "ar") {
+function getAdminPanelKeyboard(lang = "ar", options = {}) {
   const isAr = lang === "ar";
+  const isMaintenance = Boolean(options.maintenanceMode);
   return {
     inline_keyboard: [
+      [
+        {
+          text: isMaintenance
+            ? (isAr ? "🟢 تشغيل البوت (إنهاء الصيانة)" : "🟢 Start Bot (Resume)")
+            : (isAr ? "🔴 إيقاف البوت (وضع الصيانة)" : "🔴 Stop Bot (Maintenance)"),
+          callback_data: "admin:toggle_maintenance",
+          style: isMaintenance ? "success" : "danger",
+        },
+      ],
       [
         { text: isAr ? "📒 النظام المحاسبي الكلي" : "📒 Full Accounting", callback_data: "admin:acc_hub:all", style: "success" },
         { text: isAr ? "📊 إحصائيات الأقسام" : "📊 Dept Stats", callback_data: "admin:stats_hub:tg:all", style: "primary" },

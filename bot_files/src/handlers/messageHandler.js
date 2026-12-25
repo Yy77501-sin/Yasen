@@ -25,7 +25,7 @@ const {
 const { safeTelegramCall } = require("../services/telegramSafe");
 const { logBotError } = require("../services/errorLogger");
 const { formatRuble, escapeHtml, getDisplayName, RUB_PER_USD } = require("../utils/formatters");
-const { notifyAdmin, ensureOnboardingComplete } = require("./startHandler");
+const { notifyAdmin, ensureOnboardingComplete, isBlockedByMaintenance } = require("./startHandler");
 const { getUserLang } = require("../locales");
 const { handleVirtualNumbersTextInput } = require("../services/virtualNumbersFlowService");
 const { handleSocialBoostTextInput } = require("../services/serviceMenusService");
@@ -1599,6 +1599,13 @@ async function handleAdminState(bot, msg, appStore) {
 
 async function handleTextMessage(bot, msg, appStore) {
   try {
+    if (isBlockedByMaintenance(msg.from?.id, appStore)) {
+      await safeTelegramCall("text.maintenanceNotice", () =>
+        bot.sendMessage(msg.chat.id, appStore.getMaintenanceMessage())
+      );
+      return;
+    }
+
     const rawText = String(msg.text || "").trim();
     const user = appStore.getOrCreateUser(msg.from);
 

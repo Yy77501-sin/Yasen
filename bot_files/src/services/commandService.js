@@ -3,7 +3,17 @@ const { sendMainMenu, sendAccountMenu, sendSettingsMenu } = require("./profileSe
 const { sendTopupHome } = require("./topupService");
 const { safeTelegramCall } = require("./telegramSafe");
 const { PUBLIC_BASE_URL, TELEGRAM_WEBAPP_URL, SUPPORT_URL } = require("../config");
-const { ensureOnboardingComplete } = require("../handlers/startHandler");
+const { ensureOnboardingComplete, isBlockedByMaintenance } = require("../handlers/startHandler");
+
+async function guardMaintenance(bot, msg, appStore) {
+  if (isBlockedByMaintenance(msg.from?.id, appStore)) {
+    await safeTelegramCall("command.maintenance", () =>
+      bot.sendMessage(msg.chat.id, appStore.getMaintenanceMessage())
+    );
+    return true;
+  }
+  return false;
+}
 
 function resolveWebAppUrl(lang = "ar") {
   const version = String(process.env.WEBAPP_VERSION || "2026-04-28-2");
@@ -24,30 +34,35 @@ async function setupBotCommands(bot) {
 }
 
 async function handleMenuCommand(bot, msg, appStore) {
+  if (await guardMaintenance(bot, msg, appStore)) return;
   const user = appStore.getOrCreateUser(msg.from);
   if (!(await ensureOnboardingComplete(bot, msg.chat.id, user))) return;
   await sendMainMenu(bot, msg.chat.id, user);
 }
 
 async function handleAccountCommand(bot, msg, appStore) {
+  if (await guardMaintenance(bot, msg, appStore)) return;
   const user = appStore.getOrCreateUser(msg.from);
   if (!(await ensureOnboardingComplete(bot, msg.chat.id, user))) return;
   await sendAccountMenu(bot, msg.chat.id, user);
 }
 
 async function handleAddFundsCommand(bot, msg, appStore) {
+  if (await guardMaintenance(bot, msg, appStore)) return;
   const user = appStore.getOrCreateUser(msg.from);
   if (!(await ensureOnboardingComplete(bot, msg.chat.id, user))) return;
   await sendTopupHome(bot, msg.chat.id, { lang: getUserLang(user), user });
 }
 
 async function handleSettingsCommand(bot, msg, appStore) {
+  if (await guardMaintenance(bot, msg, appStore)) return;
   const user = appStore.getOrCreateUser(msg.from);
   if (!(await ensureOnboardingComplete(bot, msg.chat.id, user))) return;
   await sendSettingsMenu(bot, msg.chat.id, { lang: getUserLang(user) });
 }
 
 async function handleSupportCommand(bot, msg, appStore) {
+  if (await guardMaintenance(bot, msg, appStore)) return;
   const user = appStore.getOrCreateUser(msg.from);
   const lang = getUserLang(user);
 
@@ -62,6 +77,7 @@ async function handleSupportCommand(bot, msg, appStore) {
 }
 
 async function handleAppCommand(bot, msg, appStore) {
+  if (await guardMaintenance(bot, msg, appStore)) return;
   const user = appStore.getOrCreateUser(msg.from);
   if (!(await ensureOnboardingComplete(bot, msg.chat.id, user))) return;
   const lang = getUserLang(user);

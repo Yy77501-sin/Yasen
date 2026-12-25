@@ -212,6 +212,22 @@ async function handleAdminCallbacks(bot, query, appStore) {
         await sendAdminPanel(bot, chatId, { messageId, lang: getUserLang(appStore.findUserById(query.from.id)), appStore });
         return true;
 
+      case "admin:toggle_maintenance": {
+        const result = appStore.toggleMaintenanceMode();
+        const alertText = result.maintenanceMode
+          ? `🔴 تم إيقاف البوت للصيانة.\nالرسالة للعملاء: ${result.maintenanceMessage}`
+          : "🟢 تم تشغيل البوت وعاد للعمل للجميع.";
+        await safeTelegramCall("admin.toggleMaintenance.answer", () =>
+          bot.answerCallbackQuery(query.id, { text: alertText, show_alert: true })
+        );
+        await sendAdminPanel(bot, chatId, {
+          messageId,
+          lang: getUserLang(appStore.findUserById(query.from.id)),
+          appStore,
+        });
+        return true;
+      }
+
       case "admin:finance_center": {
         const waitMsg = await safeTelegramCall("admin.finance.wait", () =>
           bot.sendMessage(chatId, "⏳ جاري حساب أرصدة العملاء وفحص جميع أرصدتك في المواقع (WhatsApp + Telegram + SMM)...")

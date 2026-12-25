@@ -78,6 +78,7 @@ const {
   handleStart,
   handleLanguageSelection,
   handleCaptchaInput,
+  isBlockedByMaintenance,
 } = require("./handlers/startHandler");
 const { handleAdminCommand } = require("./handlers/adminHandler");
 const { handleTextMessage } = require("./handlers/messageHandler");
@@ -510,6 +511,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           }
 
           const verifiedUserId = Number(initCheck.user.id);
+          if (isBlockedByMaintenance(verifiedUserId, appStore)) {
+            res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
+            return;
+          }
           const verifiedUser = appStore.getOrCreateUser(initCheck.user);
           if (verifiedUser?.isBanned) {
             res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
@@ -618,6 +624,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
           const verifiedUserId = Number(initCheck.user.id);
+          if (isBlockedByMaintenance(verifiedUserId, appStore)) {
+            res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
+            return;
+          }
           const verifiedUser = appStore.getOrCreateUser(initCheck.user);
           if (verifiedUser?.isBanned) {
             res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
@@ -655,6 +666,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
           const verifiedUserId = Number(initCheck.user.id);
+          if (isBlockedByMaintenance(verifiedUserId, appStore)) {
+            res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
+            return;
+          }
           const verifiedUser = appStore.getOrCreateUser(initCheck.user);
           if (verifiedUser?.isBanned) {
             res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
@@ -857,6 +873,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         try {
           const payload = await readJsonBody(req);
           const userId = Number(payload?.user_id || 0);
+          if (isBlockedByMaintenance(userId, appStore)) {
+            res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
+            return;
+          }
           const targetId = Number(payload?.target_id || 0);
           const currency = String(payload?.currency || "RUB").toUpperCase();
           const amount = Number(payload?.amount || 0);
@@ -931,6 +952,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         try {
           const payload = await readJsonBody(req);
           const userId = Number(payload?.user_id || 0);
+          if (isBlockedByMaintenance(userId, appStore)) {
+            res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
+            return;
+          }
           const from = String(payload?.from || "RUB").toUpperCase();
           const to = String(payload?.to || "USD").toUpperCase();
           const amount = Number(payload?.amount || 0);
@@ -1065,6 +1091,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
           const verifiedUser = appStore.getOrCreateUser(initCheck.user);
+          if (isBlockedByMaintenance(verifiedUser?.userId, appStore)) {
+            res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
+            return;
+          }
           if (verifiedUser?.isBanned) {
             res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
@@ -1179,6 +1210,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         try {
           const payload = await readJsonBody(req);
           const userId = Number(payload?.user_id || 0);
+          if (isBlockedByMaintenance(userId, appStore)) {
+            res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
+            return;
+          }
           const appName = String(payload?.app || "WhatsApp");
           const countryId = String(payload?.country_id || "");
           const selectedProvider = String(payload?.provider_key || "").trim();
@@ -1348,6 +1384,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         try {
           const payload = await readJsonBody(req);
           const userId = Number(payload?.user_id || 0);
+          if (isBlockedByMaintenance(userId, appStore)) {
+            res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
+            return;
+          }
           const serviceId = String(payload?.service_id || "");
           const link = String(payload?.link || "").trim();
           const quantity = Number(payload?.quantity || 0);
@@ -1464,6 +1505,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         try {
           const payload = await readJsonBody(req);
           const userId = Number(payload?.user_id || 0);
+          if (isBlockedByMaintenance(userId, appStore)) {
+            res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
+            return;
+          }
           const gameKey = String(payload?.game_key || "");
           const playerId = String(payload?.player_id || "").trim();
           const user = appStore.findUserById(userId);
@@ -1859,6 +1905,16 @@ bot.onText(/\/settings/, async (msg) => {
 
 bot.on("callback_query", async (query) => {
   try {
+    if (isBlockedByMaintenance(query.from?.id, appStore)) {
+      await safeTelegramCall("callback_query.maintenance", () =>
+        bot.answerCallbackQuery(query.id, {
+          text: appStore.getMaintenanceMessage(),
+          show_alert: true,
+        })
+      );
+      return;
+    }
+
     const rawData = String(query.data || "");
     if (rawData.startsWith("setlang_")) {
       await handleLanguageSelection(bot, query, appStore);
@@ -2212,6 +2268,14 @@ bot.on("callback_query", async (query) => {
 
 bot.on("pre_checkout_query", async (query) => {
   try {
+    if (isBlockedByMaintenance(query.from?.id, appStore)) {
+      await safeTelegramCall("pre_checkout_query.maintenance", () =>
+        bot.answerPreCheckoutQuery(query.id, false, {
+          error_message: appStore.getMaintenanceMessage(),
+        })
+      );
+      return;
+    }
     await handlePreCheckoutQuery(bot, query);
   } catch (error) {
     logBotError("bot.on.pre_checkout_query", error, { userId: query.from?.id });
@@ -2222,6 +2286,18 @@ bot.on("message", async (msg) => {
   try {
     const paymentHandled = await handleSuccessfulPayment(bot, msg, appStore);
     if (paymentHandled) {
+      return;
+    }
+
+    if (isBlockedByMaintenance(msg.from?.id, appStore)) {
+      const isSlashHandledElsewhere = /^\/(?:start|menu|account|addfunds|support|settings|app)(?:@\w+)?(?:\s|$)/i.test(
+        String(msg.text || "").trim()
+      );
+      if (!isSlashHandledElsewhere) {
+        await safeTelegramCall("bot.on.message.maintenance", () =>
+          bot.sendMessage(msg.chat.id, appStore.getMaintenanceMessage())
+        );
+      }
       return;
     }
 
