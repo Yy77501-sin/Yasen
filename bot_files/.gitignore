@@ -5,5 +5,13 @@ node_modules/
 npm-debug.log*
 runtime/
 data/*.log
+data/users.json
+data/transactions.json
+data/states.json
+data/config.json
+data/store.json
+data/bot-errors.json
+data/*.bak
+data/*.tmp*
 python_vaultx/__pycache__/
 *.pyc

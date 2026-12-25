@@ -6,7 +6,7 @@ const {
   TRANSACTIONS_DB_PATH,
   STORE_DB_PATH,
 } = require("../config");
-const { loadData, saveData } = require("./jsonStorage");
+const { loadData, saveData, flushAllPendingWrites } = require("./jsonStorage");
 
 class AppStore {
   constructor() {
@@ -277,10 +277,57 @@ class AppStore {
     this.persistAll();
   }
 
-  persistAll() {
-    saveData(USERS_DB_PATH, this.users);
-    saveData(CONFIG_DB_PATH, this.config);
-    saveData(TRANSACTIONS_DB_PATH, this.transactions);
+  persistAll(options = {}) {
+    saveData(USERS_DB_PATH, this.users, options);
+    saveData(CONFIG_DB_PATH, this.config, options);
+    saveData(TRANSACTIONS_DB_PATH, this.transactions, options);
+  }
+
+  flushAll() {
+    this.persistAll({ immediate: true });
+    flushAllPendingWrites();
+  }
+
+  mergeUsersFromBackup(backupUsers) {
+    if (!Array.isArray(backupUsers)) return { added: 0, updated: 0, total: this.users.length };
+    const byId = new Map();
+    for (const u of this.users) {
+      const id = Number(u?.userId);
+      if (Number.isFinite(id) && id > 0) byId.set(id, this.normalizeUser(u));
+    }
+    let added = 0;
+    let updated = 0;
+    for (const raw of backupUsers) {
+      const id = Number(raw?.userId);
+      if (!Number.isFinite(id) || id <= 0) continue;
+      const incoming = this.normalizeUser(raw);
+      if (!byId.has(id)) {
+        byId.set(id, incoming);
+        added += 1;
+      } else {
+        const cur = byId.get(id);
+        const merged = this.normalizeUser({
+          ...cur,
+          ...incoming,
+          username: incoming.username || cur.username,
+          firstName: incoming.firstName || cur.firstName,
+          balance: Math.max(Number(cur.balance || 0), Number(incoming.balance || 0)),
+          usdBalance: Math.max(Number(cur.usdBalance || 0), Number(incoming.usdBalance || 0)),
+          totalDeposits: Math.max(Number(cur.totalDeposits || 0), Number(incoming.totalDeposits || 0)),
+          transactionsCount: Math.max(Number(cur.transactionsCount || 0), Number(incoming.transactionsCount || 0)),
+          invitedBy: cur.invitedBy || incoming.invitedBy || null,
+          isVerified: cur.isVerified || incoming.isVerified,
+          languageSelected: cur.languageSelected || incoming.languageSelected,
+          isBanned: cur.isBanned || incoming.isBanned,
+          createdAt: cur.createdAt && cur.createdAt < incoming.createdAt ? cur.createdAt : incoming.createdAt,
+        });
+        byId.set(id, merged);
+        updated += 1;
+      }
+    }
+    this.users = Array.from(byId.values());
+    this.persistAll({ immediate: true });
+    return { added, updated, total: this.users.length };
   }
 
   normalizeUser(user) {

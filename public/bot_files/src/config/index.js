@@ -104,6 +104,10 @@ function isAdminUser(userId) {
   return adminIds.includes(num);
 }
 
+const DATA_DIR = String(process.env.DATA_DIR || "").trim()
+  ? path.resolve(String(process.env.DATA_DIR).trim())
+  : path.join(__dirname, "..", "..", "data");
+
 module.exports = {
   ADMIN_ID,
   ADMIN_IDS: adminIds,
@@ -130,11 +134,12 @@ module.exports = {
   INSTRUCTIONS_CHANNEL_ID,
   PRO_ACCOUNTS_CHANNEL_ID,
   ADMIN_CHANNEL_ID,
-  USERS_DB_PATH: path.join(__dirname, "..", "..", "data", "users.json"),
-  CONFIG_DB_PATH: path.join(__dirname, "..", "..", "data", "config.json"),
-  TRANSACTIONS_DB_PATH: path.join(__dirname, "..", "..", "data", "transactions.json"),
-  STATES_DB_PATH: path.join(__dirname, "..", "..", "data", "states.json"),
-  STORE_DB_PATH: path.join(__dirname, "..", "..", "data", "store.json"),
-  BOT_ERRORS_PATH: path.join(__dirname, "..", "..", "data", "bot-errors.json"),
+  DATA_DIR: DATA_DIR,
+  USERS_DB_PATH: path.join(DATA_DIR, "users.json"),
+  CONFIG_DB_PATH: path.join(DATA_DIR, "config.json"),
+  TRANSACTIONS_DB_PATH: path.join(DATA_DIR, "transactions.json"),
+  STATES_DB_PATH: path.join(DATA_DIR, "states.json"),
+  STORE_DB_PATH: path.join(DATA_DIR, "store.json"),
+  BOT_ERRORS_PATH: path.join(DATA_DIR, "bot-errors.json"),
   USERS_EXPORT_PATH: path.join(__dirname, "..", "..", "runtime", "users-export.txt"),
 };

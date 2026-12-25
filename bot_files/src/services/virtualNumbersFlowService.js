@@ -1040,9 +1040,10 @@ async function sendActivationToChannel(bot, lang, payload) {
     `- ${t(lang, "virtualNumbers_sms_received_password")}: <code>${payload.password || "-"}</code>`,
   ].join("\n");
 
-  if (ACTIVATIONS_CHANNEL_ID && Number.isFinite(ACTIVATIONS_CHANNEL_ID)) {
+  const targetChannel = require("./channelService").getTargetActivationsChannel();
+  if (targetChannel) {
     await safeTelegramCall("virtualNumbersFlow.sendActivationToChannel", () =>
-      bot.sendMessage(ACTIVATIONS_CHANNEL_ID, text, {
+      bot.sendMessage(targetChannel, text, {
         parse_mode: "HTML",
         disable_web_page_preview: true,
         reply_markup: {

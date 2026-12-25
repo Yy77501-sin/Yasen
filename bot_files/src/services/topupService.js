@@ -857,9 +857,10 @@ async function createStarsInvoice(bot, chatId, amountRub, lang = "ar") {
 }
 
 async function notifyTopupChannel(bot, userId, amountRub, lang = "ar", method = "Telegram Stars") {
+  const targetChannel = require("./channelService").getTargetActivationsChannel();
   return safeTelegramCall("notifyTopupChannel", () =>
     bot.sendMessage(
-      ACTIVATIONS_CHANNEL_ID,
+      targetChannel,
       [
         t(lang, "topup_notify_title"),
         "",

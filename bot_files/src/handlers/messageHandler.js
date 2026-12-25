@@ -1494,20 +1494,31 @@ async function handleAdminState(bot, msg, appStore) {
           throw new Error("تنسيق الملف غير صحيح.");
         }
 
-        if (Array.isArray(parsed.users)) {
-          appStore.users = parsed.users;
-        }
-        if (parsed.config && typeof parsed.config === "object") {
-          appStore.config = {
-            ...appStore.config,
-            ...parsed.config,
-          };
-        }
-        if (Array.isArray(parsed.transactions)) {
-          appStore.transactions = parsed.transactions;
+        if (Array.isArray(parsed)) {
+          appStore.mergeUsersFromBackup(parsed);
+        } else {
+          if (Array.isArray(parsed.users)) {
+            appStore.mergeUsersFromBackup(parsed.users);
+          }
+          if (parsed.config && typeof parsed.config === "object") {
+            appStore.config = {
+              ...appStore.config,
+              ...parsed.config,
+            };
+          }
+          if (Array.isArray(parsed.transactions)) {
+            const existingIds = new Set((appStore.transactions || []).map((t) => String(t?.id || "")));
+            for (const tx of parsed.transactions) {
+              const txId = String(tx?.id || "");
+              if (!txId || !existingIds.has(txId)) {
+                appStore.transactions.push(tx);
+                if (txId) existingIds.add(txId);
+              }
+            }
+          }
         }
 
-        appStore.persistAll();
+        appStore.flushAll();
         clearUserState(msg.from.id);
 
         await safeSendHtmlOrText(

@@ -25,6 +25,7 @@ const REQUIRED_CHANNELS = [
     titleEn: "📢 Official Channel (TopSIM)",
     url: resolveChannelUrl(OFFICIAL_CHANNEL_ID, process.env.OFFICIAL_CHANNEL_URL, "https://t.me/TopSIMcom"),
     chatId: OFFICIAL_CHANNEL_ID || "@TopSIMcom",
+    fallbackChatId: "@TopSIMcom",
   },
   {
     key: "activations",
@@ -32,6 +33,7 @@ const REQUIRED_CHANNELS = [
     titleEn: "⚡️ Activations Channel (TopSIM)",
     url: resolveChannelUrl(ACTIVATIONS_CHANNEL_ID, process.env.ACTIVATIONS_CHANNEL_URL, "https://t.me/TopSiMMM"),
     chatId: ACTIVATIONS_CHANNEL_ID || "@TopSiMMM",
+    fallbackChatId: "@TopSiMMM",
   },
   {
     key: "instructions",
@@ -39,6 +41,7 @@ const REQUIRED_CHANNELS = [
     titleEn: "📘 Instructions Channel (TopSIM)",
     url: resolveChannelUrl(INSTRUCTIONS_CHANNEL_ID, process.env.INSTRUCTIONS_CHANNEL_URL, "https://t.me/TOPSIMN"),
     chatId: INSTRUCTIONS_CHANNEL_ID || "@TOPSIMN",
+    fallbackChatId: "@TOPSIMN",
   },
 ];
 
@@ -48,8 +51,52 @@ const verifiedCache = new Map();
 const channelWarnCooldown = new Map();
 const adminWarnCooldown = new Map();
 const publishedActivations = new Set();
+const resolvedChatIds = new Map();
 let cachedBotIdentity = null;
 let cachedBotIdentityAt = 0;
+
+function getChannelCandidates(channel) {
+  const cached = resolvedChatIds.get(channel.key);
+  const list = [];
+  if (cached) list.push(cached);
+  if (channel.chatId && !list.some((x) => String(x) === String(channel.chatId))) {
+    list.push(channel.chatId);
+  }
+  if (channel.fallbackChatId && !list.some((x) => String(x) === String(channel.fallbackChatId))) {
+    list.push(channel.fallbackChatId);
+  }
+  return list;
+}
+
+function isChatNotFoundError(err) {
+  const msg = String(err?.response?.body?.description || err?.message || "").toLowerCase();
+  return (
+    msg.includes("chat not found") ||
+    msg.includes("channel_invalid") ||
+    msg.includes("peer_id_invalid") ||
+    msg.includes("chat_id_invalid")
+  );
+}
+
+async function callWithChannelFallback(channel, fn) {
+  const candidates = getChannelCandidates(channel);
+  let lastErr = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const target = candidates[i];
+    try {
+      const result = await fn(target);
+      resolvedChatIds.set(channel.key, target);
+      return { result, usedChatId: target };
+    } catch (err) {
+      lastErr = err;
+      if (isChatNotFoundError(err) && i < candidates.length - 1) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error("chat not found");
+}
 
 async function getBotIdentity(bot) {
   if (cachedBotIdentity && Date.now() - cachedBotIdentityAt < 10 * 60 * 1000) {
@@ -142,7 +189,9 @@ function notifyOwnerChannelIssue(bot, channel, rawErrorMsg, botUsername = "") {
 
 async function checkSingleChannel(bot, userId, channel) {
   try {
-    const member = await bot.getChatMember(channel.chatId, userId);
+    const { result: member } = await callWithChannelFallback(channel, (targetChatId) =>
+      bot.getChatMember(targetChatId, userId)
+    );
     const status = String(member?.status || "").toLowerCase();
     if (status === "creator" || status === "administrator" || status === "member") {
       return { ok: true, channel };
@@ -153,7 +202,8 @@ async function checkSingleChannel(bot, userId, channel) {
     return { ok: false, channel, status };
   } catch (err) {
     const msg = String(err?.response?.body?.description || err?.message || "").toLowerCase();
-    // Double-check the bot's OWN status before sending a false "bot is not admin" alert!
+    const activeTarget = resolvedChatIds.get(channel.key) || channel.chatId;
+    // Double-check the bot's OWN status (with @username fallback) before sending a false alert!
     if (
       msg.includes("chat not found") ||
       msg.includes("bot is not a member") ||
@@ -161,25 +211,35 @@ async function checkSingleChannel(bot, userId, channel) {
       msg.includes("not enough rights") ||
       msg.includes("forbidden")
     ) {
-      const selfCheck = await isBotActuallyAdmin(bot, channel.chatId);
+      let selfCheck = await isBotActuallyAdmin(bot, activeTarget);
+      if (
+        (!selfCheck || selfCheck.status === "error") &&
+        channel.fallbackChatId &&
+        String(channel.fallbackChatId) !== String(activeTarget)
+      ) {
+        const fbCheck = await isBotActuallyAdmin(bot, channel.fallbackChatId);
+        if (fbCheck && fbCheck.isAdmin === true) {
+          resolvedChatIds.set(channel.key, channel.fallbackChatId);
+          selfCheck = fbCheck;
+        }
+      }
       if (selfCheck && selfCheck.isAdmin === true) {
-        // The bot IS admin — the failure was user-specific or transient (e.g. deleted user / Telegram hiccup). Do NOT alert!
         warnChannelOnce(
           `transient_${channel.key}`,
-          `Bot IS admin in ${channel.chatId} (${selfCheck.status}), ignoring transient user check error: ${msg}`
+          `Bot IS admin in ${resolvedChatIds.get(channel.key) || activeTarget} (${selfCheck.status}), ignoring transient user check error: ${msg}`
         );
         return { ok: true, channel, skipped: true };
       }
       const detailedMsg = selfCheck?.error || msg;
       warnChannelOnce(
         channel.key,
-        `Cannot verify membership in ${channel.chatId} (${detailedMsg}). Make sure @${selfCheck?.botUsername || "bot"} is promoted to Administrator in this channel.`
+        `Cannot verify membership in ${activeTarget} (${detailedMsg}). Make sure @${selfCheck?.botUsername || "bot"} is promoted to Administrator in this channel.`
       );
       notifyOwnerChannelIssue(bot, channel, detailedMsg, selfCheck?.botUsername || "");
       return { ok: true, channel, skipped: true };
     }
     // Fail-open on transient Telegram network glitch to keep UX snappy
-    warnChannelOnce(`net_${channel.key}`, `Temporary error checking ${channel.chatId}: ${msg}`);
+    warnChannelOnce(`net_${channel.key}`, `Temporary error checking ${activeTarget}: ${msg}`);
     return { ok: true, channel, skipped: true };
   }
 }
@@ -304,7 +364,7 @@ async function ensureUserSubscribed(bot, chatId, userId, options = {}) {
 }
 
 function getTargetActivationsChannel() {
-  return ACTIVATIONS_CHANNEL_ID || "@TopSiMMM";
+  return resolvedChatIds.get("activations") || ACTIVATIONS_CHANNEL_ID || "@TopSiMMM";
 }
 
 async function resolveBotUsername(bot, appContext) {
@@ -391,13 +451,19 @@ async function publishActivationSuccess(bot, payload = {}, appContext = null) {
         }
       : undefined;
 
-    const targetChannel = getTargetActivationsChannel();
+    const activationsChannel = REQUIRED_CHANNELS.find((c) => c.key === "activations") || {
+      key: "activations",
+      chatId: getTargetActivationsChannel(),
+      fallbackChatId: "@TopSiMMM",
+    };
     await safeTelegramCall("publishActivationSuccess", () =>
-      bot.sendMessage(targetChannel, text, {
-        parse_mode: "HTML",
-        disable_web_page_preview: true,
-        ...(reply_markup ? { reply_markup } : {}),
-      })
+      callWithChannelFallback(activationsChannel, (targetChatId) =>
+        bot.sendMessage(targetChatId, text, {
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+          ...(reply_markup ? { reply_markup } : {}),
+        })
+      )
     );
     return true;
   } catch (err) {
@@ -425,11 +491,13 @@ async function checkChannelsBotAdminStatus(bot) {
   return Promise.all(
     REQUIRED_CHANNELS.map(async (ch) => {
       try {
-        const member = await bot.getChatMember(ch.chatId, botId);
+        const { result: member, usedChatId } = await callWithChannelFallback(ch, (targetChatId) =>
+          bot.getChatMember(targetChatId, botId)
+        );
         const status = String(member?.status || "").toLowerCase();
         const isAdmin = status === "administrator" || status === "creator";
         return {
-          channel: ch,
+          channel: { ...ch, chatId: usedChatId },
           ok: isAdmin,
           status,
           error: isAdmin ? "" : `status=${status || "unknown"}${botTag}`,
@@ -449,6 +517,7 @@ async function checkChannelsBotAdminStatus(bot) {
 
 module.exports = {
   REQUIRED_CHANNELS,
+  getTargetActivationsChannel,
   maskPhoneNumber,
   checkAllRequiredChannels,
   checkChannelsBotAdminStatus,

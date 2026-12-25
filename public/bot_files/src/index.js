@@ -3,6 +3,10 @@ require("dotenv").config();
 process.on("uncaughtException", (error) => {
   console.error("[CRITICAL] Uncaught Exception caught to prevent crash:", error);
   try {
+    const { flushAllPendingWrites } = require("./services/jsonStorage");
+    flushAllPendingWrites();
+  } catch (_) {}
+  try {
     const { logBotError } = require("./services/errorLogger");
     logBotError("process.uncaughtException", error);
   } catch (_) {}
@@ -17,8 +21,23 @@ process.on("unhandledRejection", (reason, promise) => {
 });
 
 process.on("SIGHUP", () => {
-  console.log("[process] Received SIGHUP (terminal disconnected). Bot remains running.");
+  console.log("[process] Received SIGHUP (terminal disconnected). Flushing data; bot remains running.");
+  try {
+    const { flushAllPendingWrites } = require("./services/jsonStorage");
+    flushAllPendingWrites();
+  } catch (_) {}
 });
+
+function handleGracefulShutdown(signal) {
+  console.log(`[process] Received ${signal}. Flushing customer data before exit...`);
+  try {
+    const { flushAllPendingWrites } = require("./services/jsonStorage");
+    flushAllPendingWrites();
+  } catch (_) {}
+  process.exit(0);
+}
+process.on("SIGINT", () => handleGracefulShutdown("SIGINT"));
+process.on("SIGTERM", () => handleGracefulShutdown("SIGTERM"));
 
 const http = require("http");
 const TelegramBot = require("node-telegram-bot-api");
