@@ -146,6 +146,7 @@ const {
 const {
   CUSTOM_EMOJI_SLOTS,
   buildCustomEmojiHub,
+  clearRuntimeCustomEmojisBlock,
 } = require("../services/customEmojiService");
 
 function resolveGrizzlyAppLabel(lang, serviceCode) {
@@ -247,10 +248,10 @@ async function handleAdminCallbacks(bot, query, appStore) {
       }
 
       case "admin:emoji_toggle": {
-        const nextCfg = appStore.toggleCustomEmojisEnabled();
-        await safeTelegramCall("admin.emojiToggle.answer", () =>
+        const next = appStore.toggleCustomEmojisEnabled();
+        await safeTelegramCall("admin.emojiToggle.toast", () =>
           bot.answerCallbackQuery(query.id, {
-            text: nextCfg.enabled ? "🟢 تم تفعيل الرموز المتحركة." : "🔴 تم إيقاف الرموز المتحركة.",
+            text: next.enabled ? "🟢 تم تفعيل الرموز المتحركة." : "🔴 تم إيقاف الرموز المتحركة والرجوع للافتراضي.",
             show_alert: true,
           })
         );
@@ -268,9 +269,9 @@ async function handleAdminCallbacks(bot, query, appStore) {
 
       case "admin:emoji_reset": {
         appStore.resetCustomEmojis();
-        await safeTelegramCall("admin.emojiReset.answer", () =>
+        await safeTelegramCall("admin.emojiReset.toast", () =>
           bot.answerCallbackQuery(query.id, {
-            text: "🗑 تم تصفير جميع الأيقونات وإعادتها للوضع الافتراضي.",
+            text: "🗑 تم تصفير جميع الرموز المتحركة وإعادتها للافتراضي.",
             show_alert: true,
           })
         );
@@ -287,11 +288,12 @@ async function handleAdminCallbacks(bot, query, appStore) {
       }
 
       case "admin:emoji_preview": {
+        clearRuntimeCustomEmojisBlock();
         const ownerUser = appStore.getOrCreateUser(query.from);
-        await safeTelegramCall("admin.emojiPreview.answer", () =>
-          bot.answerCallbackQuery(query.id, { text: "👁 تم إرسال معاينة القائمة الرئيسية...", show_alert: false })
+        await safeTelegramCall("admin.emojiPreview.toast", () =>
+          bot.answerCallbackQuery(query.id, { text: "👁 جاري عرض معاينة القائمة الرئيسية...", show_alert: false })
         );
-        await sendMainMenu(bot, chatId, ownerUser, { isAdmin: true });
+        await sendMainMenu(bot, chatId, ownerUser);
         return true;
       }
 
@@ -301,14 +303,11 @@ async function handleAdminCallbacks(bot, query, appStore) {
           bot.sendMessage(
             chatId,
             [
-              "📥 <b>استيراد الرموز والأيقونات المتحركة تلقائياً</b>",
+              "📥 <b>الاستيراد التلقائي للرموز المتحركة</b>",
               "━━━━━━━━━━━━━━━━━━━",
-              "1️⃣ قم بتحويل (<b>Forward</b>) رسالة القائمة الرئيسية من البوت الآخر إلى هنا مباشرة،",
-              "<b>أو</b> أرسل رسالة تحتوي على الإيموجيات المتحركة التي تريدها.",
+              "قم بتحويل (Forward) أي رسالة تحتوي على إيموجيات متحركة من بريميوم أو من بوت آخر هنا الآن — وسيقوم البوت باستخراجها وتركيبها تلقائياً على الأزرار والبطاقة!",
               "",
-              "سيقوم البوت باستخراج أرقام الأيقونات (<code>custom_emoji_id</code>) من النص والأزرار وتركيبها تلقائياً على بطاقة البوت والأزرار!",
-              "",
-              "أو اكتب <code>Cancel</code> للإلغاء.",
+              "أو أرسل إيموجيات متحركة مباشرة هنا (حد أقصى 6 رموز للبطاقة بالترتيب)، أو اكتب <code>Cancel</code> للإلغاء.",
             ].join("\n"),
             { parse_mode: "HTML" }
           )
@@ -321,7 +320,7 @@ async function handleAdminCallbacks(bot, query, appStore) {
         await safeTelegramCall("admin.emojiBrand.prompt", () =>
           bot.sendMessage(
             chatId,
-            "🏷 <b>تعديل اسم البوت في بطاقة القائمة الرئيسية</b>\n\nأرسل الاسم المطلوب (مثال: <code>TᴏᴘSɪᴍ | API</code>):\nأو اكتب <code>Cancel</code> للإلغاء.",
+            "✏️ <b>تعديل اسم البوت في البطاقة الرئيسية</b>\n\nأرسل الآن الاسم الجديد (مثال: <code>TᴏᴘSɪᴍ | API</code>) أو اكتب <code>Cancel</code> للإلغاء:",
             { parse_mode: "HTML" }
           )
         );
@@ -1046,30 +1045,7 @@ async function handleAdminCallbacks(bot, query, appStore) {
           return true;
         }
 
-        if (query.data.startsWith("admin:emoji_slot:")) {
-        const slotKey = query.data.replace("admin:emoji_slot:", "");
-        const slotMeta = CUSTOM_EMOJI_SLOTS.find((s) => s.key === slotKey);
-        if (!slotMeta) {
-          return true;
-        }
-        setUserState(query.from.id, "ADMIN_AWAITING_EMOJI_SLOT", { slotKey });
-        await safeTelegramCall("admin.emojiSlot.prompt", () =>
-          bot.sendMessage(
-            chatId,
-            [
-              `✨ <b>تخصيص أيقونة: ${escapeHtml(slotMeta.labelAr)}</b>`,
-              "",
-              "أرسل الآن <b>إيموجي متحرك واحد</b> مباشرة من لوحة تيليجرام،",
-              "أو أرسل رقم الـ ID الخاص به،",
-              "أو أرسل <code>-</code> لإرجاعه للافتراضي (أو <code>Cancel</code> للإلغاء).",
-            ].join("\n"),
-            { parse_mode: "HTML" }
-          )
-        );
-        return true;
-      }
-
-      if (query.data.startsWith("admin:edit_price:")) {
+        if (query.data.startsWith("admin:edit_price:")) {
           const serviceKey = query.data.split(":")[2];
           setUserState(ADMIN_ID, "ADMIN_AWAITING_SERVICE_PRICE", { serviceKey });
           await safeTelegramCall("handleAdminCallbacks.editPricePrompt", () =>
@@ -2086,6 +2062,32 @@ async function handleAdminCallbacks(bot, query, appStore) {
           return true;
         }
 
+        if (query.data.startsWith("admin:emoji_slot:")) {
+          const slotKey = query.data.split(":")[2];
+          const slotMeta = CUSTOM_EMOJI_SLOTS.find((s) => s.key === slotKey);
+          if (!slotMeta) {
+            await safeTelegramCall("admin.emojiSlot.missing", () =>
+              bot.answerCallbackQuery(query.id, { text: "❌ خانة غير معروفة.", show_alert: true })
+            );
+            return true;
+          }
+          setUserState(query.from.id, "ADMIN_AWAITING_EMOJI_SLOT", { slotKey });
+          await safeTelegramCall("admin.emojiSlot.prompt", () =>
+            bot.sendMessage(
+              chatId,
+              [
+                `✨ <b>تخصيص أيقونة:</b> ${escapeHtml(slotMeta.labelAr)}`,
+                "━━━━━━━━━━━━━━━━━━━",
+                "• أرسل الآن <b>إيموجي متحرك</b> (من لوحة بريميوم) أو أرسل رقمه التعريفي (<code>custom_emoji_id</code>).",
+                "• أو أرسل علامة الناقص <code>-</code> لإرجاع الخانة للافتراضي.",
+                "• أو اكتب <code>Cancel</code> للإلغاء.",
+              ].join("\n"),
+              { parse_mode: "HTML" }
+            )
+          );
+          return true;
+        }
+
         return false;
     }
   } catch (error) {
@@ -2629,6 +2631,13 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
             return true;
           }
 
+          if (!(await require("../services/priceGuard").verifyNumberPrice(serviceCode, countryId, providerKey, price))) {
+            await safeTelegramCall("handleCallbackQuery.buyNum.stalePrice", () =>
+              bot.sendMessage(chatId, t(lang, "grizzly_no_numbers"))
+            );
+            return true;
+          }
+
           const currentUser = appStore.findUserById(user.userId);
           if (!currentUser || currentUser.balance < price) {
             await safeTelegramCall("handleCallbackQuery.buyNum.insufficient", () =>
@@ -2704,6 +2713,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           const parts = query.data.split("_");
           const providerKey = parts.length >= 3 ? parts[1] : "server2";
           const activationId = parts.length >= 3 ? parts[2] : parts[1];
+          if (!require("../services/refundGuard").ownsActivation(appStore, activationId, query.from.id)) return true;
           const status = await getSmsStatus(activationId, providerKey);
 
           if (!status || status.startsWith("STATUS_WAIT_CODE")) {
@@ -2777,12 +2787,18 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           const parts = query.data.split("_");
           const providerKey = parts.length >= 4 ? parts[1] : "server2";
           const activationId = parts.length >= 4 ? parts[2] : parts[1];
-          const priceRaw = parts.length >= 4 ? parts[3] : parts[2];
-          const price = Number(priceRaw);
+          const guard = require("../services/refundGuard");
+          const eligible = guard.peekRefundable(appStore, activationId, user.userId);
+          const refund = eligible && guard.providerCancelAccepted(await cancelNumber(activationId, providerKey))
+            ? guard.claimRefund(appStore, activationId, user.userId)
+            : null;
+          if (!refund) {
+            await safeTelegramCall("handleCallbackQuery.cancelnum.denied", () => bot.sendMessage(chatId, guard.REFUND_DENIED_AR));
+            return true;
+          }
+          const price = refund.amount;
 
-          await cancelNumber(activationId, providerKey);
-
-          if (Number.isFinite(price) && price > 0) {
+          {
             appStore.addBalance(user.userId, price);
             appStore.addTransaction({
               type: "virtual_number_refund",

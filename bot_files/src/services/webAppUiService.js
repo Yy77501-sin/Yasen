@@ -66,7 +66,7 @@ function renderVaultXWebAppPage(req, res, appStore) {
   const initialScreen = String(req?.query?.screen || "dashboard").toLowerCase();
   const initialMethod = String(req?.query?.method || "").toLowerCase();
   const userId = Number(req?.query?.user_id || 0);
-  const user = appStore.findUserById(userId) || null;
+  const user = null; // لا تُضمَّن بيانات أي مستخدم في الصفحة؛ تُجلب بعد التحقق من initData
 
   const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
   const paymentMethods = ["jeeb", "kuraimi_pos", "binance"].map((key) => {

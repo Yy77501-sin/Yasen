@@ -1,3 +1,4 @@
+const { peekRefundable, claimRefund, ownsActivation, providerCancelAccepted, findPurchase, REFUND_DENIED_AR } = require("./refundGuard");
 const { ACTIVATIONS_CHANNEL_ID } = require("../config");
 const { sendOrEditMessage } = require("./profileService");
 const { safeTelegramCall } = require("./telegramSafe");
@@ -1130,6 +1131,20 @@ async function handleBuy(bot, query, appStore, serverKey, appKey, countryId, pri
     return true;
   }
 
+  // السعر القادم من الزر يُطابق مع سعر الخادم
+  const serverPrices = (await getCountryPriceRows(lang, appKey, countryId))
+    .concat((await getOfferCatalog(appKey))
+      .filter((o) => String(o.countryId).toUpperCase() === String(countryId).toUpperCase())
+      .map((o) => ({ serverKey: o.providerKey, price: o.sellPrice })))
+    .filter((r) => r.serverKey === (serverKey || "server2"))
+    .map((r) => Number(r.price));
+  if (!serverPrices.length || priceValue + 0.01 < Math.min(...serverPrices)) {
+    await safeTelegramCall("virtualNumbersFlow.handleBuy.stalePrice", () =>
+      bot.answerCallbackQuery(query.id, { text: tx.noPrice, show_alert: true })
+    );
+    return true;
+  }
+
   const currentUser = appStore.findUserById(user.userId);
   if (!currentUser || Number(currentUser.balance) < priceValue) {
     await safeTelegramCall("virtualNumbersFlow.handleBuy.insufficient", () =>
@@ -1236,10 +1251,10 @@ async function handleBuy(bot, query, appStore, serverKey, appKey, countryId, pri
         await cancelNumber(activationId, providerKey);
       } catch (_) {}
 
-      const refundAmount = Number(latestTx.amount || priceValue || 0);
-      if (latestTx.id && appStore?.updateTransactionById) {
-        appStore.updateTransactionById(latestTx.id, { status: "refunded", refundedAt: new Date().toISOString() });
-      }
+      // إعادة الفحص بعد الانتظار: قد يكون المستخدم ألغى الطلب في الأثناء
+      const claimed = claimRefund(appStore, activationId, currentUser.userId);
+      if (!claimed) return;
+      const refundAmount = claimed.amount;
       if (refundAmount > 0 && appStore?.addBalance) {
         appStore.addBalance(currentUser.userId, refundAmount);
         appStore.decrementTransactions(currentUser.userId);
@@ -1273,6 +1288,7 @@ async function handleCode(bot, query, appStore, providerKey, activationId, appKe
   const user = appStore.getOrCreateUser(query.from);
   const lang = getUserLang(user);
   const tx = getText(lang);
+  if (!ownsActivation(appStore, activationId, user.userId)) return true;
   const status = await getSmsStatus(activationId, providerKey);
   const parsed = parseStatusCode(status);
 
@@ -1350,23 +1366,27 @@ async function handleCancel(bot, query, appStore, providerKey, activationId, pri
     return true;
   }
 
-  await cancelNumber(activationId, providerKey);
-  const amount = Number(latestTx?.amount || price);
-  if (latestTx?.id && appStore?.updateTransactionById) {
-    appStore.updateTransactionById(latestTx.id, { status: "cancelled", cancelledAt: new Date().toISOString() });
+  const eligible = peekRefundable(appStore, activationId, user.userId);
+  const refund = eligible && providerCancelAccepted(await cancelNumber(activationId, providerKey))
+    ? claimRefund(appStore, activationId, user.userId)
+    : null;
+  if (!refund) {
+    await safeTelegramCall("virtualNumbersFlow.handleCancel.denied", () =>
+      bot.sendMessage(query.message.chat.id, REFUND_DENIED_AR)
+    );
+    return false;
   }
-  if (Number.isFinite(amount) && amount > 0) {
-    appStore.addBalance(user.userId, amount);
-    appStore.decrementTransactions(user.userId);
-    appStore.addTransaction({
-      type: "virtual_number_refund",
-      userId: user.userId,
-      amount,
-      providerKey,
-      activationId,
-      status: "refunded",
-    });
-  }
+  const amount = refund.amount;
+  appStore.addBalance(user.userId, amount);
+  appStore.decrementTransactions(user.userId);
+  appStore.addTransaction({
+    type: "virtual_number_refund",
+    userId: user.userId,
+    amount,
+    providerKey,
+    activationId,
+    status: "refunded",
+  });
 
   const text = getText(lang).cancelled.replace("{price}", formatPrice(amount));
   await safeTelegramCall("virtualNumbersFlow.handleCancel", () =>
@@ -1379,7 +1399,10 @@ async function handleCancel(bot, query, appStore, providerKey, activationId, pri
 }
 
 async function handleChange(bot, query, appStore, providerKey, activationId, price, appKey, countryId) {
-  await handleCancel(bot, query, appStore, providerKey, activationId, price);
+  const purchase = findPurchase(appStore, activationId);
+  const cancelled = await handleCancel(bot, query, appStore, providerKey, activationId, price);
+  // لا يُشترى رقم بديل إلا إذا استُرجع الرقم السابق فعلاً
+  if (!cancelled || purchase?.tx?.status === "completed" || purchase?.refunded) return true;
   return handleBuy(bot, query, appStore, providerKey === "server1" ? "server1" : "server2", appKey, countryId, price);
 }
 

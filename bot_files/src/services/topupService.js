@@ -348,11 +348,43 @@ async function createCryptomusPayment(amountUsd, userId) {
   };
 }
 
-function verifyCryptomusWebhookSignature(rawBody, signatureHeader) {
+function safeHexOrStringEqual(a, b) {
+  const s1 = String(a || "").trim().toLowerCase();
+  const s2 = String(b || "").trim().toLowerCase();
+  if (!s1 || !s2 || s1.length !== s2.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(s1, "utf8"), Buffer.from(s2, "utf8"));
+}
+
+function verifyCryptomusWebhookSignature(rawBody, signatureHeader, parsedBody = null) {
   if (!CRYPTOMUS_API_KEY) return false;
-  if (!signatureHeader) return false;
-  const expected = cryptomusSignFromBodyString(rawBody, CRYPTOMUS_API_KEY);
-  return String(expected).toLowerCase() === String(signatureHeader).toLowerCase();
+
+  const headerSig = String(signatureHeader || "").trim();
+  if (headerSig) {
+    const expected = cryptomusSignFromBodyString(rawBody, CRYPTOMUS_API_KEY);
+    return safeHexOrStringEqual(expected, headerSig);
+  }
+
+  // Fallback per Cryptomus docs: sign sent inside JSON body (`{ ..., sign: "..." }`), signed over body JSON without `sign`
+  const bodyObj = parsedBody && typeof parsedBody === "object" ? parsedBody : (() => {
+    try { return JSON.parse(rawBody || "{}"); } catch (_) { return null; }
+  })();
+  const bodySig = String(bodyObj?.sign || "").trim();
+  if (!bodySig) return false;
+
+  const { sign: _omitted, ...withoutSign } = bodyObj;
+  const compactJson = JSON.stringify(withoutSign);
+  const expectedCompact = cryptomusSignFromBodyString(compactJson, CRYPTOMUS_API_KEY);
+  if (safeHexOrStringEqual(expectedCompact, bodySig)) return true;
+
+  const strippedRaw = String(rawBody || "")
+    .replace(/,\s*"sign"\s*:\s*"[^"]*"/, "")
+    .replace(/"sign"\s*:\s*"[^"]*"\s*,?/, "");
+  if (strippedRaw && strippedRaw !== rawBody) {
+    const expectedStripped = cryptomusSignFromBodyString(strippedRaw, CRYPTOMUS_API_KEY);
+    if (safeHexOrStringEqual(expectedStripped, bodySig)) return true;
+  }
+
+  return false;
 }
 
 async function sendTopupHome(bot, chatId, options = {}) {

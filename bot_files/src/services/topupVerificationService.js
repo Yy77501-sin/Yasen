@@ -1352,6 +1352,17 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
   res.end(html);
 }
 
+// يقبل الرسالة فقط إذا أكد خادم Gmail توقيع DKIM لنطاق باينانس
+function isDkimVerified(source, fromAddress) {
+  const headers = String(source || "").split(/\r?\n\r?\n/)[0].replace(/\r?\n[ \t]+/g, " ");
+  const first = headers.split(/\r?\n/).find((line) => /^authentication-results:/i.test(line)) || "";
+  if (!/^authentication-results:\s*mx\.google\.com\s*;/i.test(first)) return false;
+  const domain = String(fromAddress.split("@")[1] || "").split(".").slice(-2).join(".");
+  if (!domain) return false;
+  const safe = domain.replace(/\./g, "\\.");
+  return new RegExp(`dkim=pass[^;]*header\\.(?:i=[^\\s;]*@|d=)(?:[a-z0-9-]+\\.)*${safe}(?=[\\s;]|$)`, "i").test(first);
+}
+
 async function pollBinanceEmailsAndMatch(bot, appStore) {
   if (!GMAIL_IMAP_USER || !GMAIL_IMAP_APP_PASSWORD) return;
 
@@ -1374,7 +1385,7 @@ async function pollBinanceEmailsAndMatch(bot, appStore) {
     for (const seq of unseen) {
       const msg = await client.fetchOne(seq, { envelope: true, source: true });
       const fromAddress = String(msg?.envelope?.from?.[0]?.address || "").toLowerCase();
-      if (!fromAddress.includes(BINANCE_EMAIL_FROM)) {
+      if (fromAddress !== BINANCE_EMAIL_FROM || !isDkimVerified(msg?.source, fromAddress)) {
         await client.messageFlagsAdd(seq, ["\\Seen"]);
         continue;
       }

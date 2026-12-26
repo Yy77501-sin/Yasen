@@ -436,11 +436,66 @@ async function buildFinancialCenterReport(appStore) {
  * Full Diagnostics & Problem Finder
  */
 async function buildDiagnosticsReport(appStore, bot = null) {
-  const checked = await checkAllThreeServicesProviders(appStore);
+  // فشل أو بطء فحص المزودين لا يُسقط التقرير كله
+  let providerCheckError = "";
+  let timer;
+  const checked = await Promise.race([
+    checkAllThreeServicesProviders(appStore),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("انتهت مهلة الفحص (25 ثانية)")), 25000); }),
+  ]).catch((error) => {
+    providerCheckError = String(error?.message || error);
+    return { wa: [], tg: [], smm: [] };
+  }).finally(() => clearTimeout(timer));
   const errors = getRecentErrors(8) || [];
   const allOrders = appStore.getServiceOrdersSummary("all", 5);
   const issues = [];
   const channelChecks = bot ? await checkChannelsBotAdminStatus(bot) : [];
+
+  if (providerCheckError) {
+    issues.push(`🔌 تعذر فحص المزودين: <code>${escapeHtml(providerCheckError.slice(0, 120))}</code>`);
+  }
+
+  // اتصال تيليجرام وزمن الاستجابة
+  const health = [];
+  if (bot) {
+    const startedAt = Date.now();
+    try {
+      await bot.getMe();
+      health.push(`Telegram API: <code>${Date.now() - startedAt}ms</code>`);
+    } catch (error) {
+      issues.push(`📡 تعذر الاتصال بـ Telegram API: <code>${escapeHtml(String(error.message).slice(0, 100))}</code>`);
+    }
+    if (typeof bot.isPolling === "function" && !bot.isPolling()) issues.push("📡 استقبال الرسائل (Polling) متوقف.");
+  }
+  health.push(`مدة التشغيل: <code>${Math.floor(process.uptime() / 60)} دقيقة</code>`);
+  health.push(`الذاكرة: <code>${Math.round(process.memoryUsage().rss / 1048576)}MB</code>`);
+
+  // سلامة التخزين
+  try {
+    const fs = require("fs");
+    const { DATA_DIR } = require("../config");
+    fs.accessSync(DATA_DIR, fs.constants.W_OK);
+  } catch (_) {
+    issues.push("💾 مجلد البيانات غير قابل للكتابة — الأرصدة قد لا تُحفظ!");
+  }
+
+  // سلامة الأرصدة والمحاسبة
+  const broken = (appStore.getUsers() || []).filter((u) => !Number.isFinite(Number(u.balance)) || Number(u.balance) < 0 || !Number.isFinite(Number(u.usdBalance || 0)) || Number(u.usdBalance || 0) < 0);
+  if (broken.length) issues.push(`🧮 <code>${broken.length}</code> حسابات برصيد سالب أو تالف.`);
+  try {
+    const acc = require("./accountingService").getAccountingService();
+    acc.syncFromAppStore(appStore);
+    const rec = acc.getFullAccountingReport(appStore, "all").reconciliation;
+    if (!rec.isBalanced) issues.push(`🧮 فرق محاسبي: <code>$${rec.discrepancyUsd}</code> (الأرصدة الفعلية مقابل المتوقعة).`);
+  } catch (error) {
+    issues.push(`🧮 تعذر تشغيل المطابقة المحاسبية: <code>${escapeHtml(String(error.message).slice(0, 100))}</code>`);
+  }
+
+  // إعدادات الدفع
+  if (!resolveWebhookBaseUrl()) issues.push("🌐 <code>PUBLIC_BASE_URL</code> غير مضبوط — التطبيق المصغر وإشعارات الدفع لن تعمل بشكل موثوق.");
+  if (!String(process.env.CRYPTO_PAY_TOKEN || process.env.CRYPTO_BOT_TOKEN || process.env.CRYPTOMUS_API_KEY || "").trim()) {
+    issues.push("💎 بوابة العملات الرقمية غير مفعلة (لا يوجد مفتاح).");
+  }
 
   for (const ch of channelChecks) {
     if (!ch.ok) {
@@ -504,9 +559,10 @@ async function buildDiagnosticsReport(appStore, bot = null) {
     "🩺 <b>تقرير تشخيص المشكلات وحالة البوت</b>",
     LINE,
     issues.length
-      ? `⚠️ <b>تم اكتشاف (${issues.length}) ملاحظات/مشكلات:</b>\n${issues.map((i) => `• ${i}`).join("\n")}`
+      ? `⚠️ <b>تم اكتشاف (${issues.length}) ملاحظات/مشكلات:</b>\n${issues.slice(0, 15).map((i) => `• ${i}`).join("\n")}`
       : "✅ <b>ممتاز! جميع الأقسام والمواقع تعمل بدون مشاكل ظاهرة.</b>",
     "",
+    `🖥 ${health.join(" | ")}`,
     LINE,
     `🐞 <b>آخر الأخطاء التقنية المسجلة (${errors.length}):</b>`,
   ];

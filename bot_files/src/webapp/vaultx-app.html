@@ -55,6 +55,14 @@
 <body class="font-cairo text-[#eaf2ff] min-h-screen">
   <div id="app" class="max-w-md mx-auto px-3 py-3 pb-24"></div>
   <script>
+    // إرفاق توقيع تيليجرام مع كل طلب إلى خادم البوت
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = (url, opts = {}) => {
+      if (String(url).startsWith("/webapp/")) {
+        opts = { ...opts, headers: { ...(opts.headers || {}), "X-Telegram-Init-Data": window.Telegram?.WebApp?.initData || "" } };
+      }
+      return nativeFetch(url, opts);
+    };
     const BOOT = __BOOTSTRAP_JSON__;
     const tg = window.Telegram?.WebApp || null;
     if (tg) {

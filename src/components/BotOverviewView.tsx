@@ -3,7 +3,6 @@ import {
   Check,
   Copy,
   CreditCard,
-  Download,
   Layers,
   Radio,
   Server,
@@ -85,14 +84,9 @@ export function BotOverviewView() {
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
-          <a
-            href="/bot_code.zip"
-            download="vaultx_bot_pro.zip"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
-          >
-            <Download className="w-4 h-4" />
-            <span>تحميل حزمة البوت (ZIP)</span>
-          </a>
+          <span className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 text-emerald-300 border border-emerald-700/40 text-xs font-semibold whitespace-nowrap shrink-0">
+            <span>حزمة البوت محفوظة بمستودع خاص (بدون نشر عام)</span>
+          </span>
         </div>
       </section>
 

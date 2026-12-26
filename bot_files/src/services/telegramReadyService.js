@@ -1578,6 +1578,15 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
       return true;
     }
 
+    // لا إلغاء ولا استرجاع بدون سجل شراء يخص هذا المستخدم
+    const guard = require("./refundGuard");
+    if (!guard.peekRefundable(appStore, activationId, query.from?.id)) {
+      await safeTelegramCall("handleCancelSms.denied", () =>
+        bot.answerCallbackQuery(query.id, { text: guard.REFUND_DENIED_AR.slice(0, 190), show_alert: true })
+      );
+      return true;
+    }
+
     const provObj = getSmsProvider(providerKey) || {};
     const isStorm = stormService.isStormProvider(provObj) || Boolean(existingTx?.details?.isStorm);
 
@@ -1641,15 +1650,19 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
         return true;
       }
     } else {
-      try {
-        await setSmsStatus(activationId, 8, providerKey); // 8 = cancel at provider
-      } catch (_) {}
+      const cancelResponse = await setSmsStatus(activationId, 8, providerKey); // 8 = cancel at provider
+      if (!guard.providerCancelAccepted(cancelResponse)) {
+        await safeTelegramCall("handleCancelSms.providerRefused", () =>
+          bot.answerCallbackQuery(query.id, { text: guard.REFUND_DENIED_AR.slice(0, 190), show_alert: true })
+        );
+        return true;
+      }
     }
 
-    const refundAmount = Number(existingTx?.amount || priceRub) || 0;
-    if (existingTx?.id && appStore && typeof appStore.updateTransactionById === "function") {
-      appStore.updateTransactionById(existingTx.id, { status: "cancelled" });
-    }
+    const claimed = guard.claimRefund(appStore, activationId, query.from?.id);
+    if (!claimed) return true;
+    const refundAmount = claimed.amount;
+    appStore.updateTransactionById(claimed.tx.id, { status: "cancelled" });
 
     if (appStore && typeof appStore.addBalance === "function" && refundAmount > 0) {
       appStore.addBalance(query.from.id, refundAmount);

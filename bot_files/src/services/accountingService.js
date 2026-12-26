@@ -523,13 +523,14 @@ class AccountingService {
       type === "balance_transfer" ||
       type === "transfer_in" ||
       type === "transfer_out" ||
-      type === "admin_self_charge"
+      // سجل الاسترجاع لا يُقيَّد وحده: سجل الشراء نفسه يتحول إلى "refund" (منع العد المزدوج)
+      type.endsWith("_refund")
     ) {
       return null;
     }
 
     // 0. Promotional credits / gift codes / referral rewards (increase customer liabilities without cash inflow)
-    if (type === "gift_code_redeem" || type === "referral_reward") {
+    if (type === "gift_code_redeem" || type === "referral_reward" || type === "admin_self_charge") {
       if (statusCat === "failed" || statusCat === "cancelled" || statusCat === "pending") {
         return null;
       }
@@ -551,7 +552,7 @@ class AccountingService {
         currency: "USD",
         status: "completed",
         refId: String(tx.code || tx.id || ""),
-        note: type === "referral_reward" ? "مكافأة إحالة للعميل" : `استرداد كود هدية (${tx.code || ""})`,
+        note: type === "referral_reward" ? "مكافأة إحالة للعميل" : type === "admin_self_charge" ? "شحن رصيد المالك (داخلي)" : `استرداد كود هدية (${tx.code || ""})`,
         source: "auto_tx",
       };
     }
@@ -784,7 +785,22 @@ class AccountingService {
 
     // 2. Sync all existing transactions into archive + journal
     const txs = Array.isArray(appStore.transactions) ? appStore.transactions : [];
-    for (const tx of txs) {
+    // تصحيح السجلات القديمة: قيود استرجاع سُجلت كمبيعات، ومشتريات استُرجعت ولم تُعلَّم
+    const refundTxs = txs.filter((t) => String(t?.type || "").toLowerCase().endsWith("_refund"));
+    const staleKeys = new Set(refundTxs.map((t) => `tx:${t.id}`.toLowerCase()));
+    const refundedActivations = new Set(refundTxs.map((t) => String(t.activationId || "")).filter(Boolean));
+    const before = this.ledger.journal.length;
+    this.ledger.journal = this.ledger.journal.filter((j) => !staleKeys.has(String(j?.dedupKey || "").toLowerCase()));
+    if (this.ledger.journal.length !== before) {
+      staleKeys.forEach((k) => this.journalDedupSet.delete(k));
+      journalAdded += before - this.ledger.journal.length;
+    }
+    // فهرس سريع بدلاً من البحث الخطي لكل معاملة (كان O(n²))
+    const journalIndex = new Map(this.ledger.journal.map((j, i) => [String(j?.dedupKey || "").toLowerCase(), i]));
+    for (const rawTx of txs) {
+      const tx = rawTx && !rawTx.status && refundedActivations.has(String(rawTx.activationId || "")) && !String(rawTx.type || "").endsWith("_refund")
+        ? { ...rawTx, status: "refunded" }
+        : rawTx;
       if (!tx) continue;
       const type = String(tx.type || "").toLowerCase();
       if (
@@ -820,7 +836,7 @@ class AccountingService {
       if (!entry) continue;
       const dk = String(entry.dedupKey || "").toLowerCase();
       if (dk && this.journalDedupSet.has(dk)) {
-        const existingIdx = this.ledger.journal.findIndex((j) => String(j.dedupKey || "").toLowerCase() === dk);
+        const existingIdx = journalIndex.has(dk) ? journalIndex.get(dk) : -1;
         if (existingIdx >= 0 && this.ledger.journal[existingIdx].status !== entry.status) {
           this.ledger.journal[existingIdx] = { ...this.ledger.journal[existingIdx], ...entry, id: this.ledger.journal[existingIdx].id };
           journalAdded += 1;
@@ -828,6 +844,7 @@ class AccountingService {
         continue;
       }
       this.ledger.journal.push(entry);
+      if (dk) journalIndex.set(dk, this.ledger.journal.length - 1);
       if (dk) this.journalDedupSet.add(dk);
       journalAdded += 1;
     }
@@ -1264,7 +1281,7 @@ class AccountingService {
     const meta = DEPT_DEFS.find((d) => d.key === safeDept) || DEPT_DEFS[0];
     const rubRate = getRubPerUsd();
 
-    const allDeptTxs = (appStore.transactions || []).filter((tx) => classifyDepartment(tx) === safeDept);
+    const allDeptTxs = (appStore.transactions || []).filter((tx) => classifyDepartment(tx) === safeDept && !String(tx.type || "").endsWith("_refund"));
     const txs = allDeptTxs.filter((tx) => isWithinRange(tx.createdAt, safeRange));
 
     let completed = 0;

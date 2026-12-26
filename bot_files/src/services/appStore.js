@@ -8,12 +8,9 @@ const {
 } = require("../config");
 const { loadData, saveData, flushAllPendingWrites } = require("./jsonStorage");
 const {
-  buildDefaultCustomEmojisConfig,
   normalizeCustomEmojisConfig,
   setRuntimeCustomEmojisConfig,
-  clearRuntimeCustomEmojisBlock,
-  sanitizeCustomEmojiId,
-  CUSTOM_EMOJI_SLOTS,
+  buildDefaultCustomEmojisConfig,
 } = require("./customEmojiService");
 
 function safeGetAccounting() {
@@ -298,8 +295,8 @@ class AppStore {
       },
       smmProviders: mergedSmm,
     };
-    this.transactions = loadData(TRANSACTIONS_DB_PATH, legacyStore?.transactions || []);
     setRuntimeCustomEmojisConfig(this.config.customEmojis);
+    this.transactions = loadData(TRANSACTIONS_DB_PATH, legacyStore?.transactions || []);
     this.persistAll();
   }
 
@@ -639,9 +636,11 @@ class AppStore {
   }
 
   getLatestTransactionByActivationId(activationId) {
-    return [...this.transactions]
-      .reverse()
-      .find((tx) => String(tx.activationId || "") === String(activationId || ""));
+    const id = String(activationId || "");
+    for (let i = this.transactions.length - 1; i >= 0; i -= 1) {
+      if (String(this.transactions[i].activationId || "") === id) return this.transactions[i];
+    }
+    return undefined;
   }
 
   getTransactionById(transactionId) {
@@ -1122,7 +1121,7 @@ class AppStore {
       maintenanceMessage:
         String(this.config?.maintenanceMessage || baseCfg.maintenanceMessage || "Bot stopped update").trim() ||
         "Bot stopped update",
-      customEmojis: normalizeCustomEmojisConfig(this.config?.customEmojis),
+      customEmojis: normalizeCustomEmojisConfig(this.config?.customEmojis || baseCfg.customEmojis),
     };
     setRuntimeCustomEmojisConfig(this.config.customEmojis);
     try {
@@ -1690,38 +1689,29 @@ class AppStore {
   }
 
   getCustomEmojisConfig() {
-    this.config.customEmojis = normalizeCustomEmojisConfig(this.config?.customEmojis);
-    return this.config.customEmojis;
+    const normalized = normalizeCustomEmojisConfig(this.config?.customEmojis);
+    return normalized;
   }
 
   setCustomEmojisConfig(patch = {}) {
     const current = this.getCustomEmojisConfig();
-    const nextSlots = { ...(current.slots || {}) };
-    if (patch.slots && typeof patch.slots === "object") {
-      for (const slot of CUSTOM_EMOJI_SLOTS) {
-        if (Object.prototype.hasOwnProperty.call(patch.slots, slot.key)) {
-          nextSlots[slot.key] = sanitizeCustomEmojiId(patch.slots[slot.key]);
-        }
-      }
-    }
-    this.config.customEmojis = normalizeCustomEmojisConfig({
-      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled,
-      botBrandLabel:
-        patch.botBrandLabel !== undefined && String(patch.botBrandLabel).trim()
-          ? String(patch.botBrandLabel).trim()
-          : current.botBrandLabel,
-      slots: nextSlots,
+    const merged = normalizeCustomEmojisConfig({
+      ...current,
+      ...patch,
+      slots: {
+        ...(current.slots || {}),
+        ...(patch.slots && typeof patch.slots === "object" ? patch.slots : {}),
+      },
     });
-    setRuntimeCustomEmojisConfig(this.config.customEmojis);
-    clearRuntimeCustomEmojisBlock();
+    this.config.customEmojis = merged;
+    setRuntimeCustomEmojisConfig(merged);
     this.flushAll();
-    return this.config.customEmojis;
+    return merged;
   }
 
   updateCustomEmojiSlot(slotKey, emojiId) {
     return this.setCustomEmojisConfig({
-      enabled: true,
-      slots: { [slotKey]: sanitizeCustomEmojiId(emojiId) },
+      slots: { [slotKey]: emojiId },
     });
   }
 
@@ -1732,9 +1722,9 @@ class AppStore {
 
   resetCustomEmojis() {
     const fresh = buildDefaultCustomEmojisConfig();
+    fresh.slots = Object.fromEntries(Object.keys(fresh.slots).map((k) => [k, ""]));
     this.config.customEmojis = fresh;
     setRuntimeCustomEmojisConfig(fresh);
-    clearRuntimeCustomEmojisBlock();
     this.flushAll();
     return fresh;
   }

@@ -29,7 +29,8 @@ function persistErrors() {
 }
 
 function logBotError(scope, error, meta = {}) {
-  const message = error?.message || String(error);
+  const redact = (v) => String(v).replace(/\d{8,10}:[A-Za-z0-9_-]{35}/g, "<TOKEN>");
+  const message = redact(error?.message || String(error));
   const dedupeKey = `${scope}::${message}`;
   const now = Date.now();
   const existing = recentErrorMap.get(dedupeKey);
@@ -41,7 +42,7 @@ function logBotError(scope, error, meta = {}) {
   const entry = {
     scope,
     message,
-    stack: error?.stack || null,
+    stack: error?.stack ? redact(error.stack) : null,
     meta,
     createdAt: new Date().toISOString(),
   };

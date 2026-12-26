@@ -71,19 +71,32 @@ function mapGeminiError(error: unknown): { status: number; message: string } {
   }
   return {
     status: 500,
-    message: `تعذر إتمام الرد من Gemini حالياً: ${raw}`,
+    message: 'تعذر إتمام الرد من Gemini حالياً.',
   };
 }
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, timestamp: new Date().toISOString() });
   });
 
+  // حد بسيط: 20 طلباً في الدقيقة لكل عنوان
+  const hits = new Map<string, number[]>();
   app.post('/api/chat/stream', async (req, res) => {
+    const ip = req.ip ?? 'unknown';
+    const now = Date.now();
+    const recent = (hits.get(ip) ?? []).filter((t) => now - t < 60_000);
+    if (recent.length >= 20) {
+      res.status(429).json({ error: 'طلبات كثيرة، انتظر دقيقة ثم أعد المحاولة.' });
+      return;
+    }
+    if (hits.size > 5000) hits.clear();
+    hits.set(ip, [...recent, now]);
+
     const ai = createGeminiClient();
     if (!ai) {
       res.status(503).json({

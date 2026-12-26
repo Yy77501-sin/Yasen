@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { 
   Bot, 
   CheckCircle2, 
-  Download, 
   CreditCard, 
   Radio, 
   Zap, 
@@ -84,15 +83,10 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3">
-            <a
-              id="download-bot-btn"
-              href="/bot_code.zip"
-              download="vaultx_bot_pro.zip"
-              className="inline-flex items-center gap-2 text-xs font-semibold px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white transition-all shadow-md shadow-emerald-950/30 cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>تحميل حزمة البوت (ZIP)</span>
-            </a>
+            <span className="inline-flex items-center gap-2 text-xs font-semibold px-4 py-2 rounded-xl bg-emerald-950/60 text-emerald-300 border border-emerald-700/40">
+              <ShieldCheck className="w-4 h-4" />
+              <span>الكود محمي ومحجوب عن الوصول العام</span>
+            </span>
           </div>
         </div>
       </header>

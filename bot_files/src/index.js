@@ -43,6 +43,7 @@ const http = require("http");
 const TelegramBot = require("node-telegram-bot-api");
 const {
   ADMIN_ID,
+  isAdminUser,
   BOT_TOKEN,
   ADMIN_CHANNEL_ID,
   PUBLIC_BASE_URL,
@@ -117,6 +118,12 @@ const {
   createCryptoInvoiceForUsd,
 } = require("./services/topupService");
 const { handleVaultXWebAppData } = require("./services/webAppBridgeService");
+const crypto = require("crypto");
+const { withUserLock } = require("./services/userLock");
+const { checkRateLimit } = require("./services/securityGuard");
+const { peekRefundable, claimRefund, ownsActivation, providerCancelAccepted, REFUND_DENIED_AR } = require("./services/refundGuard");
+const { verifyNumberPrice } = require("./services/priceGuard");
+const { getUserUsdBalance, RUB_PER_USD } = require("./utils/formatters");
 const {
   renderVaultXWebAppPage,
   getWebAppProfile,
@@ -306,7 +313,7 @@ async function handleCryptoWebhookEvent(event) {
 
 async function handleCryptomusWebhookEvent(rawBody, parsedPayload) {
   const signature = parsedPayload?.__signature || "";
-  if (!verifyCryptomusWebhookSignature(rawBody, signature)) {
+  if (!verifyCryptomusWebhookSignature(rawBody, signature, parsedPayload)) {
     throw new Error("Invalid Cryptomus webhook signature");
   }
 
@@ -439,6 +446,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
   });
 
   let lastWebhookWarnAt = 0;
+  const countriesCache = new Map();
   const notifyWebhookOwner = (text) => {
     if (!ADMIN_ID) return;
     const now = Date.now();
@@ -449,12 +457,43 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
     ).catch(() => {});
   };
 
+  // هوية مستخدم التطبيق المصغر تؤخذ فقط من توقيع تيليجرام (initData)
+  const sendJson = (res, status, body) => {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(JSON.stringify(body));
+  };
+  const requireWebAppUser = (req, res, payload) => {
+    const initData = payload?.initData || req.headers?.["x-telegram-init-data"] || "";
+    const check = validateTelegramWebAppInitData(initData, BOT_TOKEN);
+    if (!check.ok) {
+      sendJson(res, 401, { ok: false, error: "unauthorized", message: "يرجى فتح التطبيق من داخل تيليجرام." });
+      return 0;
+    }
+    return Number(check.user.id);
+  };
+  // المبالغ: موجبة وبمنزلتين عشريتين كحد أقصى
+  const parseMoney = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0.01 && Math.abs(n * 100 - Math.round(n * 100)) < 1e-6 ? n : 0;
+  };
+  // يخصم قيمة بالدولار من محفظة الدولار أولاً ثم الباقي من محفظة الروبل
+  const spendUsd = (userId, amountUsd) => {
+    const user = appStore.findUserById(userId);
+    if (!user || getUserUsdBalance(user) < amountUsd) return false;
+    const fromUsd = Math.min(Number(user.usdBalance || 0), amountUsd);
+    const fromRub = Number(((amountUsd - fromUsd) * RUB_PER_USD).toFixed(2));
+    if (fromRub > Number(user.balance || 0) + 0.01) return false;
+    if (fromUsd > 0) appStore.deductUsdBalance(userId, fromUsd);
+    if (fromRub > 0) appStore.deductBalance(userId, fromRub);
+    return true;
+  };
+
   http.createServer(async (req, res) => {
     try {
       const fwdProto = String(req.headers?.["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
       const rawHost = String(req.headers?.["x-forwarded-host"] || req.headers?.host || "").split(",")[0].trim();
       if (rawHost && !rawHost.startsWith("localhost") && !rawHost.startsWith("127.0.0.1")) {
-        if (fwdProto === "https" || rawHost.endsWith(".onrender.com")) {
+        if (/^[a-z0-9-]+\.onrender\.com$/i.test(rawHost)) {
           global.__TOPSIM_PUBLIC_BASE_URL = `https://${rawHost}`;
         }
       }
@@ -556,13 +595,15 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
 
-          const result = await submitGatewayTopupRequest(bot, appStore, {
-            userId: verifiedUserId,
-            method,
-            txId,
-            amountLocal,
-            source: "webapp_api",
-          });
+          const result = await withUserLock(verifiedUserId, () =>
+            submitGatewayTopupRequest(bot, appStore, {
+              userId: verifiedUserId,
+              method,
+              txId,
+              amountLocal,
+              source: "webapp_api",
+            })
+          );
 
           if (!result.ok || !result.matched) {
             const errorMessages = {
@@ -645,7 +686,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
           const lang = payload?.lang === "en" ? "en" : "ar";
-          const inv = await createStarsUsdInvoiceLink(bot, verifiedUserId, amountUsd, lang);
+          const inv = await withUserLock(verifiedUserId, () =>
+            createStarsUsdInvoiceLink(bot, verifiedUserId, amountUsd, lang)
+          );
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({ ok: true, ...inv }));
         } catch (error) {
@@ -682,7 +725,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             .replace(/,/g, ".");
           const amountUsd = Number(rawAmt);
           const asset = String(payload?.asset || "USDT").toUpperCase();
-          const result = await createCryptoInvoiceForUsd(appStore, verifiedUserId, amountUsd, asset);
+          const result = await withUserLock(verifiedUserId, () =>
+            createCryptoInvoiceForUsd(appStore, verifiedUserId, amountUsd, asset)
+          );
           res.writeHead(result.ok ? 200 : 400, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify(result));
         } catch (error) {
@@ -721,7 +766,6 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           requestUrl.pathname === "/admin/api/accounting/export")
       ) {
         try {
-          const { isAdminUser } = require("./config");
           const { getAccountingService } = require("./services/accountingService");
           const payload = await readJsonBody(req);
           const initCheck = validateTelegramWebAppInitData(payload?.initData, BOT_TOKEN);
@@ -843,22 +887,25 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       }
 
       if (req.method === "GET" && requestUrl.pathname === "/webapp/profile") {
-        const userId = Number(req.query?.user_id || 0);
+        const userId = requireWebAppUser(req, res);
+        if (!userId) return;
         const profile = getWebAppProfile(appStore, userId);
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: true, profile }));
         return;
       }
       if (req.method === "GET" && requestUrl.pathname === "/webapp/transactions") {
-        const userId = Number(req.query?.user_id || 0);
-        const limit = Number(req.query?.limit || 10);
+        const userId = requireWebAppUser(req, res);
+        if (!userId) return;
+        const limit = Math.min(50, Math.max(1, Number(req.query?.limit || 10) || 10));
         const transactions = getWebAppTransactions(appStore, userId, limit);
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: true, transactions }));
         return;
       }
       if (req.method === "GET" && requestUrl.pathname === "/webapp/referral-stats") {
-        const userId = Number(req.query?.user_id || 0);
+        const userId = requireWebAppUser(req, res);
+        if (!userId) return;
         const totalInvites = appStore.users.filter((u) => Number(u.invitedBy || 0) === userId).length;
         const activeUsers = appStore.users.filter((u) => Number(u.invitedBy || 0) === userId && Number(u.transactionsCount || 0) > 0).length;
         const totalEarnings = Number(appStore.transactions
@@ -872,18 +919,20 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       if (req.method === "POST" && requestUrl.pathname === "/webapp/transfer") {
         try {
           const payload = await readJsonBody(req);
-          const userId = Number(payload?.user_id || 0);
+          const userId = requireWebAppUser(req, res, payload);
+          if (!userId) return;
           if (isBlockedByMaintenance(userId, appStore)) {
             res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
             return;
           }
+          await withUserLock(userId, async () => {
           const targetId = Number(payload?.target_id || 0);
           const currency = String(payload?.currency || "RUB").toUpperCase();
-          const amount = Number(payload?.amount || 0);
+          const amount = parseMoney(payload?.amount);
           const sender = appStore.findUserById(userId);
           const receiver = appStore.findUserById(targetId);
-          if (!sender || !receiver || !Number.isFinite(amount) || amount <= 0) {
+          if (!sender || !receiver || !amount || targetId === userId || !["USD", "RUB"].includes(currency)) {
             res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({ ok: false, error: "invalid_transfer_data" }));
             return;
@@ -895,13 +944,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           }
 
           if (currency === "USD") {
-            const senderUsd = Number(sender.usdBalance || Number((Number(sender.balance || 0) / 30).toFixed(2)));
-            if (senderUsd < amount) {
+            if (!spendUsd(sender.userId, amount)) {
               res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
               res.end(JSON.stringify({ ok: false, error: "insufficient_balance" }));
               return;
             }
-            appStore.deductUsdBalance(sender.userId, amount);
             appStore.addUsdBalance(receiver.userId, amount);
           } else {
             if (Number(sender.balance || 0) < amount) {
@@ -941,6 +988,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({ ok: true }));
+          });
         } catch (error) {
           logBotError("http.webapp.transfer", error);
           res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
@@ -951,56 +999,38 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       if (req.method === "POST" && requestUrl.pathname === "/webapp/convert") {
         try {
           const payload = await readJsonBody(req);
-          const userId = Number(payload?.user_id || 0);
+          const userId = requireWebAppUser(req, res, payload);
+          if (!userId) return;
           if (isBlockedByMaintenance(userId, appStore)) {
-            res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
+            sendJson(res, 503, { ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() });
             return;
           }
-          const from = String(payload?.from || "RUB").toUpperCase();
-          const to = String(payload?.to || "USD").toUpperCase();
-          const amount = Number(payload?.amount || 0);
-          const user = appStore.findUserById(userId);
-          if (!user || !Number.isFinite(amount) || amount <= 0 || from === to) {
-            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "invalid_convert_data" }));
-            return;
-          }
-          if (user.isBanned) {
-            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
-            return;
-          }
+          await withUserLock(userId, async () => {
+            const from = String(payload?.from || "RUB").toUpperCase();
+            const to = String(payload?.to || "USD").toUpperCase();
+            const amount = parseMoney(payload?.amount);
+            const user = appStore.findUserById(userId);
+            if (!user || !amount || from === to) return sendJson(res, 400, { ok: false, error: "invalid_convert_data" });
+            if (user.isBanned) return sendJson(res, 403, { ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." });
 
-          if (from === "RUB" && to === "USD") {
-            if (Number(user.balance || 0) < amount) {
-              res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-              res.end(JSON.stringify({ ok: false, error: "insufficient_balance" }));
-              return;
+            let convertedAmount = 0;
+            if (from === "RUB" && to === "USD") {
+              convertedAmount = Number((Math.floor((amount / RUB_PER_USD) * 100) / 100).toFixed(2));
+              if (Number(user.balance || 0) < amount || convertedAmount <= 0) return sendJson(res, 400, { ok: false, error: "insufficient_balance" });
+              appStore.deductBalance(userId, amount);
+              appStore.addUsdBalance(userId, convertedAmount);
+            } else if (from === "USD" && to === "RUB") {
+              // تحويل محفظة الدولار الفعلية فقط؛ رصيد الروبل لا يُحتسب مرتين
+              if (Number(user.usdBalance || 0) < amount) return sendJson(res, 400, { ok: false, error: "insufficient_balance" });
+              convertedAmount = Number((amount * RUB_PER_USD).toFixed(2));
+              appStore.deductUsdBalance(userId, amount);
+              appStore.addBalance(userId, convertedAmount);
+            } else {
+              return sendJson(res, 400, { ok: false, error: "unsupported_convert_pair" });
             }
-            const usdAmount = Number((amount / Number(USD_TO_RUB_RATE || 30)).toFixed(2));
-            appStore.deductBalance(user.userId, amount);
-            appStore.addUsdBalance(user.userId, usdAmount);
-            appStore.addTransaction({ type: "wallet_convert", userId, from, to, amount, convertedAmount: usdAmount, status: "completed" });
-          } else if (from === "USD" && to === "RUB") {
-            const userUsd = Number(user.usdBalance || Number((Number(user.balance || 0) / Number(USD_TO_RUB_RATE || 30)).toFixed(2)));
-            if (userUsd < amount) {
-              res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-              res.end(JSON.stringify({ ok: false, error: "insufficient_balance" }));
-              return;
-            }
-            const rubAmount = Number((amount * Number(USD_TO_RUB_RATE || 30)).toFixed(2));
-            appStore.deductUsdBalance(user.userId, amount);
-            appStore.addBalance(user.userId, rubAmount);
-            appStore.addTransaction({ type: "wallet_convert", userId, from, to, amount, convertedAmount: rubAmount, status: "completed" });
-          } else {
-            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "unsupported_convert_pair" }));
-            return;
-          }
-
-          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ ok: true }));
+            appStore.addTransaction({ type: "wallet_convert", userId, from, to, amount, convertedAmount, status: "completed" });
+            return sendJson(res, 200, { ok: true });
+          });
         } catch (error) {
           logBotError("http.webapp.convert", error);
           res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
@@ -1090,35 +1120,38 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             }));
             return;
           }
-          const verifiedUser = appStore.getOrCreateUser(initCheck.user);
-          if (isBlockedByMaintenance(verifiedUser?.userId, appStore)) {
+          const verifiedUserId = Number(initCheck.user.id);
+          if (isBlockedByMaintenance(verifiedUserId, appStore)) {
             res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
             return;
           }
-          if (verifiedUser?.isBanned) {
-            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
-            return;
-          }
-          const service = String(payload?.service || "tg").toLowerCase() === "wa" ? "wa" : "tg";
-          const rawServer = String(payload?.server || "all").trim() || "all";
-          const resolvedServer = resolvePublicServerKey(service, appStore, rawServer);
-          const countryId = String(payload?.country_id || "").trim();
-          if (!countryId) {
-            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "invalid_country", message: "يرجى اختيار الدولة." }));
-            return;
-          }
-          setSelectedReadyServer(verifiedUser.userId, service, resolvedServer);
-          const ok = await executeReadyBuy(bot, verifiedUser.userId, verifiedUser, countryId, 0, appStore, service, appContext);
-          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({
-            ok: Boolean(ok),
-            message: ok
-              ? "✅ تم إرسال تفاصيل الرقم إلى محادثة البوت ويصلك الكود تلقائياً!"
-              : "تعذر إتمام الطلب، راجع رسالة البوت لمزيد من التفاصيل.",
-          }));
+          await withUserLock(verifiedUserId, async () => {
+            const verifiedUser = appStore.getOrCreateUser(initCheck.user);
+            if (verifiedUser?.isBanned) {
+              res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+              res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
+              return;
+            }
+            const service = String(payload?.service || "tg").toLowerCase() === "wa" ? "wa" : "tg";
+            const rawServer = String(payload?.server || "all").trim() || "all";
+            const resolvedServer = resolvePublicServerKey(service, appStore, rawServer);
+            const countryId = String(payload?.country_id || "").trim();
+            if (!countryId) {
+              res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+              res.end(JSON.stringify({ ok: false, error: "invalid_country", message: "يرجى اختيار الدولة." }));
+              return;
+            }
+            setSelectedReadyServer(verifiedUser.userId, service, resolvedServer);
+            const ok = await executeReadyBuy(bot, verifiedUser.userId, verifiedUser, countryId, 0, appStore, service, appContext);
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({
+              ok: Boolean(ok),
+              message: ok
+                ? "✅ تم إرسال تفاصيل الرقم إلى محادثة البوت ويصلك الكود تلقائياً!"
+                : "تعذر إتمام الطلب، راجع رسالة البوت لمزيد من التفاصيل.",
+            }));
+          });
         } catch (error) {
           logBotError("http.webapp.ready.buy", error);
           res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
@@ -1130,6 +1163,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         try {
           const appName = String(req.query?.app || "WhatsApp");
           const serviceCode = getGrizzlyServiceCode(appName);
+          const hit = countriesCache.get(serviceCode);
+          if (hit && Date.now() - hit.at < 20000) {
+            sendJson(res, 200, { ok: true, app: appName, countries: hit.countries });
+            return;
+          }
           const [p1Raw, p2Raw, p1Countries, p2Countries] = await Promise.all([
             getServicePrices(serviceCode, "server1"),
             getServicePrices(serviceCode, "server2"),
@@ -1173,6 +1211,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             minSellPrice: c.options.length ? Number(c.options[0].sellPrice) : 0,
           })).sort((a, b) => Number(a.minSellPrice) - Number(b.minSellPrice));
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+          if (countries.length && countriesCache.size < 200) countriesCache.set(serviceCode, { at: Date.now(), countries });
           res.end(JSON.stringify({ ok: true, app: appName, countries }));
         } catch (error) {
           logBotError("http.webapp.vn.countries", error);
@@ -1185,6 +1224,12 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         try {
           const activationId = String(req.query?.activation_id || "");
           const providerKey = String(req.query?.provider_key || "server2");
+          const userId = requireWebAppUser(req, res);
+          if (!userId) return;
+          if (!ownsActivation(appStore, activationId, userId)) {
+            sendJson(res, 403, { ok: false, error: "forbidden" });
+            return;
+          }
           const statusRaw = await getSmsStatus(activationId, providerKey);
           const statusText = String(statusRaw || "").trim();
           let status = "pending";
@@ -1209,7 +1254,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       if (req.method === "POST" && requestUrl.pathname === "/webapp/virtual-numbers/buy") {
         try {
           const payload = await readJsonBody(req);
-          const userId = Number(payload?.user_id || 0);
+          const userId = requireWebAppUser(req, res, payload);
+          if (!userId) return;
+          await withUserLock(userId, async () => {
           if (isBlockedByMaintenance(userId, appStore)) {
             res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
@@ -1264,6 +1311,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
           let acquired = null;
           for (const option of options) {
+            if (!(Number(option.sellPrice) > 0) || Number(option.sellPrice) > Number(user.balance || 0)) continue;
             const response = await requestNumber(serviceCode, countryId, option.providerKey || "server2");
             const text = String(response || "").trim();
             if (text && text.includes("ACCESS_NUMBER")) {
@@ -1288,6 +1336,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
           appStore.deductBalance(user.userId, acquired.price);
           appStore.incrementTransactions(user.userId);
+          const vnProfitRub = Math.max(0, Number((acquired.price - acquired.price / 1.2).toFixed(2)));
+          const vnSupplierCostUsd = Number(((acquired.price - vnProfitRub) / Math.max(1, RUB_PER_USD)).toFixed(4));
+          appStore.addProfit(vnProfitRub);
           appStore.addTransaction({
             type: "virtual_number_purchase",
             userId: user.userId,
@@ -1298,6 +1349,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             activationId: acquired.activationId,
             number: acquired.number,
             amount: acquired.price,
+            profitRub: vnProfitRub,
+            supplierCostUsd: vnSupplierCostUsd,
             status: "pending",
           });
 
@@ -1315,6 +1368,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               price_rub: acquired.price,
             },
           }));
+          });
         } catch (error) {
           logBotError("http.webapp.vn.buy", error);
           res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
@@ -1383,7 +1437,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       if (req.method === "POST" && requestUrl.pathname === "/webapp/social-boost/order") {
         try {
           const payload = await readJsonBody(req);
-          const userId = Number(payload?.user_id || 0);
+          const userId = requireWebAppUser(req, res, payload);
+          if (!userId) return;
+          await withUserLock(userId, async () => {
           if (isBlockedByMaintenance(userId, appStore)) {
             res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
@@ -1448,6 +1504,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           });
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({ ok: true, order_id: String(order.orderId || ""), charged_rub: total }));
+          });
         } catch (error) {
           logBotError("http.webapp.smm.order", error);
           res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
@@ -1504,7 +1561,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       if (req.method === "POST" && requestUrl.pathname === "/webapp/game-topup/order") {
         try {
           const payload = await readJsonBody(req);
-          const userId = Number(payload?.user_id || 0);
+          const userId = requireWebAppUser(req, res, payload);
+          if (!userId) return;
+          await withUserLock(userId, async () => {
           if (isBlockedByMaintenance(userId, appStore)) {
             res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
@@ -1600,6 +1659,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           });
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({ ok: true, order_id: String(order.orderId || ""), charged_rub: totalRub, package_label: packageLabel }));
+          });
         } catch (error) {
           logBotError("http.webapp.game.order", error);
           res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
@@ -1610,6 +1670,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
       if (req.method === "POST" && requestUrl.pathname === "/crypto-webhook") {
         let body = "";
+        req.setEncoding("utf8");
         req.on("data", (chunk) => {
           body += chunk;
           if (body.length > 2 * 1024 * 1024) {
@@ -1619,9 +1680,17 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
         req.on("end", async () => {
           try {
+            // توقيع Crypto Pay: HMAC-SHA256 للجسم الخام بمفتاح SHA256(token). بدون توقيع صحيح لا شحن.
+            const token = String(process.env.CRYPTO_PAY_TOKEN || process.env.CRYPTO_BOT_TOKEN || "").trim();
+            const given = Buffer.from(String(req.headers?.["crypto-pay-api-signature"] || ""), "hex");
+            const expected = crypto.createHmac("sha256", crypto.createHash("sha256").update(token).digest()).update(body).digest();
+            if (!token || given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+              sendJson(res, 401, { ok: false, error: "invalid_signature" });
+              return;
+            }
             const parsed = body ? JSON.parse(body) : {};
             const event = parsed?.payload || parsed;
-            const result = await handleCryptoWebhookEvent(event);
+            const result = await withUserLock(`invoice:${event?.invoice_id}`, () => handleCryptoWebhookEvent(event));
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ ok: true, ...result }));
           } catch (error) {
@@ -1647,7 +1716,12 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const parsed = body ? JSON.parse(body) : {};
             const signature = req.headers?.sign || req.headers?.Sign || req.headers?.SIGN || "";
             const payloadWithSignature = { ...parsed, __signature: String(signature || "") };
-            const result = await handleCryptomusWebhookEvent(body || "{}", payloadWithSignature);
+            const lockOrderKey = String(
+              parsed?.payload?.order_id || parsed?.result?.order_id || parsed?.order_id || parsed?.uuid || "anon"
+            );
+            const result = await withUserLock(`cryptomus:${lockOrderKey}`, () =>
+              handleCryptomusWebhookEvent(body || "{}", payloadWithSignature)
+            );
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ ok: true, ...result }));
           } catch (error) {
@@ -1903,7 +1977,16 @@ bot.onText(/\/settings/, async (msg) => {
   }
 });
 
-bot.on("callback_query", async (query) => {
+bot.on("callback_query", (query) => {
+  const uid = Number(query.from?.id || 0);
+  if (!isAdminUser(uid) && !checkRateLimit(uid, 25, 10000)) {
+    safeTelegramCall("callback_query.flood", () => bot.answerCallbackQuery(query.id)).catch(() => {});
+    return;
+  }
+  withUserLock(uid, () => processCallbackQuery(query)).catch((error) => logBotError("bot.callback.lock", error, { userId: uid }));
+});
+
+async function processCallbackQuery(query) {
   try {
     if (isBlockedByMaintenance(query.from?.id, appStore)) {
       await safeTelegramCall("callback_query.maintenance", () =>
@@ -2022,6 +2105,13 @@ bot.on("callback_query", async (query) => {
         return;
       }
 
+      if (!(await verifyNumberPrice(serviceCode, countryId, providerKey, price))) {
+        await safeTelegramCall("callback_query.buy_num.stale_price", () =>
+          bot.sendMessage(chatId, t(lang, "virtualNumbers_invalid_price"))
+        );
+        return;
+      }
+
       const currentUser = appStore.findUserById(user.userId);
       if (!currentUser || currentUser.balance < price) {
         await safeTelegramCall("callback_query.buy_num.insufficient", () =>
@@ -2104,11 +2194,17 @@ bot.on("callback_query", async (query) => {
 
     if (query.data && query.data.startsWith("change_num_")) {
       const user = appStore.getOrCreateUser(query.from);
-      const [, , providerKey, activationId, priceRaw, serviceCode, countryId] = query.data.split("_");
-      const price = Number(priceRaw);
-
-      await cancelNumber(activationId, providerKey);
-      if (Number.isFinite(price) && price > 0) {
+      const [, , providerKey, activationId, , serviceCode, countryId] = query.data.split("_");
+      const eligible = peekRefundable(appStore, activationId, user.userId);
+      const refund = eligible && providerCancelAccepted(await cancelNumber(activationId, providerKey))
+        ? claimRefund(appStore, activationId, user.userId)
+        : null;
+      if (!refund) {
+        await safeTelegramCall("callback_query.change_num.denied", () => bot.sendMessage(chatId, REFUND_DENIED_AR));
+        return;
+      }
+      const price = refund.amount;
+      {
         appStore.addBalance(user.userId, price);
         appStore.addTransaction({
           type: "virtual_number_refund",
@@ -2185,6 +2281,7 @@ bot.on("callback_query", async (query) => {
       const parts = query.data.split("_");
       const providerKey = parts.length >= 3 ? parts[1] : "server2";
       const activationId = parts.length >= 3 ? parts[2] : parts[1];
+      if (!ownsActivation(appStore, activationId, query.from.id)) return;
       const status = await getSmsStatus(activationId, providerKey);
 
       if (!status || status.startsWith("STATUS_WAIT_CODE")) {
@@ -2230,11 +2327,17 @@ bot.on("callback_query", async (query) => {
       const parts = query.data.split("_");
       const providerKey = parts.length >= 4 ? parts[1] : "server2";
       const activationId = parts.length >= 4 ? parts[2] : parts[1];
-      const priceRaw = parts.length >= 4 ? parts[3] : parts[2];
-      const price = Number(priceRaw);
 
-      await cancelNumber(activationId, providerKey);
-      if (Number.isFinite(price) && price > 0) {
+      const eligible = peekRefundable(appStore, activationId, user.userId);
+      const refund = eligible && providerCancelAccepted(await cancelNumber(activationId, providerKey))
+        ? claimRefund(appStore, activationId, user.userId)
+        : null;
+      if (!refund) {
+        await safeTelegramCall("callback_query.cancelnum.denied", () => bot.sendMessage(chatId, REFUND_DENIED_AR));
+        return;
+      }
+      const price = refund.amount;
+      {
         appStore.addBalance(user.userId, price);
         appStore.addTransaction({
           type: "virtual_number_refund",
@@ -2264,7 +2367,7 @@ bot.on("callback_query", async (query) => {
       })
     );
   }
-});
+}
 
 bot.on("pre_checkout_query", async (query) => {
   try {
@@ -2282,7 +2385,14 @@ bot.on("pre_checkout_query", async (query) => {
   }
 });
 
-bot.on("message", async (msg) => {
+bot.on("message", (msg) => {
+  const uid = Number(msg.from?.id || 0);
+  // إشعارات الدفع وبيانات التطبيق المصغر لا تُحجب أبداً
+  if (!msg.successful_payment && !msg.web_app_data && !isAdminUser(uid) && !checkRateLimit(uid, 25, 10000)) return;
+  withUserLock(uid, () => processMessage(msg)).catch((error) => logBotError("bot.message.lock", error, { userId: uid }));
+});
+
+async function processMessage(msg) {
   try {
     const paymentHandled = await handleSuccessfulPayment(bot, msg, appStore);
     if (paymentHandled) {
@@ -2312,14 +2422,13 @@ bot.on("message", async (msg) => {
       }
     }
 
-    if (!msg.text) {
-      if (isAdminUser(msg.from?.id) && (msg.caption || msg.reply_markup || msg.document)) {
-        if (!msg.text && msg.caption) {
-          msg.text = msg.caption;
-        }
-      } else {
-        return;
-      }
+    const isAdminNonTextPayload =
+      isAdminUser(msg.from?.id) &&
+      !msg.text &&
+      Boolean(msg.document || msg.caption || msg.reply_markup || msg.entities || msg.caption_entities);
+
+    if (!msg.text && !isAdminNonTextPayload) {
+      return;
     }
 
     if (String(msg.text || "").startsWith("/start")) {
@@ -2343,7 +2452,7 @@ bot.on("message", async (msg) => {
       bot.sendMessage(msg.chat.id, "حدث خطأ أثناء معالجة الطلب.")
     );
   }
-});
+}
 
 bot.on("polling_error", (error) => {
   try {
