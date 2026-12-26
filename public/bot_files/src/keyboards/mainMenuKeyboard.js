@@ -32,7 +32,7 @@ function getMainMenuKeyboard(lang = "ar", options = {}) {
     recharge: isAr ? "شحن الرصيد" : "Add Funds",
     transfer: isAr ? "تحويل الرصيد" : "Transfer Balance",
     account: isAr ? "حسابي" : "My Account",
-    social_boost: isAr ? "الرشق وشحن الألعاب" : "Boost & Games",
+    social_boost: isAr ? "رشق التطبيقات" : "App Boost",
     support: isAr ? "الدعم والمساعدة" : "Support & Help",
     api_key: "API KEY",
     more: isAr ? "المزيد ..." : "More ...",
@@ -43,16 +43,16 @@ function getMainMenuKeyboard(lang = "ar", options = {}) {
 
   const rows = [
     [
-      buildMenuButton(L.whatsapp_ready, "btn_whatsapp", { callback_data: "service:whatsapp_ready" }),
-      buildMenuButton(L.telegram_ready, "btn_telegram", { callback_data: "service:telegram_ready" }),
+      buildMenuButton(L.whatsapp_ready, "btn_whatsapp", { callback_data: "service:whatsapp_ready", style: "success" }),
+      buildMenuButton(L.telegram_ready, "btn_telegram", { callback_data: "service:telegram_ready", style: "success" }),
     ],
     [
-      buildMenuButton(L.recharge, "btn_topup", { callback_data: "service:balance_topup", style: "success" }),
-      buildMenuButton(L.transfer, "btn_transfer", { callback_data: "action:transfer_balance" }),
+      buildMenuButton(L.recharge, "btn_topup", { callback_data: "service:balance_topup", style: "primary" }),
+      buildMenuButton(L.social_boost, "btn_smm", { callback_data: "service:social_boost", style: "success" }),
     ],
     [
-      buildMenuButton(L.account, "btn_account", { callback_data: "menu:account" }),
-      buildMenuButton(L.social_boost, "btn_smm", { callback_data: "service:social_boost" }),
+      buildMenuButton(L.account, "btn_account", { callback_data: "menu:account", style: "primary" }),
+      buildMenuButton(L.transfer, "btn_transfer", { callback_data: "action:transfer_balance", style: "primary" }),
     ],
     [
       buildMenuButton(L.support, "btn_support", { url: SUPPORT_URL }),

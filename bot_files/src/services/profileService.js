@@ -128,7 +128,7 @@ function buildMainMenuText(user) {
   const eGreet = renderCardEmoji("card_greet", "💙", cfg);
   const eId = renderCardEmoji("card_id", "👤", cfg);
   const eBal = renderCardEmoji("card_balance", "💰", cfg);
-  const eBrandL = renderCardEmoji("card_brand_left", "♠️", cfg);
+  const eBrandL = renderCardEmoji("card_brand_left", "🧡", cfg);
   const eBrandR = renderCardEmoji("card_brand_right", "🧡", cfg);
   const RLM = "\u200F";
 
