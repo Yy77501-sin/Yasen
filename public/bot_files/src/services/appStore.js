@@ -7,6 +7,14 @@ const {
   STORE_DB_PATH,
 } = require("../config");
 const { loadData, saveData, flushAllPendingWrites } = require("./jsonStorage");
+const {
+  buildDefaultCustomEmojisConfig,
+  normalizeCustomEmojisConfig,
+  setRuntimeCustomEmojisConfig,
+  clearRuntimeCustomEmojisBlock,
+  sanitizeCustomEmojiId,
+  CUSTOM_EMOJI_SLOTS,
+} = require("./customEmojiService");
 
 function safeGetAccounting() {
   try {
@@ -51,6 +59,7 @@ class AppStore {
       receivedGatewayPayments: [],
       maintenanceMode: false,
       maintenanceMessage: "Bot stopped update",
+      customEmojis: buildDefaultCustomEmojisConfig(),
       jeebSettings: {
         accountId: String(process.env.JEEB_ACCOUNT_ID || "").trim(),
         accountName: String(process.env.JEEB_ACCOUNT_NAME || "").trim(),
@@ -258,6 +267,7 @@ class AppStore {
       maintenanceMessage:
         String(loaded.maintenanceMessage || defaults.maintenanceMessage || "Bot stopped update").trim() ||
         "Bot stopped update",
+      customEmojis: normalizeCustomEmojisConfig(loaded.customEmojis),
       webhookAttempts: Array.isArray(loaded.webhookAttempts)
         ? loaded.webhookAttempts.slice(-25)
         : [],
@@ -289,6 +299,7 @@ class AppStore {
       smmProviders: mergedSmm,
     };
     this.transactions = loadData(TRANSACTIONS_DB_PATH, legacyStore?.transactions || []);
+    setRuntimeCustomEmojisConfig(this.config.customEmojis);
     this.persistAll();
   }
 
@@ -1111,7 +1122,9 @@ class AppStore {
       maintenanceMessage:
         String(this.config?.maintenanceMessage || baseCfg.maintenanceMessage || "Bot stopped update").trim() ||
         "Bot stopped update",
+      customEmojis: normalizeCustomEmojisConfig(this.config?.customEmojis),
     };
+    setRuntimeCustomEmojisConfig(this.config.customEmojis);
     try {
       const acc = safeGetAccounting();
       if (acc && typeof acc.resetAll === "function") {
@@ -1674,6 +1687,56 @@ class AppStore {
 
   toggleMaintenanceMode() {
     return this.setMaintenanceMode(!this.isMaintenanceMode());
+  }
+
+  getCustomEmojisConfig() {
+    this.config.customEmojis = normalizeCustomEmojisConfig(this.config?.customEmojis);
+    return this.config.customEmojis;
+  }
+
+  setCustomEmojisConfig(patch = {}) {
+    const current = this.getCustomEmojisConfig();
+    const nextSlots = { ...(current.slots || {}) };
+    if (patch.slots && typeof patch.slots === "object") {
+      for (const slot of CUSTOM_EMOJI_SLOTS) {
+        if (Object.prototype.hasOwnProperty.call(patch.slots, slot.key)) {
+          nextSlots[slot.key] = sanitizeCustomEmojiId(patch.slots[slot.key]);
+        }
+      }
+    }
+    this.config.customEmojis = normalizeCustomEmojisConfig({
+      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled,
+      botBrandLabel:
+        patch.botBrandLabel !== undefined && String(patch.botBrandLabel).trim()
+          ? String(patch.botBrandLabel).trim()
+          : current.botBrandLabel,
+      slots: nextSlots,
+    });
+    setRuntimeCustomEmojisConfig(this.config.customEmojis);
+    clearRuntimeCustomEmojisBlock();
+    this.flushAll();
+    return this.config.customEmojis;
+  }
+
+  updateCustomEmojiSlot(slotKey, emojiId) {
+    return this.setCustomEmojisConfig({
+      enabled: true,
+      slots: { [slotKey]: sanitizeCustomEmojiId(emojiId) },
+    });
+  }
+
+  toggleCustomEmojisEnabled() {
+    const current = this.getCustomEmojisConfig();
+    return this.setCustomEmojisConfig({ enabled: !current.enabled });
+  }
+
+  resetCustomEmojis() {
+    const fresh = buildDefaultCustomEmojisConfig();
+    this.config.customEmojis = fresh;
+    setRuntimeCustomEmojisConfig(fresh);
+    clearRuntimeCustomEmojisBlock();
+    this.flushAll();
+    return fresh;
   }
 }
 

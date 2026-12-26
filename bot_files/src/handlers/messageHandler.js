@@ -45,6 +45,11 @@ const {
   buildUserManageCard,
   buildUserSearchResultsMenu,
 } = require("../services/adminCommandCenterService");
+const {
+  CUSTOM_EMOJI_SLOTS,
+  isValidCustomEmojiId,
+  extractCustomEmojisFromTelegramMessage,
+} = require("../services/customEmojiService");
 
 function normalizeApiUrl(raw) {
   let url = String(raw || "").trim();
@@ -1587,6 +1592,162 @@ async function handleAdminState(bot, msg, appStore) {
         logBotError("restoreBackup.parse", parseErr);
         await safeSendHtmlOrText(bot, msg.chat.id, `❌ فشل استعادة الملف: ${escapeHtml(parseErr.message)}\nيرجى التأكد من اختيار ملف النسخة الاحتياطية الصحيح (.json).`, `❌ فشل استعادة الملف.`);
       }
+      return true;
+    }
+
+    if (state.name === "ADMIN_AWAITING_EMOJI_BRAND") {
+      if (!textTrim) {
+        clearUserState(msg.from.id);
+        await safeTelegramCall("emojiBrand.cancel", () =>
+          bot.sendMessage(msg.chat.id, "تم إلغاء تعديل اسم البطاقة.", {
+            reply_markup: { inline_keyboard: [[{ text: "🔙 الرموز المتحركة", callback_data: "admin:custom_emojis" }]] },
+          })
+        );
+        return true;
+      }
+      const nextBrand = textTrim.slice(0, 64);
+      appStore.setCustomEmojisConfig({ botBrandLabel: nextBrand });
+      clearUserState(msg.from.id);
+      await safeTelegramCall("emojiBrand.saved", () =>
+        bot.sendMessage(
+          msg.chat.id,
+          `✅ تم تحديث اسم البوت في البطاقة إلى: <b>${escapeHtml(nextBrand)}</b>`,
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "👁 معاينة القائمة", callback_data: "admin:emoji_preview", style: "primary" }],
+                [{ text: "🔙 إدارة الرموز المتحركة", callback_data: "admin:custom_emojis" }],
+              ],
+            },
+          }
+        )
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_AWAITING_EMOJI_SLOT") {
+      const slotKey = state.slotKey;
+      const slotMeta = CUSTOM_EMOJI_SLOTS.find((s) => s.key === slotKey);
+      if (!slotMeta) {
+        clearUserState(msg.from.id);
+        await safeTelegramCall("emojiSlot.cancel", () =>
+          bot.sendMessage(msg.chat.id, "تم الإلغاء.", {
+            reply_markup: { inline_keyboard: [[{ text: "🔙 الرموز المتحركة", callback_data: "admin:custom_emojis" }]] },
+          })
+        );
+        return true;
+      }
+
+      if (textTrim === "-") {
+        appStore.updateCustomEmojiSlot(slotKey, "");
+        clearUserState(msg.from.id);
+        await safeTelegramCall("emojiSlot.cleared", () =>
+          bot.sendMessage(msg.chat.id, `✅ تم إرجاع خانة <b>${escapeHtml(slotMeta.labelAr)}</b> للافتراضي.`, {
+            parse_mode: "HTML",
+            reply_markup: { inline_keyboard: [[{ text: "🔙 الرموز المتحركة", callback_data: "admin:custom_emojis" }]] },
+          })
+        );
+        return true;
+      }
+
+      const extracted = extractCustomEmojisFromTelegramMessage(msg);
+      const digitMatch = textTrim.match(/\b(\d{15,25})\b/);
+      const chosenId = extracted.entityIds[0] || (digitMatch ? digitMatch[1] : "");
+
+      if (!isValidCustomEmojiId(chosenId)) {
+        await safeTelegramCall("emojiSlot.invalid", () =>
+          bot.sendMessage(
+            msg.chat.id,
+            "❌ لم يتم العثور على إيموجي متحرك صالح.\nأرسل إيموجي متحرك (من بريميوم) أو رقماً صحيحاً مكوناً من 15-25 خانة، أو اكتب <code>Cancel</code>.",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+      }
+
+      appStore.updateCustomEmojiSlot(slotKey, chosenId);
+      clearUserState(msg.from.id);
+      await safeTelegramCall("emojiSlot.saved", () =>
+        bot.sendMessage(
+          msg.chat.id,
+          `✅ تم حفظ الأيقونة المتحركة لخانة <b>${escapeHtml(slotMeta.labelAr)}</b>\n🆔 <code>${chosenId}</code>`,
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "👁 معاينة القائمة", callback_data: "admin:emoji_preview", style: "primary" }],
+                [{ text: "🔙 إدارة الرموز المتحركة", callback_data: "admin:custom_emojis" }],
+              ],
+            },
+          }
+        )
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_AWAITING_EMOJI_IMPORT") {
+      const extracted = extractCustomEmojisFromTelegramMessage(msg);
+      const slotsPatch = {
+        ...extracted.cardAssignments,
+        ...extracted.buttonAssignments,
+      };
+
+      // If forwarded/sent plain custom emojis without recognizable text labels, fill card slots in order
+      if (Object.keys(slotsPatch).length === 0 && extracted.entityIds.length > 0) {
+        const orderKeys = ["card_home", "card_greet", "card_id", "card_balance", "card_brand_left", "card_brand_right"];
+        extracted.entityIds.slice(0, orderKeys.length).forEach((id, idx) => {
+          slotsPatch[orderKeys[idx]] = id;
+        });
+      }
+
+      const totalFound = Object.keys(slotsPatch).length;
+      if (totalFound === 0 && extracted.entityIds.length === 0) {
+        await safeTelegramCall("emojiImport.noneFound", () =>
+          bot.sendMessage(
+            msg.chat.id,
+            [
+              "❌ لم يتم العثور على أي رموز متحركة (<code>custom_emoji_id</code>) داخل هذه الرسالة.",
+              "",
+              "💡 تأكد أنك قمت بتحويل رسالة تحتوي على إيموجيات متحركة من بوت أو من لوحة بريميوم.",
+              "أو اكتب <code>Cancel</code> للإلغاء.",
+            ].join("\n"),
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+      }
+
+      appStore.setCustomEmojisConfig({ enabled: true, slots: slotsPatch });
+      clearUserState(msg.from.id);
+
+      const summaryLines = Object.entries(slotsPatch).map(([k, id]) => {
+        const meta = CUSTOM_EMOJI_SLOTS.find((s) => s.key === k);
+        return `• ${meta ? meta.labelAr : k}: <code>${id}</code>`;
+      });
+
+      await safeTelegramCall("emojiImport.done", () =>
+        bot.sendMessage(
+          msg.chat.id,
+          [
+            `✅ <b>تم استيراد وتركيب ${totalFound} أيقونة متحركة بنجاح!</b>`,
+            "━━━━━━━━━━━━━━━━━━━",
+            ...summaryLines,
+            ...(extracted.unmatchedEntityIds.length > 0
+              ? ["", "🧩 <b>رموز إضافية مستخرجة:</b>", ...extracted.unmatchedEntityIds.map((id) => `• <code>${id}</code>`)]
+              : []),
+          ].join("\n"),
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "👁 معاينة القائمة الرئيسية الآن", callback_data: "admin:emoji_preview", style: "primary" }],
+                [{ text: "🔙 إدارة الرموز المتحركة", callback_data: "admin:custom_emojis" }],
+              ],
+            },
+          }
+        )
+      );
       return true;
     }
 

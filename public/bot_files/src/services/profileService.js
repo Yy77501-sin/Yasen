@@ -29,9 +29,18 @@ const {
   formatUserBalance,
   getDisplayName,
 } = require("../utils/formatters");
-const { safeTelegramCall } = require("./telegramSafe");
+const { safeTelegramCall, isIgnorableTelegramError } = require("./telegramSafe");
 const { getUserLang, t } = require("../locales");
 const { getVipTier } = require("../utils/vip");
+const { logBotError } = require("./errorLogger");
+const {
+  getRuntimeCustomEmojisConfig,
+  renderCardEmoji,
+  stripCustomEmojisFromHtml,
+  stripCustomEmojiIconsFromMarkup,
+  isCustomEmojiTelegramError,
+  markCustomEmojisUnsupportedForRuntime,
+} = require("./customEmojiService");
 
 const FRAME = "━━━━━━━━━━━━━━━━━━━";
 
@@ -53,50 +62,96 @@ async function sendOrEditMessage(bot, chatId, text, replyMarkup, messageId, scop
     disable_web_page_preview: true,
   };
 
-  if (messageId) {
-    const editRes = await safeTelegramCall(scope || "editMessageText", () =>
-      bot.editMessageText(text, {
-        chat_id: chatId,
-        message_id: messageId,
-        ...payload,
-      })
-    );
-    if (editRes) {
-      return editRes;
-    }
-  }
+  const tryCall = async (useFallback = false) => {
+    const finalText = useFallback ? stripCustomEmojisFromHtml(text) : text;
+    const finalMarkup = useFallback ? stripCustomEmojiIconsFromMarkup(replyMarkup) : replyMarkup;
+    const finalPayload = {
+      ...payload,
+      reply_markup: finalMarkup,
+    };
 
-  return safeTelegramCall(scope || "sendMessage", () => bot.sendMessage(chatId, text, payload));
+    if (messageId) {
+      try {
+        const editRes = await bot.editMessageText(finalText, {
+          chat_id: chatId,
+          message_id: messageId,
+          ...finalPayload,
+        });
+        if (editRes) return editRes;
+      } catch (err) {
+        if (!useFallback && isCustomEmojiTelegramError(err)) {
+          throw err;
+        }
+        if (isIgnorableTelegramError(err)) {
+          // If edit failed with "message is not modified", keep quiet; otherwise fall through to sendMessage only if not found
+          const low = String(err?.message || err).toLowerCase();
+          if (low.includes("message is not modified")) {
+            return null;
+          }
+        } else {
+          logBotError(`${scope || "editMessageText"}`, err);
+        }
+      }
+    }
+
+    try {
+      return await bot.sendMessage(chatId, finalText, finalPayload);
+    } catch (err) {
+      if (!useFallback && isCustomEmojiTelegramError(err)) {
+        throw err;
+      }
+      if (!isIgnorableTelegramError(err)) {
+        logBotError(`${scope || "sendMessage"}`, err);
+      }
+      return null;
+    }
+  };
+
+  try {
+    return await tryCall(false);
+  } catch (err) {
+    if (isCustomEmojiTelegramError(err)) {
+      markCustomEmojisUnsupportedForRuntime();
+      return await tryCall(true);
+    }
+    return null;
+  }
 }
 
 function buildMainMenuText(user) {
   const lang = getUserLang(user);
   const name = escapeHtml(getDisplayName(user));
   const formattedBal = formatUserBalance(user);
+  const cfg = getRuntimeCustomEmojisConfig();
+  const brandLabel = escapeHtml(cfg?.botBrandLabel || "TᴏᴘSɪᴍ | API");
+  const eHome = renderCardEmoji("card_home", "🏠", cfg);
+  const eGreet = renderCardEmoji("card_greet", "💙", cfg);
+  const eId = renderCardEmoji("card_id", "👤", cfg);
+  const eBal = renderCardEmoji("card_balance", "💰", cfg);
+  const eBrandL = renderCardEmoji("card_brand_left", "♠️", cfg);
+  const eBrandR = renderCardEmoji("card_brand_right", "🧡", cfg);
   const RLM = "\u200F";
 
   if (lang === "en") {
     return [
-      "💠 <b>𝐓 𝐨 𝐩 𝐒 𝐈 𝐌</b>",
-      "🏠 <b>Main Menu</b>",
-      `👋 Welcome, <b>${name}</b>`,
+      `• <b>Main Menu</b> ${eHome}`,
+      `Welcome ${eGreet} <b>${name}</b> ${eGreet}`,
       "",
-      `🆔 <b>ID:</b> <code>${user.userId}</code>`,
-      `💰 <b>Balance:</b> <u>${formattedBal}</u>`,
+      `${eId} : <code>${user.userId}</code> •`,
+      `${eBal} : <u>${formattedBal}</u> •`,
       "",
-      "♠ <b>TopSIM | API</b> ♠",
+      `${eBrandL} <b>${brandLabel}</b> ${eBrandR}`,
     ].join("\n");
   }
 
   return [
-    `${RLM}💠 <b>بوت 𝐓 𝐨 𝐩 𝐒 𝐈 𝐌</b>`,
-    `${RLM}🏠 <b>القائمة الرئيسية</b>`,
-    `${RLM}👋 <b>أهلاً بك:</b> ${name}`,
+    `${RLM}• <b>القائمة الرئيسية</b> ${eHome}`,
+    `${RLM}أهلاً بك ${eGreet} <b>${name}</b> ${eGreet}`,
     "",
-    `${RLM}🆔 <b>المعرف:</b> <code>${user.userId}</code>`,
-    `${RLM}💰 <b>الرصيد:</b> <u>${formattedBal}</u>`,
+    `${RLM}${eId} : <code>${user.userId}</code> •`,
+    `${RLM}${eBal} : <u>${formattedBal}</u> •`,
     "",
-    `${RLM}💠 <b>متجر TopSIM للخدمات الرقمية</b>`,
+    `${eBrandL} <b>${brandLabel}</b> ${eBrandR}`,
   ].join("\n");
 }
 

@@ -143,6 +143,10 @@ const {
   buildJeebIncomingLogMenu,
   buildMacroDroidGuideText,
 } = require("../services/adminCommandCenterService");
+const {
+  CUSTOM_EMOJI_SLOTS,
+  buildCustomEmojiHub,
+} = require("../services/customEmojiService");
 
 function resolveGrizzlyAppLabel(lang, serviceCode) {
   const { getGrizzlyServiceCode } = require("../constants/grizzly");
@@ -225,6 +229,102 @@ async function handleAdminCallbacks(bot, query, appStore) {
           lang: getUserLang(appStore.findUserById(query.from.id)),
           appStore,
         });
+        return true;
+      }
+
+      case "admin:custom_emojis": {
+        clearUserState(query.from.id);
+        const hub = buildCustomEmojiHub(appStore);
+        await safeTelegramCall("admin.customEmojis", () =>
+          bot.editMessageText(hub.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: hub.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:emoji_toggle": {
+        const nextCfg = appStore.toggleCustomEmojisEnabled();
+        await safeTelegramCall("admin.emojiToggle.answer", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: nextCfg.enabled ? "🟢 تم تفعيل الرموز المتحركة." : "🔴 تم إيقاف الرموز المتحركة.",
+            show_alert: true,
+          })
+        );
+        const hub = buildCustomEmojiHub(appStore);
+        await safeTelegramCall("admin.emojiToggle.edit", () =>
+          bot.editMessageText(hub.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: hub.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:emoji_reset": {
+        appStore.resetCustomEmojis();
+        await safeTelegramCall("admin.emojiReset.answer", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: "🗑 تم تصفير جميع الأيقونات وإعادتها للوضع الافتراضي.",
+            show_alert: true,
+          })
+        );
+        const hub = buildCustomEmojiHub(appStore);
+        await safeTelegramCall("admin.emojiReset.edit", () =>
+          bot.editMessageText(hub.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: hub.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:emoji_preview": {
+        const ownerUser = appStore.getOrCreateUser(query.from);
+        await safeTelegramCall("admin.emojiPreview.answer", () =>
+          bot.answerCallbackQuery(query.id, { text: "👁 تم إرسال معاينة القائمة الرئيسية...", show_alert: false })
+        );
+        await sendMainMenu(bot, chatId, ownerUser, { isAdmin: true });
+        return true;
+      }
+
+      case "admin:emoji_import": {
+        setUserState(query.from.id, "ADMIN_AWAITING_EMOJI_IMPORT");
+        await safeTelegramCall("admin.emojiImport.prompt", () =>
+          bot.sendMessage(
+            chatId,
+            [
+              "📥 <b>استيراد الرموز والأيقونات المتحركة تلقائياً</b>",
+              "━━━━━━━━━━━━━━━━━━━",
+              "1️⃣ قم بتحويل (<b>Forward</b>) رسالة القائمة الرئيسية من البوت الآخر إلى هنا مباشرة،",
+              "<b>أو</b> أرسل رسالة تحتوي على الإيموجيات المتحركة التي تريدها.",
+              "",
+              "سيقوم البوت باستخراج أرقام الأيقونات (<code>custom_emoji_id</code>) من النص والأزرار وتركيبها تلقائياً على بطاقة البوت والأزرار!",
+              "",
+              "أو اكتب <code>Cancel</code> للإلغاء.",
+            ].join("\n"),
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+      }
+
+      case "admin:emoji_brand": {
+        setUserState(query.from.id, "ADMIN_AWAITING_EMOJI_BRAND");
+        await safeTelegramCall("admin.emojiBrand.prompt", () =>
+          bot.sendMessage(
+            chatId,
+            "🏷 <b>تعديل اسم البوت في بطاقة القائمة الرئيسية</b>\n\nأرسل الاسم المطلوب (مثال: <code>TᴏᴘSɪᴍ | API</code>):\nأو اكتب <code>Cancel</code> للإلغاء.",
+            { parse_mode: "HTML" }
+          )
+        );
         return true;
       }
 
@@ -946,7 +1046,30 @@ async function handleAdminCallbacks(bot, query, appStore) {
           return true;
         }
 
-        if (query.data.startsWith("admin:edit_price:")) {
+        if (query.data.startsWith("admin:emoji_slot:")) {
+        const slotKey = query.data.replace("admin:emoji_slot:", "");
+        const slotMeta = CUSTOM_EMOJI_SLOTS.find((s) => s.key === slotKey);
+        if (!slotMeta) {
+          return true;
+        }
+        setUserState(query.from.id, "ADMIN_AWAITING_EMOJI_SLOT", { slotKey });
+        await safeTelegramCall("admin.emojiSlot.prompt", () =>
+          bot.sendMessage(
+            chatId,
+            [
+              `✨ <b>تخصيص أيقونة: ${escapeHtml(slotMeta.labelAr)}</b>`,
+              "",
+              "أرسل الآن <b>إيموجي متحرك واحد</b> مباشرة من لوحة تيليجرام،",
+              "أو أرسل رقم الـ ID الخاص به،",
+              "أو أرسل <code>-</code> لإرجاعه للافتراضي (أو <code>Cancel</code> للإلغاء).",
+            ].join("\n"),
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+      }
+
+      if (query.data.startsWith("admin:edit_price:")) {
           const serviceKey = query.data.split(":")[2];
           setUserState(ADMIN_ID, "ADMIN_AWAITING_SERVICE_PRICE", { serviceKey });
           await safeTelegramCall("handleAdminCallbacks.editPricePrompt", () =>
@@ -2062,8 +2185,6 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
       }
 
-      const { sendPersistentHomeBar } = require("../services/profileService");
-      await sendPersistentHomeBar(bot, chatIdV, subLang);
       await sendMainMenu(bot, chatIdV, gateUser, { messageId: msgIdV });
       return true;
     }

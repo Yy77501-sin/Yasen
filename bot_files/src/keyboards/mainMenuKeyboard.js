@@ -1,8 +1,9 @@
 const { t } = require("../locales");
 const { PUBLIC_BASE_URL, getRuntimePublicBaseUrl, TELEGRAM_WEBAPP_URL, SUPPORT_URL } = require("../config");
+const { buildMenuButton } = require("../services/customEmojiService");
 
 function getVaultXWebAppUrl(lang = "ar") {
-  const version = String(process.env.WEBAPP_VERSION || "2026-12-25-1");
+  const version = String(process.env.WEBAPP_VERSION || "2026-12-26-1");
   const safeLang = lang === "en" ? "en" : "ar";
   const explicit = String(TELEGRAM_WEBAPP_URL || "").trim();
   if (explicit && /^https:\/\//i.test(explicit)) {
@@ -23,61 +24,60 @@ function getVaultXWebAppUrl(lang = "ar") {
   return `${base.replace(/\/+$/, "")}/webapp/app?lang=${safeLang}&v=${encodeURIComponent(version)}`;
 }
 
-
 function getMainMenuKeyboard(lang = "ar", options = {}) {
   const isAr = lang === "ar";
   const L = {
-    whatsapp_ready: isAr ? "🟢 جاهز WhatsApp" : "🟢 Ready WhatsApp",
-    telegram_ready: isAr ? "✈️ جاهز Telegram" : "✈️ Ready Telegram",
-    recharge: isAr ? "💰 شحن الرصيد" : "💰 Add Funds",
-    transfer: isAr ? "🔁 تحويل الرصيد" : "🔁 Transfer Balance",
-    account: isAr ? "👤 حسابي" : "👤 My Account",
-    social_boost: isAr ? "🚀 خدمة الرشق" : "🚀 Social Boost",
-    support: isAr ? "🛡 الدعم والمساعدة" : "🛡 Support & Help",
-    api_key: "🔑 API KEY",
-    more: isAr ? "🎛 المزيد ..." : "🎛 More ...",
-    policy: isAr ? "📋 سياسة الاستخدام" : "📋 Usage Policy",
-    admin: isAr ? "👑 لوحة الإدارة (للمالك فقط)" : "👑 Owner Admin Panel",
-    webapp: isAr ? "📱 التطبيق المصغر (TopSIM App)" : "📱 Open TopSIM Mini App",
+    whatsapp_ready: isAr ? "جاهز WhatsApp" : "Ready WhatsApp",
+    telegram_ready: isAr ? "جاهز Telegram" : "Ready Telegram",
+    recharge: isAr ? "شحن الرصيد" : "Add Funds",
+    transfer: isAr ? "تحويل الرصيد" : "Transfer Balance",
+    account: isAr ? "حسابي" : "My Account",
+    social_boost: isAr ? "الرشق وشحن الألعاب" : "Boost & Games",
+    support: isAr ? "الدعم والمساعدة" : "Support & Help",
+    api_key: "API KEY",
+    more: isAr ? "المزيد ..." : "More ...",
+    policy: isAr ? "سياسة الاستخدام" : "Usage Policy",
+    admin: isAr ? "لوحة الإدارة (للمالك فقط)" : "Owner Admin Panel",
+    webapp: isAr ? "التطبيق المصغر (TopSIM App)" : "TopSIM Mini App",
   };
 
   const rows = [
     [
-      { text: L.whatsapp_ready, callback_data: "service:whatsapp_ready", style: "success" },
-      { text: L.telegram_ready, callback_data: "service:telegram_ready", style: "success" },
+      buildMenuButton(L.whatsapp_ready, "btn_whatsapp", { callback_data: "service:whatsapp_ready" }),
+      buildMenuButton(L.telegram_ready, "btn_telegram", { callback_data: "service:telegram_ready" }),
     ],
     [
-      { text: L.recharge, callback_data: "service:balance_topup", style: "primary" },
-      { text: L.transfer, callback_data: "action:transfer_balance", style: "primary" },
+      buildMenuButton(L.recharge, "btn_topup", { callback_data: "service:balance_topup", style: "success" }),
+      buildMenuButton(L.transfer, "btn_transfer", { callback_data: "action:transfer_balance" }),
     ],
     [
-      { text: L.account, callback_data: "menu:account" },
-      { text: L.social_boost, callback_data: "service:social_boost" },
+      buildMenuButton(L.account, "btn_account", { callback_data: "menu:account" }),
+      buildMenuButton(L.social_boost, "btn_smm", { callback_data: "service:social_boost" }),
     ],
     [
-      { text: L.support, url: SUPPORT_URL },
-      { text: L.api_key, callback_data: "menu:api_key" },
+      buildMenuButton(L.support, "btn_support", { url: SUPPORT_URL }),
+      buildMenuButton(L.api_key, "btn_api_key", { callback_data: "menu:api_key" }),
     ],
     [
-      { text: L.more, callback_data: "menu:more" },
-      { text: L.policy, callback_data: "menu:policy" },
+      buildMenuButton(L.more, "btn_more", { callback_data: "menu:more" }),
+      buildMenuButton(L.policy, "btn_policy", { callback_data: "menu:policy" }),
     ],
   ];
 
   if (options && options.isAdmin === true) {
     rows.push([
-      { text: L.admin, callback_data: "admin:panel", style: "primary" },
+      buildMenuButton(L.admin, "btn_admin", { callback_data: "admin:panel", style: "primary" }),
     ]);
   }
 
   const webAppUrl = getVaultXWebAppUrl(lang);
   if (webAppUrl) {
     rows.push([
-      { text: L.webapp, web_app: { url: webAppUrl }, style: "primary" },
+      buildMenuButton(L.webapp, "btn_webapp", { web_app: { url: webAppUrl }, style: "primary" }),
     ]);
   } else {
     rows.push([
-      { text: L.webapp, callback_data: "menu:open_webapp", style: "primary" },
+      buildMenuButton(L.webapp, "btn_webapp", { callback_data: "menu:open_webapp", style: "primary" }),
     ]);
   }
 
@@ -289,6 +289,9 @@ function getAdminPanelKeyboard(lang = "ar", options = {}) {
       [
         { text: isAr ? "📲 محفظة جيب (MacroDroid)" : "📲 Jaib & MacroDroid", callback_data: "admin:jeeb_hub" },
         { text: isAr ? "💳 شحن رصيدي (المالك)" : "💳 Topup Owner", callback_data: "admin:add_my_balance" },
+      ],
+      [
+        { text: isAr ? "✨ الرموز المتحركة والأيقونات" : "✨ Animated Icons", callback_data: "admin:custom_emojis", style: "primary" },
       ],
       [
         { text: isAr ? "💾 نسخة احتياطية كاملة" : "💾 Full Backup", callback_data: "admin:acc_export_json" },

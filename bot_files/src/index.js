@@ -2313,10 +2313,16 @@ bot.on("message", async (msg) => {
     }
 
     if (!msg.text) {
-      return;
+      if (isAdminUser(msg.from?.id) && (msg.caption || msg.reply_markup || msg.document)) {
+        if (!msg.text && msg.caption) {
+          msg.text = msg.caption;
+        }
+      } else {
+        return;
+      }
     }
 
-    if (msg.text.startsWith("/start")) {
+    if (String(msg.text || "").startsWith("/start")) {
       return;
     }
 
