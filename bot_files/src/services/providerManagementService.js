@@ -371,11 +371,12 @@ async function checkSmsProviderBalance(providerKey, appStore) {
 }
 
 /**
- * Check SMM Provider (v2 standard panel API) Connection and Balance
+ * Check SMM Provider (v2 standard panel API — e.g. SMMTigers) Connection and Balance
  */
 async function checkSmmProviderBalance(provider) {
-  const name = provider?.name || "SMM Provider";
-  const url = String(provider?.url || "").trim();
+  const { normalizeSmmApiUrl } = require("./smmCacheService");
+  const name = provider?.name || "SMMTigers";
+  const url = normalizeSmmApiUrl(provider?.url || "");
   const key = String(provider?.key || "").trim();
 
   if (!url || !key) {
@@ -392,6 +393,14 @@ async function checkSmmProviderBalance(provider) {
     };
   }
 
+  const reqHeaders = {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "User-Agent": "TopSIM-Bot/2.0 (+SMMTigers)",
+    Accept: "application/json, text/plain, */*",
+  };
+
+  let lastErrorMsg = "network_or_parse_failure";
+
   // SMM panels standard v2: POST { key, action: 'balance' }
   try {
     const postBody = new URLSearchParams();
@@ -399,8 +408,8 @@ async function checkSmmProviderBalance(provider) {
     postBody.append("action", "balance");
 
     const response = await axios.post(url, postBody.toString(), {
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      timeout: 12000,
+      headers: reqHeaders,
+      timeout: 15000,
       ...smmNetworkOptions,
     });
 
@@ -431,15 +440,17 @@ async function checkSmmProviderBalance(provider) {
         formatted: `خطأ من الموقع: ${data.error}`,
         statusText: "خطأ بالمفتاح ❌",
         raw: data,
-        error: data.error,
+        error: String(data.error),
       };
     }
   } catch (postErr) {
+    lastErrorMsg = postErr?.response?.data?.error || postErr?.message || "post_failed";
     // Try GET fallback
     try {
       const getResponse = await axios.get(url, {
         params: { key, action: "balance" },
-        timeout: 12000,
+        headers: { "User-Agent": reqHeaders["User-Agent"], Accept: reqHeaders.Accept },
+        timeout: 15000,
         ...smmNetworkOptions,
       });
       const data = getResponse?.data;
@@ -467,10 +478,11 @@ async function checkSmmProviderBalance(provider) {
           formatted: `خطأ من الموقع: ${data.error}`,
           statusText: "خطأ بالمفتاح ❌",
           raw: data,
-          error: data.error,
+          error: String(data.error),
         };
       }
     } catch (getErr) {
+      lastErrorMsg = getErr?.response?.data?.error || getErr?.message || lastErrorMsg;
       logBotError("checkSmmProviderBalance", getErr, { name, url });
     }
   }
@@ -481,10 +493,10 @@ async function checkSmmProviderBalance(provider) {
     name,
     balance: "0.00",
     currency: "USD",
-    formatted: "تعذر الاتصال بالموقع (مهلة أو عنوان غير صحيح)",
+    formatted: `تعذر الاتصال بالموقع (${String(lastErrorMsg).slice(0, 60)})`,
     statusText: "فشل الاتصال ❌",
     raw: null,
-    error: "network_or_parse_failure",
+    error: String(lastErrorMsg),
   };
 }
 
@@ -506,12 +518,14 @@ async function checkAllProviders(appStore) {
   }
 
   // Also include default SMM if defined in environment and not already in store
-  const envSmmUrl = process.env.SMM_API_URL;
-  const envSmmKey = process.env.SMM_API_KEY;
-  if (envSmmUrl && envSmmKey && !smmProviders.some((p) => p.url === envSmmUrl)) {
+  const { normalizeSmmApiUrl } = require("./smmCacheService");
+  const envSmmUrl = normalizeSmmApiUrl(process.env.SMM_API_URL || "");
+  const envSmmKey = String(process.env.SMM_API_KEY || "").trim();
+  const envSmmName = String(process.env.SMM_PROVIDER_NAME || "SMMTigers").trim();
+  if (envSmmUrl && envSmmKey && !smmProviders.some((p) => normalizeSmmApiUrl(p.url) === envSmmUrl)) {
     smmProviders = [
       ...smmProviders,
-      { id: "smm_env_default", name: "SMM Provider (الرئيسي)", url: envSmmUrl, key: envSmmKey, enabled: true },
+      { id: "smm_env_default", name: envSmmName, url: envSmmUrl, key: envSmmKey, enabled: true },
     ];
   }
 
@@ -702,27 +716,36 @@ function buildSmsProvidersMenu(lang = "ar", appStore) {
  * Build SMM Providers Management Menu
  */
 function buildSmmProvidersMenu(lang = "ar", appStore) {
+  const { normalizeSmmApiUrl, getEffectiveSmmCatalog } = require("./smmCacheService");
   let providers = [];
   if (appStore && typeof appStore.getSmmProviders === "function") {
     providers = appStore.getSmmProviders();
   }
 
   // Include default env provider if exists
-  const envUrl = process.env.SMM_API_URL;
-  const envKey = process.env.SMM_API_KEY;
-  if (envUrl && envKey && !providers.some((p) => p.url === envUrl)) {
+  const envUrl = normalizeSmmApiUrl(process.env.SMM_API_URL || "");
+  const envKey = String(process.env.SMM_API_KEY || "").trim();
+  const envName = String(process.env.SMM_PROVIDER_NAME || "SMMTigers").trim();
+  if (envUrl && envKey && !providers.some((p) => normalizeSmmApiUrl(p.url) === envUrl)) {
     providers = [
-      { id: "smm_env_default", name: "مزود الرشق الرئيسي (.env)", url: envUrl, key: envKey, enabled: true },
+      { id: "smm_env_default", name: `${envName} (Render)`, url: envUrl, key: envKey, enabled: true },
       ...providers,
     ];
   }
 
+  const catalog = getEffectiveSmmCatalog(appStore, { includeDisabled: false });
+  const manualCount = appStore && typeof appStore.getManualSmmServices === "function"
+    ? appStore.getManualSmmServices({ includeDisabled: true }).length
+    : 0;
+
   const lines = [
-    "🚀 <b>إدارة مواقع وسيرفرات الرشق (SMM)</b>",
+    "🚀 <b>إدارة مواقع وسيرفرات الرشق (SMM / SMMTigers)</b>",
     "────────────────────",
-    "يمكنك إضافة عدة مواقع وسيرفرات رشق، وسيقوم البوت بسحب جميع الخدمات والأسعار منها تلقائياً وتوزيعها داخل أزرار الرشق حسب المنصة والفئة!",
+    "يمكنك ربط موقع الرشق العالمي <b>SMMTigers</b> أو أي لوحة SMM v2 عبر متغيرات Render أو مباشرة من هنا، كما يمكنك إضافة خدمات رشق يدوياً.",
     "",
-    `📊 <b>عدد المزودين المضافين:</b> ${providers.length}`,
+    `🌐 <b>المزودون المضافون:</b> <code>${providers.length}</code>`,
+    `📦 <b>الخدمات المنسقة بالتبويب:</b> <code>${catalog.length}</code> خدمة`,
+    `✍️ <b>الخدمات اليدوية:</b> <code>${manualCount}</code> خدمة`,
   ];
 
   if (providers.length > 0) {
@@ -731,6 +754,8 @@ function buildSmmProvidersMenu(lang = "ar", appStore) {
     providers.forEach((p, idx) => {
       lines.push(`${idx + 1}. <b>${p.name}</b> [${p.enabled !== false ? "✅ مفعّل" : "❌ معطّل"}]`);
     });
+  } else {
+    lines.push("", "⚠️ <i>لم يتم إضافة أي موقع رشق بعد. أضف الرابط والمفتاح في Render أو اضغط «إضافة موقع رشق جديد».</i>");
   }
 
   lines.push("────────────────────");
@@ -741,7 +766,7 @@ function buildSmmProvidersMenu(lang = "ar", appStore) {
   providers.forEach((p) => {
     rows.push([
       {
-        text: `⚙️ إعدادات: ${p.name}`,
+        text: `⚙️ ${p.name}`,
         callback_data: `admin:smm_manage:${p.id}`,
       },
       {
@@ -754,7 +779,12 @@ function buildSmmProvidersMenu(lang = "ar", appStore) {
   // Action buttons
   rows.push([
     { text: "➕ إضافة موقع رشق جديد", callback_data: "admin:smm_add" },
-    { text: "🔄 مزامنة وسحب جميع الخدمات الآن", callback_data: "admin:smm_sync_now" },
+    { text: "🔄 مزامنة وسحب الخدمات الآن", callback_data: "admin:smm_sync_now", style: "success" },
+  ]);
+
+  rows.push([
+    { text: "✍️ الخدمات اليدوية", callback_data: "admin:smm_manual_list" },
+    { text: "📘 رابط ومفتاح Render", callback_data: "admin:smm_render_guide" },
   ]);
 
   rows.push([

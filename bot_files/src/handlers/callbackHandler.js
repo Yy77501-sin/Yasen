@@ -111,7 +111,15 @@ const {
   checkAllProviders,
   buildProviderCheckReport,
 } = require("../services/providerManagementService");
-const { fetchAndCacheSmmServices } = require("../services/smmCacheService");
+const {
+  fetchAndCacheSmmServices,
+  checkSmmOrderStatus,
+  requestSmmOrderRefill,
+  getPlatformDef,
+  PLATFORM_DEFS,
+  CATEGORY_DEFS,
+  CATEGORY_ORDER,
+} = require("../services/smmCacheService");
 const {
   setSelectedReadyServer,
   resolvePublicServerKey,
@@ -142,6 +150,9 @@ const {
   buildJeebAdminHub,
   buildJeebIncomingLogMenu,
   buildMacroDroidGuideText,
+  buildSmmRenderGuideMenu,
+  buildManualSmmListMenu,
+  buildSingleManualSmmMenu,
 } = require("../services/adminCommandCenterService");
 const {
   CUSTOM_EMOJI_SLOTS,
@@ -1266,7 +1277,12 @@ async function handleAdminCallbacks(bot, query, appStore) {
           const providerId = query.data.split(":")[2];
           let provider = appStore.getSmmProviderById(providerId);
           if (!provider && providerId === "smm_env_default") {
-            provider = { id: "smm_env_default", name: "SMM الرئيسي", url: process.env.SMM_API_URL, key: process.env.SMM_API_KEY };
+            provider = {
+              id: "smm_env_default",
+              name: process.env.SMM_PROVIDER_NAME || "SMMTigers",
+              url: process.env.SMM_API_URL,
+              key: process.env.SMM_API_KEY,
+            };
           }
           if (!provider) {
             await safeTelegramCall("handleAdminCallbacks.smmNotFound", () =>
@@ -1281,7 +1297,7 @@ async function handleAdminCallbacks(bot, query, appStore) {
           await safeTelegramCall("handleAdminCallbacks.smmBalAlert", () =>
             bot.sendMessage(
               chatId,
-              `🚀 <b>فحص رصيد موقع الرشق (${provider.name}):</b>\n\n• الحالة: ${res.statusText}\n• الرصيد المتوفر بالموقع: <b>${res.formatted}</b>\n\n<i>${res.success ? "✅ الموقع متصل ويعمل بنجاح" : "⚠️ تحقق من صحة المفتاح ورابط الـ API"}</i>`,
+              `🚀 <b>فحص رصيد موقع الرشق (${escapeHtml(provider.name)}):</b>\n\n• الحالة: ${escapeHtml(res.statusText)}\n• الرصيد المتوفر بالموقع: <b>${escapeHtml(res.formatted)}</b>\n\n<i>${res.success ? "✅ الموقع متصل ويعمل بنجاح" : "⚠️ تحقق من صحة المفتاح ورابط الـ API"}</i>`,
               { parse_mode: "HTML" }
             )
           );
@@ -1302,18 +1318,57 @@ async function handleAdminCallbacks(bot, query, appStore) {
           return true;
         }
 
+        if (query.data === "admin:smm_render_guide") {
+          const guide = buildSmmRenderGuideMenu();
+          await safeTelegramCall("handleAdminCallbacks.smmRenderGuide", () =>
+            bot.editMessageText(guide.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: guide.keyboard,
+            })
+          );
+          return true;
+        }
+
         if (query.data === "admin:smm_sync_now") {
           await safeTelegramCall("handleAdminCallbacks.smmSyncToast", () =>
-            bot.answerCallbackQuery(query.id, { text: "⏳ جاري مزامنة خدمات وأسعار الرشق الآن...", show_alert: false })
+            bot.answerCallbackQuery(query.id, { text: "⏳ جاري سحب وترتيب خدمات SMMTigers...", show_alert: false })
           );
           try {
-            await fetchAndCacheSmmServices(true, appStore);
-            await safeTelegramCall("handleAdminCallbacks.smmSyncSuccess", () =>
-              bot.sendMessage(chatId, "✅ تمت مزامنة خدمات وأسعار جميع مواقع الرشق بنجاح وتحديث الكاش!")
-            );
+            const syncRes = await fetchAndCacheSmmServices(true, appStore);
+            if (syncRes?.ok && syncRes.syncedCount > 0) {
+              const breakdown = Object.entries(syncRes.platformCounts || {})
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 8)
+                .map(([pKey, cnt]) => {
+                  const p = getPlatformDef(pKey);
+                  return `${p.icon} ${p.label_ar}: <code>${cnt}</code>`;
+                })
+                .join("\n");
+              await safeTelegramCall("handleAdminCallbacks.smmSyncSuccess", () =>
+                bot.sendMessage(
+                  chatId,
+                  [
+                    "✅ <b>تمت مزامنة وتنسيق خدمات الرشق بنجاح!</b>",
+                    "━━━━━━━━━━━━━━━━━━━",
+                    `📦 <b>إجمالي الخدمات المسحوبة:</b> <code>${syncRes.syncedCount}</code> خدمة`,
+                    ...(breakdown ? ["", "<b>توزيع المنصات:</b>", breakdown] : []),
+                  ].join("\n"),
+                  { parse_mode: "HTML" }
+                )
+              );
+            } else {
+              const errMsg = syncRes?.reason === "no_providers"
+                ? "لم يتم ضبط أي موقع رشق (أضف SMM_API_URL و SMM_API_KEY في Render أو أضف المزود من البوت)."
+                : (syncRes?.errors || []).map((e) => `${e.provider}: ${e.error}`).join(" | ") || "تعذر جلب الخدمات";
+              await safeTelegramCall("handleAdminCallbacks.smmSyncWarn", () =>
+                bot.sendMessage(chatId, `⚠️ <b>لم تكتمل المزامنة:</b>\n<code>${escapeHtml(errMsg)}</code>`, { parse_mode: "HTML" })
+              );
+            }
           } catch (err) {
             await safeTelegramCall("handleAdminCallbacks.smmSyncError", () =>
-              bot.sendMessage(chatId, `❌ حدث خطأ أثناء مزامنة الرشق: ${err.message}`)
+              bot.sendMessage(chatId, `❌ حدث خطأ أثناء مزامنة الرشق: ${escapeHtml(err.message)}`, { parse_mode: "HTML" })
             );
           }
           const menu = buildSmmProvidersMenu("ar", appStore);
@@ -1328,10 +1383,225 @@ async function handleAdminCallbacks(bot, query, appStore) {
           return true;
         }
 
+        // --- Manual SMM Services CRUD & Order Fulfillment ---
+        if (query.data === "admin:smm_manual_list") {
+          const menu = buildManualSmmListMenu(appStore);
+          await safeTelegramCall("handleAdminCallbacks.smmManualList", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data === "admin:smm_manual_add") {
+          clearUserState(query.from.id);
+          const plats = PLATFORM_DEFS.slice(0, 12);
+          const rows = [];
+          for (let i = 0; i < plats.length; i += 2) {
+            rows.push(
+              plats.slice(i, i + 2).map((p) => ({
+                text: `${p.icon} ${p.label_ar}`,
+                callback_data: `admin:smm_mp:${p.key}`,
+              }))
+            );
+          }
+          rows.push([{ text: "🔙 رجوع للخدمات اليدوية", callback_data: "admin:smm_manual_list" }]);
+          await safeTelegramCall("handleAdminCallbacks.smmManualPickPlat", () =>
+            bot.editMessageText(
+              "➕ <b>إضافة خدمة رشق يدوياً — الخطوة 1/5</b>\n\nاختر <b>المنصة / التطبيق</b> الذي ستظهر تحته الخدمة:",
+              { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: rows } }
+            )
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:smm_mp:")) {
+          const platKey = query.data.split(":")[2];
+          const pDef = getPlatformDef(platKey);
+          const cats = CATEGORY_ORDER.slice(0, 12).map((k) => CATEGORY_DEFS[k]).filter(Boolean);
+          const rows = [];
+          for (let i = 0; i < cats.length; i += 2) {
+            rows.push(
+              cats.slice(i, i + 2).map((c) => ({
+                text: `${c.icon} ${c.label_ar}`,
+                callback_data: `admin:smm_mc:${platKey}:${c.key}`,
+              }))
+            );
+          }
+          rows.push([{ text: "🔙 رجوع للمنصات", callback_data: "admin:smm_manual_add" }]);
+          await safeTelegramCall("handleAdminCallbacks.smmManualPickCat", () =>
+            bot.editMessageText(
+              `➕ <b>إضافة خدمة رشق يدوياً — الخطوة 2/5</b>\n\nالمنصة: ${pDef.icon} <b>${escapeHtml(pDef.label_ar)}</b>\nاختر الآن <b>تبويب الفئة</b>:`,
+              { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: rows } }
+            )
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:smm_mc:")) {
+          const [, , platKey, catKey] = query.data.split(":");
+          const pDef = getPlatformDef(platKey);
+          const cDef = CATEGORY_DEFS[catKey] || CATEGORY_DEFS.general;
+          setUserState(query.from.id, "ADMIN_SMM_MANUAL_NAME", { platformKey: platKey, categoryKey: catKey });
+          await safeTelegramCall("handleAdminCallbacks.smmManualAskName", () =>
+            bot.sendMessage(
+              chatId,
+              `➕ <b>إضافة خدمة رشق يدوياً — الخطوة 3/5</b>\n\nالتبويب: ${pDef.icon} <b>${escapeHtml(pDef.label_ar)}</b> ⬅️ ${cDef.icon} <b>${escapeHtml(cDef.label_ar)}</b>\n\nأرسل الآن <b>الاسم العربي للخدمة</b> الذي سيظهر للعملاء (مثال: <code>أعضاء تيليجرام حقيقيون ضمان 30 يوم</code>):\nأو اكتب <code>Cancel</code> للإلغاء:`,
+              { parse_mode: "HTML" }
+            )
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:smm_manual_m:")) {
+          const manualId = query.data.split(":")[2];
+          const menu = buildSingleManualSmmMenu(appStore, manualId);
+          await safeTelegramCall("handleAdminCallbacks.smmManualManage", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:smm_manual_tog:")) {
+          const manualId = query.data.split(":")[2];
+          appStore.toggleManualSmmService(manualId);
+          const menu = buildSingleManualSmmMenu(appStore, manualId);
+          await safeTelegramCall("handleAdminCallbacks.smmManualToggle", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:smm_manual_price:")) {
+          const manualId = query.data.split(":")[2];
+          const item = appStore.getManualSmmServiceById(manualId);
+          if (!item) {
+            await safeTelegramCall("handleAdminCallbacks.smmManualMissing", () =>
+              bot.answerCallbackQuery(query.id, { text: "الخدمة غير موجودة.", show_alert: true })
+            );
+            return true;
+          }
+          setUserState(query.from.id, "ADMIN_SMM_MANUAL_EDIT_PRICE", { manualId: item.id });
+          await safeTelegramCall("handleAdminCallbacks.smmManualAskNewPrice", () =>
+            bot.sendMessage(
+              chatId,
+              `💰 <b>تعديل سعر الخدمة:</b> ${escapeHtml(item.nameAr)}\nالسعر الحالي: <code>$${Number(item.pricePer1000Usd || 0).toFixed(2)}</code> لكل 1,000\n\nأرسل الآن السعر الجديد بالدولار لكل 1,000 (مثال: <code>1.25</code>):\nأو اكتب <code>Cancel</code> للإلغاء:`,
+              { parse_mode: "HTML" }
+            )
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:smm_manual_del:")) {
+          const manualId = query.data.split(":")[2];
+          appStore.deleteManualSmmService(manualId);
+          await safeTelegramCall("handleAdminCallbacks.smmManualDelToast", () =>
+            bot.answerCallbackQuery(query.id, { text: "🗑️ تم حذف الخدمة اليدوية.", show_alert: true })
+          );
+          const menu = buildManualSmmListMenu(appStore);
+          await safeTelegramCall("handleAdminCallbacks.smmManualAfterDel", () =>
+            bot.editMessageText(menu.text, {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              reply_markup: menu.keyboard,
+            })
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:smm_ord_done:")) {
+          const txId = query.data.split(":")[2];
+          const tx = appStore.getTransactionById(txId);
+          if (!tx || tx.type !== "social_boost_order") {
+            await bot.answerCallbackQuery(query.id, { text: "الطلب غير موجود.", show_alert: true });
+            return true;
+          }
+          if (tx.status === "completed") {
+            await bot.answerCallbackQuery(query.id, { text: "✅ الطلب مكتمل مسبقاً.", show_alert: true });
+            return true;
+          }
+          if (tx.status === "refunded" || tx.status === "cancelled") {
+            await bot.answerCallbackQuery(query.id, { text: "⚠️ الطلب ملغي ومسترد مسبقاً.", show_alert: true });
+            return true;
+          }
+          appStore.updateTransactionById(tx.id, {
+            status: "completed",
+            completedAt: new Date().toISOString(),
+            completedByAdminId: query.from.id,
+          });
+          await bot.answerCallbackQuery(query.id, { text: "✅ تم اعتماد تنفيذ الطلب!", show_alert: true });
+          await safeTelegramCall("admin.smmOrdDone.edit", () =>
+            bot.editMessageReplyMarkup({ inline_keyboard: [[{ text: "✅ تم التنفيذ للعميل", callback_data: "noop" }]] }, { chat_id: chatId, message_id: messageId })
+          );
+          safeTelegramCall("admin.smmOrdDone.notify", () =>
+            bot.sendMessage(
+              tx.userId,
+              `✅ <b>تم إكمال طلب الرشق الخاص بك بنجاح!</b>\n🆔 رقم الطلب: <code>${escapeHtml(tx.providerOrderId || tx.id)}</code>\n🕵🏻 الخدمة: ${escapeHtml(tx.serviceName || tx.serviceId)}\n🔗 الرابط: <code>${escapeHtml(tx.link || "")}</code>`,
+              { parse_mode: "HTML" }
+            )
+          ).catch(() => {});
+          return true;
+        }
+
+        if (query.data.startsWith("admin:smm_ord_refund:")) {
+          const txId = query.data.split(":")[2];
+          const tx = appStore.getTransactionById(txId);
+          if (!tx || tx.type !== "social_boost_order") {
+            await bot.answerCallbackQuery(query.id, { text: "الطلب غير موجود.", show_alert: true });
+            return true;
+          }
+          if (tx.status === "refunded" || tx.status === "cancelled") {
+            await bot.answerCallbackQuery(query.id, { text: "⚠️ تم استرداد هذا الطلب مسبقاً.", show_alert: true });
+            return true;
+          }
+          if (tx.status !== "pending") {
+            await bot.answerCallbackQuery(query.id, { text: "⚠️ لا يمكن إلغاء طلب غير معلق.", show_alert: true });
+            return true;
+          }
+          // Mark refunded BEFORE crediting user balance (atomic idempotency guard)
+          appStore.updateTransactionById(tx.id, {
+            status: "refunded",
+            refundedAt: new Date().toISOString(),
+            refundedByAdminId: query.from.id,
+          });
+          if (Number(tx.profitRub || 0) > 0) {
+            appStore.reverseProfit(tx.profitRub, tx.createdAt);
+          }
+          appStore.addBalance(tx.userId, Number(tx.amount || 0));
+          appStore.decrementTransactions(tx.userId);
+          await bot.answerCallbackQuery(query.id, { text: "💸 تم إلغاء الطلب وإرجاع المبلغ للعميل!", show_alert: true });
+          await safeTelegramCall("admin.smmOrdRefund.edit", () =>
+            bot.editMessageReplyMarkup({ inline_keyboard: [[{ text: "❌ ملغي ومسترد للعميل", callback_data: "noop" }]] }, { chat_id: chatId, message_id: messageId })
+          );
+          safeTelegramCall("admin.smmOrdRefund.notify", () =>
+            bot.sendMessage(
+              tx.userId,
+              `❌ <b>تم إلغاء طلب الرشق وإرجاع رصيدك!</b>\n🆔 رقم الطلب: <code>${escapeHtml(tx.providerOrderId || tx.id)}</code>\n💸 المبلغ المسترجع: <code>${Number(tx.amount || 0).toFixed(2)} ₽</code>`,
+              { parse_mode: "HTML" }
+            )
+          ).catch(() => {});
+          return true;
+        }
+
         if (query.data === "admin:smm_add") {
           setUserState(query.from.id, "ADMIN_AWAITING_SMM_NAME");
           await safeTelegramCall("handleAdminCallbacks.smmAddPrompt", () =>
-            bot.sendMessage(chatId, "أرسل اسم مزود الرشق الجديد (مثال: SMM Peak أو عرب رشق):\nأو اكتب Cancel للإلغاء:")
+            bot.sendMessage(chatId, "أرسل اسم موقع الرشق الجديد (مثال: SMMTigers):\nأو اكتب Cancel للإلغاء:")
           );
           return true;
         }
@@ -1576,6 +1846,21 @@ async function handleAdminCallbacks(bot, query, appStore) {
             bot.sendMessage(
               chatId,
               `📈 <b>تعديل نسبة هامش الربح (${hubKey.toUpperCase()})</b>\n\nالنسبة الحالية: <code>${current.profitMarginPercent ?? 30}%</code>\nأرسل الآن النسبة الجديدة بالأرقام فقط (مثال: <code>25</code> أو <code>40</code>):\nأو اكتب <code>Cancel</code> للإلغاء:`,
+              { parse_mode: "HTML" }
+            )
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("admin:svc_rate:")) {
+          const hubKey = query.data.split(":")[2];
+          const svcKey = hubKey === "wa" ? "whatsapp_ready" : (hubKey === "tg" ? "telegram_ready" : "social_boost");
+          const current = appStore.getServiceSetting(svcKey);
+          setUserState(query.from.id, "ADMIN_AWAITING_SVC_RATE", { hubKey, serviceKey: svcKey });
+          await safeTelegramCall("admin.svcRatePrompt", () =>
+            bot.sendMessage(
+              chatId,
+              `💱 <b>تعديل سعر صرف الروبل لكل $1 (${hubKey.toUpperCase()})</b>\n\nالسعر الحالي: <code>${current.exchangeRateRubPerUsd || 85} ₽</code> = <code>$1</code>\nأرسل الآن سعر الصرف الجديد (مثال: <code>85</code> أو <code>90</code>):\nأو اكتب <code>Cancel</code> للإلغاء:`,
               { parse_mode: "HTML" }
             )
           );
@@ -2178,6 +2463,8 @@ function shouldDeferCallbackAnswer(data) {
     data.startsWith("wa_ready:buy:") ||
     data.startsWith("buy_num_") ||
     data.startsWith("vnm:buy:") ||
+    data.startsWith("sb:st:") ||
+    data.startsWith("sb:rf:") ||
     data.startsWith("captcha:") ||
     data.startsWith("cancel_num_") ||
     data === "sub:verify" ||
@@ -2921,13 +3208,95 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
             );
             return true;
           }
-          await sendSocialBoostMenu(bot, chatId, user, { messageId });
+          await sendSocialBoostMenu(bot, chatId, user, { messageId, appStore });
           return true;
         }
 
         if (query.data === "social_boost:cancel") {
           clearUserState(user.userId);
-          await sendSocialBoostMenu(bot, chatId, user, { messageId });
+          await sendSocialBoostMenu(bot, chatId, user, { messageId, appStore });
+          return true;
+        }
+
+        if (query.data === "sb:search") {
+          setUserState(user.userId, "SMM_AWAIT_SEARCH", {});
+          await safeTelegramCall("sb.searchPrompt", () =>
+            bot.sendMessage(
+              chatId,
+              "🔍 <b>البحث في خدمات الرشق</b>\n\nأرسل كلمة البحث (مثال: <code>تيليجرام أعضاء</code> أو <code>تفاعلات</code> أو <code>انستقرام</code> أو رقم الخدمة):\nأو أرسل <code>Cancel</code> للإلغاء:",
+              {
+                parse_mode: "HTML",
+                reply_markup: {
+                  inline_keyboard: [[{ text: "🔙 إلغاء", callback_data: "service:social_boost" }]],
+                },
+              }
+            )
+          );
+          return true;
+        }
+
+        if (query.data.startsWith("sb:p:")) {
+          clearUserState(user.userId);
+          const platformKey = query.data.split(":")[2];
+          await sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, { messageId, appStore });
+          return true;
+        }
+
+        if (query.data.startsWith("sb:c:")) {
+          clearUserState(user.userId);
+          const [, , platformKey, categoryKey] = query.data.split(":");
+          await sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, { messageId, appStore, page: 1 });
+          return true;
+        }
+
+        if (query.data.startsWith("sb:sp:")) {
+          clearUserState(user.userId);
+          const [, , platformKey, categoryKey, pageStr] = query.data.split(":");
+          const page = parseInt(pageStr, 10) || 1;
+          await sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, { messageId, appStore, page });
+          return true;
+        }
+
+        if (query.data.startsWith("sb:s:")) {
+          const serviceId = query.data.split(":").slice(2).join(":");
+          await sendSocialBoostServiceDetails(bot, chatId, user, null, null, serviceId, { messageId, appStore });
+          return true;
+        }
+
+        if (query.data.startsWith("sb:st:")) {
+          const txId = query.data.split(":")[2];
+          const tx = appStore.getTransactionById(txId);
+          if (!tx || Number(tx.userId) !== Number(user.userId)) {
+            await bot.answerCallbackQuery(query.id, { text: "الطلب غير موجود.", show_alert: true });
+            return true;
+          }
+          const st = await checkSmmOrderStatus(tx.providerOrderId, { providerId: tx.providerKey, appStore });
+          if (st.ok) {
+            await bot.answerCallbackQuery(query.id, {
+              text: `📊 الحالة: ${st.status}\n📍 البداية: ${st.startCount ?? "-"}\n⏳ المتبقي: ${st.remains ?? "-"}`,
+              show_alert: true,
+            });
+          } else {
+            await bot.answerCallbackQuery(query.id, {
+              text: `⚠️ تعذر تحديث الحالة الآن (${st.error || "حاول لاحقاً"})`,
+              show_alert: true,
+            });
+          }
+          return true;
+        }
+
+        if (query.data.startsWith("sb:rf:")) {
+          const txId = query.data.split(":")[2];
+          const tx = appStore.getTransactionById(txId);
+          if (!tx || Number(tx.userId) !== Number(user.userId)) {
+            await bot.answerCallbackQuery(query.id, { text: "الطلب غير موجود.", show_alert: true });
+            return true;
+          }
+          const rf = await requestSmmOrderRefill(tx.providerOrderId, { providerId: tx.providerKey, appStore });
+          await bot.answerCallbackQuery(query.id, {
+            text: rf.ok ? "✅ تم إرسال طلب التعويض (Refill) بنجاح!" : `⚠️ ${rf.error || "التعويض غير متاح حالياً لهذا الطلب"}`,
+            show_alert: true,
+          });
           return true;
         }
 
@@ -3135,7 +3504,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         if (query.data.startsWith("service_menu:social_boost:platform:")) {
           clearUserState(user.userId);
           const platformKey = query.data.split(":")[3];
-          await sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, { messageId });
+          await sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, { messageId, appStore });
           return true;
         }
 
@@ -3143,20 +3512,20 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           clearUserState(user.userId);
           const [, , , platformKey, categoryKey, pageStr] = query.data.split(":");
           const page = parseInt(pageStr, 10) || 1;
-          await sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, { messageId, page });
+          await sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, { messageId, appStore, page });
           return true;
         }
 
         if (query.data.startsWith("service_menu:social_boost:category:")) {
           clearUserState(user.userId);
           const [, , , platformKey, categoryKey] = query.data.split(":");
-          await sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, { messageId });
+          await sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, { messageId, appStore });
           return true;
         }
 
         if (query.data.startsWith("service_menu:social_boost:service:")) {
           const [, , , platformKey, categoryKey, serviceId] = query.data.split(":");
-          await sendSocialBoostServiceDetails(bot, chatId, user, platformKey, categoryKey, serviceId, { messageId });
+          await sendSocialBoostServiceDetails(bot, chatId, user, platformKey, categoryKey, serviceId, { messageId, appStore });
           return true;
         }
 
@@ -3165,16 +3534,16 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           const normalized = appName.toLowerCase();
           const appKey = socialBoostKeyMap[normalized] || socialBoostKeyMap[normalized.replace(/[^a-z0-9]/g, "")];
           if (!appKey) {
-            await sendSocialBoostMenu(bot, chatId, user, { messageId });
+            await sendSocialBoostMenu(bot, chatId, user, { messageId, appStore });
             return true;
           }
 
-          await sendSocialBoostCategoriesMenu(bot, chatId, user, appKey, { messageId });
+          await sendSocialBoostCategoriesMenu(bot, chatId, user, appKey, { messageId, appStore });
           return true;
         }
 
         if (query.data.startsWith("social_boost_service:")) {
-          await sendSocialBoostMenu(bot, chatId, user, { messageId });
+          await sendSocialBoostMenu(bot, chatId, user, { messageId, appStore });
           return true;
         }
         if (query.data.startsWith("service_menu:social_accounts:category:")) {

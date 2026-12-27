@@ -34,7 +34,7 @@ const { handleProAccountsTextInput } = require("../services/proAccountsFlowServi
 const { handleCloudServicesTextInput } = require("../services/cloudServicesFlowService");
 const { handleDigitalServicesTextInput } = require("../services/digitalServicesFlowService");
 const { handleTemporaryEmailTextInput } = require("../services/tempEmailFlowService");
-const { fetchAndCacheSmmServices } = require("../services/smmCacheService");
+const { fetchAndCacheSmmServices, normalizeSmmApiUrl, getCachedSmmServiceById } = require("../services/smmCacheService");
 const {
   submitGatewayTopupRequest,
   parseGatewaySmsPayload,
@@ -46,6 +46,8 @@ const {
   buildJeebIncomingLogMenu,
   buildUserManageCard,
   buildUserSearchResultsMenu,
+  buildManualSmmListMenu,
+  buildSingleManualSmmMenu,
 } = require("../services/adminCommandCenterService");
 const {
   CUSTOM_EMOJI_SLOTS,
@@ -1197,36 +1199,37 @@ async function handleAdminState(bot, msg, appStore) {
         bot,
         msg.chat.id,
         `🌐 <b>اسم موقع الرشق:</b> ${escapeHtml(name)}\n\n` +
-        `أرسل الآن رابط الـ API (API URL) لموقع الرشق:\n` +
-        `<i>مثال: https://smmsite.com/api/v2</i>\n\n` +
+        `أرسل الآن رابط الـ API لموقع الرشق:\n` +
+        `<i>مثال: https://smmtigers.com/api/v2 (أو https://smmtigers.com وسيتم إكمال /api/v2 تلقائياً)</i>\n\n` +
         `<i>أو اكتب Cancel للإلغاء:</i>`,
-        `🌐 اسم موقع الرشق: ${name}\n\nأرسل الآن رابط الـ API (API URL) لموقع الرشق:\nمثال: https://smmsite.com/api/v2\n\nأو اكتب Cancel للإلغاء:`
+        `🌐 اسم موقع الرشق: ${name}\n\nأرسل الآن رابط الـ API لموقع الرشق:\nمثال: https://smmtigers.com/api/v2\n\nأو اكتب Cancel للإلغاء:`
       );
       return true;
     }
 
     if (state.name === "ADMIN_AWAITING_SMM_URL") {
-      const url = normalizeApiUrl(textTrim);
+      const baseNormalized = normalizeApiUrl(textTrim);
+      const url = baseNormalized ? normalizeSmmApiUrl(baseNormalized) : null;
       if (!url) {
         await safeSendHtmlOrText(
           bot,
           msg.chat.id,
-          "⚠️ <b>الرابط غير صالح!</b>\nيرجى إرسال رابط موقع صحيح (مثال: <code>https://smmsite.com/api/v2</code>)\nأو كتابة <code>Cancel</code> للإلغاء:",
-          "⚠️ الرابط غير صالح! يرجى إرسال رابط موقع صحيح (مثال: https://smmsite.com/api/v2) أو كتابة Cancel للإلغاء:"
+          "⚠️ <b>الرابط غير صالح!</b>\nيرجى إرسال رابط موقع صحيح (مثال: <code>https://smmtigers.com/api/v2</code>)\nأو كتابة <code>Cancel</code> للإلغاء:",
+          "⚠️ الرابط غير صالح! يرجى إرسال رابط موقع صحيح (مثال: https://smmtigers.com/api/v2) أو كتابة Cancel للإلغاء:"
         );
         return true;
       }
 
-      const provName = state.providerName || state.entityName || "موقع رشق";
+      const provName = state.providerName || state.entityName || "SMMTigers";
       setUserState(msg.from.id, "ADMIN_AWAITING_SMM_KEY", { providerName: provName, entityName: provName, url });
       await safeSendHtmlOrText(
         bot,
         msg.chat.id,
         `🔑 <b>الموقع:</b> ${escapeHtml(provName)}\n` +
-        `🌐 <b>الرابط:</b> <code>${escapeHtml(url)}</code>\n\n` +
-        `أرسل الآن مفتاح الـ API (API Key) الخاص بموقع الرشق:\n\n` +
+        `🌐 <b>الرابط المعتمد:</b> <code>${escapeHtml(url)}</code>\n\n` +
+        `أرسل الآن مفتاح الـ API (API Key) الخاص بحسابك في موقع الرشق:\n\n` +
         `<i>أو اكتب Cancel للإلغاء:</i>`,
-        `🔑 الموقع: ${provName}\n🌐 الرابط: ${url}\n\nأرسل الآن مفتاح الـ API (API Key) الخاص بموقع الرشق:\n\nأو اكتب Cancel للإلغاء:`
+        `🔑 الموقع: ${provName}\n🌐 الرابط: ${url}\n\nأرسل الآن مفتاح الـ API (API Key):\n\nأو اكتب Cancel للإلغاء:`
       );
       return true;
     }
@@ -1315,7 +1318,8 @@ async function handleAdminState(bot, msg, appStore) {
     }
 
     if (state.name === "ADMIN_AWAITING_SMM_EDIT_URL") {
-      const url = normalizeApiUrl(textTrim);
+      const baseNormalized = normalizeApiUrl(textTrim);
+      const url = baseNormalized ? normalizeSmmApiUrl(baseNormalized) : null;
       if (!url) {
         await safeSendHtmlOrText(
           bot,
@@ -1478,7 +1482,7 @@ async function handleAdminState(bot, msg, appStore) {
       return true;
     }
 
-    // --- Isolated Per-Service Profit Margin ---
+    // --- Isolated Per-Service Profit Margin & Exchange Rate ---
     if (state.name === "ADMIN_AWAITING_SVC_MARGIN") {
       const val = Number(textTrim.replace(/%/g, "").trim());
       if (!Number.isFinite(val) || val < 0 || val > 500) {
@@ -1492,6 +1496,164 @@ async function handleAdminState(bot, msg, appStore) {
       const { buildServiceHub } = require("../services/adminCommandCenterService");
       const hub = buildServiceHub(hubKey, appStore);
       await safeSendHtmlOrText(bot, msg.chat.id, `✅ <b>تم تحديث هامش الربح إلى ${val}% بنجاح!</b>\n\n` + hub.text, `✅ تم تحديث هامش الربح إلى ${val}% بنجاح!`, { reply_markup: hub.keyboard });
+      return true;
+    }
+
+    if (state.name === "ADMIN_AWAITING_SVC_RATE") {
+      const val = Number(textTrim.trim());
+      if (!Number.isFinite(val) || val < 1 || val > 1000) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال سعر صرف صحيح للروبل مقابل $1 (مثال: <code>85</code>):", "⚠️ يرجى إرسال رقم صحيح:");
+        return true;
+      }
+      const hubKey = state.hubKey || "smm";
+      const serviceKey = state.serviceKey || (hubKey === "wa" ? "whatsapp_ready" : (hubKey === "tg" ? "telegram_ready" : "social_boost"));
+      appStore.updateServiceSetting(serviceKey, {
+        exchangeRateRubPerUsd: Number(val.toFixed(2)),
+        customExchangeRate: true,
+      });
+      clearUserState(msg.from.id);
+      const { buildServiceHub } = require("../services/adminCommandCenterService");
+      const hub = buildServiceHub(hubKey, appStore);
+      await safeSendHtmlOrText(bot, msg.chat.id, `✅ <b>تم تحديث سعر الصرف إلى ${val} ₽/$1 بنجاح!</b>\n\n` + hub.text, `✅ تم تحديث سعر الصرف!`, { reply_markup: hub.keyboard });
+      return true;
+    }
+
+    // --- Manual SMM Service Wizard ---
+    if (state.name === "ADMIN_SMM_MANUAL_NAME") {
+      if (!textTrim) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال اسم واضح للخدمة أو كتابة <code>Cancel</code>:", "⚠️ أرسل اسم الخدمة:");
+        return true;
+      }
+      setUserState(msg.from.id, "ADMIN_SMM_MANUAL_PROVIDER_ID", {
+        platformKey: state.platformKey,
+        categoryKey: state.categoryKey,
+        nameAr: textTrim,
+      });
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✍️ <b>الخطوة 4/5 — ربط التنفيذ:</b>\n\n` +
+        `• أرسل <b>رقم الخدمة (Service ID)</b> في موقع <b>SMMTigers</b> لتُنفذ آلياً من رصيدك هناك (مثال: <code>1245</code>).\n` +
+        `• أو أرسل <code>0</code> إذا أردت أن تكون خدمة <b>تنفيذ يدوي منك</b> بدون API.\n\n` +
+        `<i>أو اكتب Cancel للإلغاء:</i>`,
+        `أرسل رقم الخدمة في SMMTigers أو 0 للتنفيذ اليدوي:`
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_SMM_MANUAL_PROVIDER_ID") {
+      const cleaned = textTrim.replace(/^#/, "").trim();
+      const isManualOnly = cleaned === "0" || cleaned.toLowerCase() === "manual" || cleaned === "-";
+      let matchedProviderService = null;
+      if (!isManualOnly) {
+        matchedProviderService = getCachedSmmServiceById(cleaned, appStore);
+      }
+      setUserState(msg.from.id, "ADMIN_SMM_MANUAL_PRICE", {
+        platformKey: state.platformKey,
+        categoryKey: state.categoryKey,
+        nameAr: state.nameAr,
+        executionMode: isManualOnly ? "manual" : "provider",
+        providerServiceId: isManualOnly ? null : cleaned,
+        providerId: matchedProviderService?.providerId || null,
+        providerName: matchedProviderService?.providerName || (isManualOnly ? "تنفيذ يدوي (المالك)" : "SMMTigers"),
+        costUsdPer1000: Number(matchedProviderService?.rateUsdPer1000 || 0),
+        defaultMin: Number(matchedProviderService?.min || 10),
+        defaultMax: Number(matchedProviderService?.max || 100000),
+        refill: Boolean(matchedProviderService?.refill),
+      });
+
+      const foundHint = matchedProviderService
+        ? `\n💡 تم العثور على الخدمة بالكاش — تكلفتها بالموقع: <code>$${Number(matchedProviderService.rateUsdPer1000 || 0).toFixed(3)} / 1k</code>`
+        : "";
+
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `💰 <b>الخطوة 5/5 — سعر البيع للعملاء:</b>${foundHint}\n\n` +
+        `أرسل الآن <b>سعر البيع بالدولار لكل 1,000</b> (مثال: <code>1.5</code> أو <code>0.80</code>):\n` +
+        `<i>أو اكتب Cancel للإلغاء:</i>`,
+        `أرسل سعر البيع بالدولار لكل 1,000 (مثال: 1.5):`
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_SMM_MANUAL_PRICE") {
+      const priceUsd = Number(textTrim.replace(/\$/g, "").trim());
+      if (!Number.isFinite(priceUsd) || priceUsd <= 0 || priceUsd > 10000) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال سعر صحيح بالدولار أكبر من 0 (مثال: <code>1.5</code>):", "⚠️ أرسل سعر صحيح بالدولار:");
+        return true;
+      }
+      setUserState(msg.from.id, "ADMIN_SMM_MANUAL_LIMITS", {
+        ...state,
+        pricePer1000Usd: Number(priceUsd.toFixed(4)),
+      });
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `📏 <b>الخطوة الأخيرة (اختياري):</b>\n\n` +
+        `أرسل <b>الحد الأدنى - الحد الأقصى</b> بهذا الشكل: <code>${state.defaultMin || 10}-${state.defaultMax || 100000}</code>\n` +
+        `• أو أرسل علامة <code>-</code> لاعتماد الافتراضي فوراً.`,
+        `أرسل الحدود مثل 10-50000 أو أرسل - للافتراضي:`
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_SMM_MANUAL_LIMITS") {
+      let min = Number(state.defaultMin || 10);
+      let max = Number(state.defaultMax || 100000);
+      if (textTrim !== "-") {
+        const m = textTrim.match(/(\d+)\s*[-–:,]\s*(\d+)/);
+        if (!m) {
+          await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ الصيغة غير صحيحة. أرسل مثل <code>10-50000</code> أو أرسل <code>-</code> للافتراضي:", "⚠️ أرسل مثل 10-50000 أو -:");
+          return true;
+        }
+        min = Math.max(1, Number(m[1]));
+        max = Math.max(min, Number(m[2]));
+      }
+
+      const added = appStore.addManualSmmService({
+        platformKey: state.platformKey,
+        categoryKey: state.categoryKey,
+        nameAr: state.nameAr,
+        pricePer1000Usd: state.pricePer1000Usd,
+        costUsdPer1000: state.costUsdPer1000 || 0,
+        min,
+        max,
+        executionMode: state.executionMode,
+        providerId: state.providerId || null,
+        providerName: state.providerName,
+        providerServiceId: state.providerServiceId || null,
+        refill: Boolean(state.refill),
+      });
+      clearUserState(msg.from.id);
+      const card = buildSingleManualSmmMenu(appStore, added.id);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ <b>تمت إضافة الخدمة اليدوية وتفعيلها بنجاح!</b>\n\n` + card.text,
+        `✅ تمت إضافة الخدمة اليدوية بنجاح!`,
+        { reply_markup: card.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_SMM_MANUAL_EDIT_PRICE") {
+      const priceUsd = Number(textTrim.replace(/\$/g, "").trim());
+      if (!Number.isFinite(priceUsd) || priceUsd <= 0 || priceUsd > 10000) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال سعر صحيح بالدولار أكبر من 0:", "⚠️ أرسل سعر صحيح بالدولار:");
+        return true;
+      }
+      appStore.updateManualSmmService(state.manualId, { pricePer1000Usd: Number(priceUsd.toFixed(4)) });
+      const mid = state.manualId;
+      clearUserState(msg.from.id);
+      const card = buildSingleManualSmmMenu(appStore, mid);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ <b>تم تحديث سعر الخدمة إلى $${priceUsd.toFixed(2)} لكل 1,000!</b>\n\n` + card.text,
+        `✅ تم تحديث سعر الخدمة بنجاح!`,
+        { reply_markup: card.keyboard }
+      );
       return true;
     }
 

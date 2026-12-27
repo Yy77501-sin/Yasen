@@ -21,6 +21,36 @@ function safeGetAccounting() {
   }
 }
 
+function normalizeSmmApiUrl(rawUrl) {
+  const raw = String(rawUrl || "").trim();
+  if (!raw) return "";
+  const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    const u = new URL(withProto);
+    const cleanPath = u.pathname.replace(/\/+$/, "");
+    if (!cleanPath || cleanPath === "/") {
+      u.pathname = "/api/v2";
+    } else {
+      u.pathname = cleanPath;
+    }
+    return u.toString().replace(/\/+$/, "");
+  } catch (_) {
+    return withProto.replace(/\/+$/, "");
+  }
+}
+
+function detectSmmProviderName(rawUrl, explicitName = "") {
+  const cleanName = String(explicitName || "").trim();
+  if (cleanName) return cleanName;
+  const low = String(rawUrl || "").toLowerCase();
+  if (low.includes("smmtigers")) return "SMMTigers";
+  try {
+    const host = new URL(/^https?:\/\//i.test(low) ? low : `https://${low}`).hostname.replace(/^www\./, "");
+    if (host) return host;
+  } catch (_) {}
+  return "SMM Provider";
+}
+
 class AppStore {
   constructor() {
     this.users = [];
@@ -70,7 +100,7 @@ class AppStore {
               {
                 id: "storm_smm",
                 name: process.env.STORM_NAME || "STORM Bot (@vwlbot)",
-                url: String(process.env.STORM_SMM_API_URL || process.env.STORM_API_URL).trim(),
+                url: normalizeSmmApiUrl(process.env.STORM_SMM_API_URL || process.env.STORM_API_URL),
                 key: String(process.env.STORM_API_KEY).trim(),
                 enabled: true,
               },
@@ -80,14 +110,16 @@ class AppStore {
           ? [
               {
                 id: "default_smm",
-                name: "SMM Provider",
-                url: String(process.env.SMM_API_URL).trim(),
+                name: detectSmmProviderName(process.env.SMM_API_URL, process.env.SMM_PROVIDER_NAME),
+                url: normalizeSmmApiUrl(process.env.SMM_API_URL),
                 key: String(process.env.SMM_API_KEY).trim(),
                 enabled: true,
               },
             ]
           : []),
       ],
+      manualSmmServices: [],
+      smmHiddenServiceIds: [],
       tgReadyProviders: this.buildEnvReadyProviders("tg"),
       waReadyProviders: this.buildEnvReadyProviders("wa"),
       serviceSettings: {
@@ -106,7 +138,7 @@ class AppStore {
         social_boost: {
           enabled: true,
           profitMarginPercent: Number(process.env.SMM_PROFIT_MARGIN || 30),
-          exchangeRateRubPerUsd: Number(process.env.USD_TO_RUB_RATE || 30),
+          exchangeRateRubPerUsd: Number(process.env.SMM_RUB_PER_USD || process.env.RUB_PER_USD || 85),
           maintenanceMessage: "",
         },
       },
@@ -231,17 +263,33 @@ class AppStore {
     const mergedWaProviders = this.mergeProviderMaps(defaults.waReadyProviders, loaded.waReadyProviders);
 
     const savedSmm = Array.isArray(loaded.smmProviders)
-      ? loaded.smmProviders.filter((p) => p && !this.isLegacyDefaultProvider(p))
+      ? loaded.smmProviders
+          .filter((p) => p && !this.isLegacyDefaultProvider(p))
+          .map((p) => ({
+            ...p,
+            url: normalizeSmmApiUrl(p.url || ""),
+            name: detectSmmProviderName(p.url, p.name),
+          }))
       : [];
     const mergedSmm = [...savedSmm];
     for (const envSmm of defaults.smmProviders) {
-      const idx = mergedSmm.findIndex((p) => p.id === envSmm.id || (envSmm.url && p.url === envSmm.url));
+      const idx = mergedSmm.findIndex(
+        (p) => p.id === envSmm.id || (envSmm.url && normalizeSmmApiUrl(p.url) === envSmm.url)
+      );
       if (idx >= 0) {
         mergedSmm[idx] = { ...mergedSmm[idx], ...envSmm };
       } else {
         mergedSmm.unshift(envSmm);
       }
     }
+
+    const loadedSmmSettings = loaded.serviceSettings?.social_boost || {};
+    const savedSmmRate = Number(loadedSmmSettings.exchangeRateRubPerUsd);
+    const defaultSmmRate = Number(defaults.serviceSettings.social_boost.exchangeRateRubPerUsd || 85);
+    const normalizedSmmRate =
+      Number.isFinite(savedSmmRate) && savedSmmRate > 0 && !(savedSmmRate === 30 && !loadedSmmSettings.customExchangeRate)
+        ? savedSmmRate
+        : defaultSmmRate;
 
     this.config = {
       ...defaults,
@@ -290,10 +338,13 @@ class AppStore {
         },
         social_boost: {
           ...defaults.serviceSettings.social_boost,
-          ...(loaded.serviceSettings?.social_boost || {}),
+          ...loadedSmmSettings,
+          exchangeRateRubPerUsd: normalizedSmmRate,
         },
       },
       smmProviders: mergedSmm,
+      manualSmmServices: Array.isArray(loaded.manualSmmServices) ? loaded.manualSmmServices : [],
+      smmHiddenServiceIds: Array.isArray(loaded.smmHiddenServiceIds) ? loaded.smmHiddenServiceIds.map(String) : [],
     };
     setRuntimeCustomEmojisConfig(this.config.customEmojis);
     this.transactions = loadData(TRANSACTIONS_DB_PATH, legacyStore?.transactions || []);
@@ -1153,6 +1204,8 @@ class AppStore {
       jeebSettings: this.config?.jeebSettings || baseCfg.jeebSettings,
       smsProviders: preserveProviders ? (this.config?.smsProviders || {}) : {},
       smmProviders: preserveProviders ? (this.config?.smmProviders || baseCfg.smmProviders) : baseCfg.smmProviders,
+      manualSmmServices: preserveProviders ? (this.config?.manualSmmServices || []) : [],
+      smmHiddenServiceIds: preserveProviders ? (this.config?.smmHiddenServiceIds || []) : [],
       tgReadyProviders: preserveProviders ? (this.config?.tgReadyProviders || baseCfg.tgReadyProviders) : baseCfg.tgReadyProviders,
       waReadyProviders: preserveProviders ? (this.config?.waReadyProviders || baseCfg.waReadyProviders) : baseCfg.waReadyProviders,
       botStats: {
@@ -1343,10 +1396,11 @@ class AppStore {
 
   addSmmProvider({ name, url, key }) {
     const providers = this.getSmmProviders();
+    const cleanUrl = normalizeSmmApiUrl(url);
     const newProvider = {
       id: `smm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: String(name || "SMM Provider").trim(),
-      url: String(url || "").trim(),
+      name: detectSmmProviderName(cleanUrl, name),
+      url: cleanUrl,
       key: String(key || "").trim(),
       enabled: true,
       createdAt: new Date().toISOString(),
@@ -1360,9 +1414,13 @@ class AppStore {
     const providers = this.getSmmProviders();
     const index = providers.findIndex((p) => String(p.id) === String(id));
     if (index === -1) return null;
+    const nextUpdates = { ...updates };
+    if (nextUpdates.url !== undefined) {
+      nextUpdates.url = normalizeSmmApiUrl(nextUpdates.url);
+    }
     providers[index] = {
       ...providers[index],
-      ...updates,
+      ...nextUpdates,
       updatedAt: new Date().toISOString(),
     };
     this.config.smmProviders = providers;
@@ -1386,6 +1444,103 @@ class AppStore {
     this.config.smmProviders = providers;
     this.persistAll();
     return target;
+  }
+
+  // --- Manual SMM Services (Owner-Curated & Custom Fulfillment) ---
+  getManualSmmServices({ includeDisabled = false } = {}) {
+    const list = Array.isArray(this.config.manualSmmServices) ? this.config.manualSmmServices : [];
+    return includeDisabled ? list : list.filter((s) => s && s.enabled !== false);
+  }
+
+  getManualSmmServiceById(id) {
+    const targetId = String(id || "").trim();
+    return (this.config.manualSmmServices || []).find(
+      (s) => String(s.id) === targetId || String(s.serviceId) === targetId
+    ) || null;
+  }
+
+  addManualSmmService(data = {}) {
+    const list = Array.isArray(this.config.manualSmmServices) ? [...this.config.manualSmmServices] : [];
+    const uid = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 4)}`;
+    const serviceId = String(data.serviceId || uid).trim();
+    const pricePer1000Usd = Math.max(0.01, Number(data.pricePer1000Usd || 0));
+    const entry = {
+      id: uid,
+      serviceId,
+      platformKey: String(data.platformKey || "telegram").trim().toLowerCase(),
+      categoryKey: String(data.categoryKey || "members").trim().toLowerCase(),
+      nameAr: String(data.nameAr || "خدمة رشق مخصصة").trim(),
+      nameEn: String(data.nameEn || data.nameAr || "Custom SMM Service").trim(),
+      pricePer1000Usd,
+      costUsdPer1000: Number(data.costUsdPer1000 || 0),
+      min: Math.max(1, Number(data.min || 10)),
+      max: Math.max(10, Number(data.max || 100000)),
+      executionMode: data.executionMode === "provider" && data.providerServiceId ? "provider" : "manual",
+      providerId: data.providerId ? String(data.providerId) : null,
+      providerName: String(data.providerName || (data.executionMode === "provider" ? "SMMTigers" : "تنفيذ يدوي (المالك)")).trim(),
+      providerServiceId: data.providerServiceId ? String(data.providerServiceId).trim() : null,
+      description: String(data.description || "").trim(),
+      refill: Boolean(data.refill),
+      enabled: data.enabled !== false,
+      createdAt: new Date().toISOString(),
+    };
+    list.push(entry);
+    this.config.manualSmmServices = list;
+    this.persistAll({ immediate: true });
+    return entry;
+  }
+
+  updateManualSmmService(id, updates = {}) {
+    const list = Array.isArray(this.config.manualSmmServices) ? [...this.config.manualSmmServices] : [];
+    const targetId = String(id || "").trim();
+    const idx = list.findIndex((s) => String(s.id) === targetId || String(s.serviceId) === targetId);
+    if (idx === -1) return null;
+    list[idx] = {
+      ...list[idx],
+      ...updates,
+      updatedAt: new Date().toISOString(),
+    };
+    this.config.manualSmmServices = list;
+    this.persistAll({ immediate: true });
+    return list[idx];
+  }
+
+  toggleManualSmmService(id) {
+    const target = this.getManualSmmServiceById(id);
+    if (!target) return null;
+    return this.updateManualSmmService(target.id, { enabled: target.enabled === false });
+  }
+
+  deleteManualSmmService(id) {
+    const list = Array.isArray(this.config.manualSmmServices) ? this.config.manualSmmServices : [];
+    const targetId = String(id || "").trim();
+    const next = list.filter((s) => String(s.id) !== targetId && String(s.serviceId) !== targetId);
+    if (next.length === list.length) return false;
+    this.config.manualSmmServices = next;
+    this.persistAll({ immediate: true });
+    return true;
+  }
+
+  getHiddenSmmServiceIds() {
+    return Array.isArray(this.config.smmHiddenServiceIds) ? this.config.smmHiddenServiceIds.map(String) : [];
+  }
+
+  isSmmServiceHidden(serviceId) {
+    return this.getHiddenSmmServiceIds().includes(String(serviceId));
+  }
+
+  toggleSmmHiddenService(serviceId) {
+    const sid = String(serviceId || "").trim();
+    if (!sid) return false;
+    const set = new Set(this.getHiddenSmmServiceIds());
+    if (set.has(sid)) {
+      set.delete(sid);
+    } else {
+      set.add(sid);
+    }
+    this.config.smmHiddenServiceIds = Array.from(set);
+    this.persistAll();
+    return set.has(sid);
   }
 
   // --- Ready Telegram Providers (Dynamic CRUD) ---

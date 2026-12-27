@@ -54,26 +54,26 @@ function maskKey(key) {
 
 function getSmmCacheCount() {
   try {
-    const cachePath = path.join(__dirname, "..", "..", "smm_cache.json");
-    if (!fs.existsSync(cachePath)) return 0;
-    const raw = JSON.parse(fs.readFileSync(cachePath, "utf8") || "{}");
-    return Array.isArray(raw.services) ? raw.services.length : 0;
+    const { getCacheStats } = require("./smmCacheService");
+    return Number(getCacheStats().totalCached || 0);
   } catch (_) {
     return 0;
   }
 }
 
 function getSmmProviderList(appStore) {
+  const { normalizeSmmApiUrl } = require("./smmCacheService");
   let list = appStore && typeof appStore.getSmmProviders === "function"
     ? [...appStore.getSmmProviders()]
     : [];
 
-  const envUrl = String(process.env.SMM_API_URL || "").trim();
+  const envUrl = normalizeSmmApiUrl(process.env.SMM_API_URL || "");
   const envKey = String(process.env.SMM_API_KEY || "").trim();
-  if (envUrl && envKey && !list.some((p) => p.url === envUrl)) {
+  const envName = String(process.env.SMM_PROVIDER_NAME || "SMMTigers").trim();
+  if (envUrl && envKey && !list.some((p) => normalizeSmmApiUrl(p.url) === envUrl)) {
     list.unshift({
       id: "smm_env_default",
-      name: "مزود الرشق الرئيسي (.env)",
+      name: `${envName} (Render)`,
       url: envUrl,
       key: envKey,
       enabled: true,
@@ -109,14 +109,22 @@ function buildServiceHub(hubKey, appStore) {
   });
   const orders = appStore.getServiceOrdersSummary(meta.ordersFilter, 5);
 
+  const manualList = meta.key === "smm" && appStore?.getManualSmmServices
+    ? appStore.getManualSmmServices({ includeDisabled: true })
+    : [];
+
   const lines = [
     `<b>${meta.title}</b>`,
     LINE,
     `• <b>حالة القسم:</b> ${cfg.enabled !== false ? "✅ مفعّل للعملاء" : "⏸️ متوقف (صيانة)"}`,
     `• <b>نسبة هامش الربح:</b> <code>${cfg.profitMarginPercent ?? 30}%</code>`,
-    ...(meta.key !== "smm"
-      ? [`• <b>سعر الصرف للقسم:</b> <code>${cfg.exchangeRateRubPerUsd || RUB_PER_USD} ₽</code> لكل <code>$1</code>`]
-      : [`• <b>الخدمات المزامنة بالكاش:</b> <code>${getSmmCacheCount()}</code> خدمة`]),
+    `• <b>سعر الصرف للقسم:</b> <code>${cfg.exchangeRateRubPerUsd || RUB_PER_USD} ₽</code> لكل <code>$1</code>`,
+    ...(meta.key === "smm"
+      ? [
+          `• <b>الخدمات المزامنة بالكاش:</b> <code>${getSmmCacheCount()}</code> خدمة`,
+          `• <b>الخدمات اليدوية المضافة:</b> <code>${manualList.length}</code> خدمة`,
+        ]
+      : []),
     `• <b>المواقع المربوطة:</b> <code>${providers.length}</code> (المفعّلة بمفتاح: <code>${configuredProviders.length}</code>)`,
     LINE,
     `📊 <b>إحصائيات مبيعات هذا القسم فقط:</b>`,
@@ -164,7 +172,15 @@ function buildServiceHub(hubKey, appStore) {
 
   if (meta.key === "smm") {
     rows.push([
-      { text: "🔄 مزامنة وسحب جميع خدمات الرشق الآن", callback_data: "admin:smm_sync_now" },
+      { text: `💱 سعر الصرف (${cfg.exchangeRateRubPerUsd || RUB_PER_USD}₽)`, callback_data: "admin:svc_rate:smm" },
+      { text: `✍️ الخدمات اليدوية (${manualList.length})`, callback_data: "admin:smm_manual_list" },
+    ]);
+    rows.push([
+      { text: "➕ إضافة خدمة رشق يدوياً", callback_data: "admin:smm_manual_add" },
+      { text: "📘 رابط ومفتاح Render", callback_data: "admin:smm_render_guide" },
+    ]);
+    rows.push([
+      { text: "🔄 مزامنة وسحب جميع خدمات SMMTigers الآن", callback_data: "admin:smm_sync_now", style: "success" },
     ]);
   }
 
@@ -1190,6 +1206,143 @@ function buildMacroDroidGuideText(appStore = null) {
   };
 }
 
+function buildSmmRenderGuideMenu() {
+  const text = [
+    "📘 <b>دليل ربط موقع SMMTigers على استضافة Render</b>",
+    LINE,
+    "1️⃣ سجّل دخولك إلى لوحة تحكم <b>Render.com</b> وافتح مشروع البوت.",
+    "2️⃣ من القائمة الجانبية ادخل إلى <b>Environment</b> (متغيرات البيئة).",
+    "3️⃣ أضف المتغيرات التالية بدقة:",
+    "",
+    "• <b>SMM_PROVIDER_NAME</b>",
+    "<code>SMMTigers</code>",
+    "",
+    "• <b>SMM_API_URL</b>",
+    "<code>https://smmtigers.com/api/v2</code>",
+    "",
+    "• <b>SMM_API_KEY</b>",
+    "<code>ضع هنا مفتاح API الخاص بحسابك في SMMTigers (من صفحة Account أو API بالموقع)</code>",
+    "",
+    "• <b>SMM_PROFIT_MARGIN</b> (اختياري — نسبة ربحك فوق سعر الموقع)",
+    "<code>30</code>",
+    "",
+    "4️⃣ اضغط <b>Save Changes</b> في Render (سيتم إعادة تشغيل البوت تلقائياً وجلب كل الخدمات وتنسيقها بالتبويب!).",
+    LINE,
+    "💡 <b>ملاحظة:</b> يمكنك أيضاً إضافة الموقع أو أي موقع إضافي مباشرة من البوت دون تعديل Render عبر زر <b>«➕ إضافة موقع API جديد»</b>، كما يمكنك التحكم في <b>الخدمات اليدوية</b> ودمجها مع نفس التبويب.",
+  ].join("\n");
+
+  return {
+    text,
+    keyboard: {
+      inline_keyboard: [
+        [
+          { text: "🔄 مزامنة الخدمات الآن", callback_data: "admin:smm_sync_now", style: "success" },
+          { text: "✍️ الخدمات اليدوية", callback_data: "admin:smm_manual_list" },
+        ],
+        [
+          { text: "🚀 إدارة مزودي الرشق", callback_data: "admin:smm_providers" },
+          { text: "🔙 لإدارة الرشق", callback_data: "admin:hub:smm" },
+        ],
+      ],
+    },
+  };
+}
+
+function buildManualSmmListMenu(appStore) {
+  const { getPlatformDef, getCategoryDef } = require("./smmCacheService");
+  const list = appStore?.getManualSmmServices
+    ? appStore.getManualSmmServices({ includeDisabled: true })
+    : [];
+
+  const lines = [
+    "✍️ <b>إدارة خدمات الرشق اليدوية والمخصصة</b>",
+    LINE,
+    "تتيح لك هذه القائمة إضافة خدمات يدوياً (بربطها برقم خدمة في SMMTigers أو بتنفيذ يدوي مباشر منك) لتظهر في مقدمة تبويبات العملاء.",
+    "",
+    `📊 <b>إجمالي الخدمات اليدوية:</b> <code>${list.length}</code>`,
+  ];
+
+  const rows = [];
+  if (list.length) {
+    lines.push("");
+    list.slice(0, 20).forEach((s, idx) => {
+      const plat = getPlatformDef(s.platformKey);
+      const cat = getCategoryDef(s.categoryKey);
+      const stIcon = s.enabled !== false ? "🟢" : "🔴";
+      const modeTag = s.executionMode === "provider" ? `API #${s.providerServiceId}` : "يدوي";
+      lines.push(
+        `${idx + 1}. ${stIcon} <b>${escapeHtml(s.nameAr)}</b> (${plat.icon} ${escapeHtml(plat.label_ar)} / ${escapeHtml(cat.label_ar)})\n    💰 <code>$${Number(s.pricePer1000Usd || 0).toFixed(2)} / 1k</code> | [${modeTag}]`
+      );
+      rows.push([
+        {
+          text: `${stIcon} ${s.nameAr.slice(0, 24)} ($${Number(s.pricePer1000Usd || 0).toFixed(2)})`,
+          callback_data: `admin:smm_manual_m:${s.id}`,
+        },
+      ]);
+    });
+  } else {
+    lines.push("", "<i>لا توجد خدمات يدوية مضافة حتى الآن. اضغط على الزر أدناه لإضافة أول خدمة.</i>");
+  }
+
+  rows.push([
+    { text: "➕ إضافة خدمة رشق يدوياً", callback_data: "admin:smm_manual_add", style: "success" },
+  ]);
+  rows.push([
+    { text: "🚀 مزودي الرشق", callback_data: "admin:smm_providers" },
+    { text: "🔙 لإدارة الرشق", callback_data: "admin:hub:smm" },
+  ]);
+
+  return { text: lines.join("\n"), keyboard: { inline_keyboard: rows } };
+}
+
+function buildSingleManualSmmMenu(appStore, manualId) {
+  const { getPlatformDef, getCategoryDef, getSmmPricingConfig } = require("./smmCacheService");
+  const s = appStore?.getManualSmmServiceById ? appStore.getManualSmmServiceById(manualId) : null;
+  if (!s) {
+    return buildManualSmmListMenu(appStore);
+  }
+  const plat = getPlatformDef(s.platformKey);
+  const cat = getCategoryDef(s.categoryKey);
+  const pricing = getSmmPricingConfig(appStore);
+  const priceRub1k = (Number(s.pricePer1000Usd || 0) * pricing.rubPerUsd).toFixed(2);
+
+  const lines = [
+    `✍️ <b>تفاصيل الخدمة اليدوية</b>`,
+    LINE,
+    `• <b>الاسم:</b> ${escapeHtml(s.nameAr)}`,
+    `• <b>الحالة:</b> ${s.enabled !== false ? "✅ مفعّلة" : "❌ معطّلة"}`,
+    `• <b>المنصة والتبويب:</b> ${plat.icon} ${escapeHtml(plat.label_ar)} ⬅️ ${cat.icon} ${escapeHtml(cat.label_ar)}`,
+    `• <b>نوع التنفيذ:</b> ${s.executionMode === "provider" ? `آلي عبر ${escapeHtml(s.providerName || "SMMTigers")} (#${escapeHtml(s.providerServiceId)})` : "تنفيذ يدوي بواسطة المالك 👤"}`,
+    `• <b>سعر البيع (لكل 1,000):</b> <code>$${Number(s.pricePer1000Usd || 0).toFixed(2)}</code> (<code>${priceRub1k} ₽</code>)`,
+    `• <b>الحد الأدنى / الأقصى:</b> <code>${s.min}</code> - <code>${s.max}</code>`,
+    LINE,
+  ];
+
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [
+          {
+            text: s.enabled !== false ? "🔴 تعطيل الخدمة" : "🟢 تفعيل الخدمة",
+            callback_data: `admin:smm_manual_tog:${s.id}`,
+          },
+          {
+            text: "💰 تعديل السعر ($/1k)",
+            callback_data: `admin:smm_manual_price:${s.id}`,
+          },
+        ],
+        [
+          { text: "🗑️ حذف الخدمة نهائياً", callback_data: `admin:smm_manual_del:${s.id}`, style: "danger" },
+        ],
+        [
+          { text: "🔙 رجوع للخدمات اليدوية", callback_data: "admin:smm_manual_list" },
+        ],
+      ],
+    },
+  };
+}
+
 module.exports = {
   getHubMeta,
   maskKey,
@@ -1209,4 +1362,7 @@ module.exports = {
   buildJeebAdminHub,
   buildJeebIncomingLogMenu,
   buildMacroDroidGuideText,
+  buildSmmRenderGuideMenu,
+  buildManualSmmListMenu,
+  buildSingleManualSmmMenu,
 };

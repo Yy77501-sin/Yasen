@@ -150,7 +150,7 @@
         buyingId: ""
       },
       vn: { apps: [], app: "", countries: [], selectedCountry: null, order: null, loading: false },
-      smm: { platforms: [], platform: "", categories: [], category: "", services: [], service: null, loading: false },
+      smm: { platforms: [], platform: "", categories: [], category: "", services: [], service: null, query: "", loading: false },
       game: { categories: [], category: "", games: [], game: "", packages: [], custom: null, loading: false },
       pay: { starsUsd: 2, cryptoAsset: "USDT", cryptoUsd: 5, busy: false }
     };
@@ -310,7 +310,7 @@
     async function loadSmmPlatforms() {
       if (state.smm.platforms.length) return;
       try {
-        const d = await fetchJsonFast('/webapp/social-boost/platforms?lang=' + (isAr ? 'ar' : 'en'), 120000);
+        const d = await fetchJsonFast('/webapp/social-boost/platforms?lang=' + (isAr ? 'ar' : 'en'), 60000);
         state.smm.platforms = Array.isArray(d?.platforms) ? d.platforms : [];
         if (!state.smm.platform && state.smm.platforms[0]) state.smm.platform = state.smm.platforms[0].key;
       } catch (_) { state.smm.platforms = []; }
@@ -318,16 +318,22 @@
     async function loadSmmCategories(platform) {
       state.smm.loading = true; render();
       try {
-        const d = await fetchJsonFast('/webapp/social-boost/categories?lang=' + (isAr ? 'ar' : 'en') + '&platform=' + encodeURIComponent(platform), 120000);
+        const d = await fetchJsonFast('/webapp/social-boost/categories?lang=' + (isAr ? 'ar' : 'en') + '&platform=' + encodeURIComponent(platform), 60000);
         state.smm.categories = Array.isArray(d?.categories) ? d.categories : [];
-        state.smm.category = ''; state.smm.services = []; state.smm.service = null;
-      } catch (_) { state.smm.categories = []; }
+        state.smm.category = state.smm.categories[0]?.key || '';
+        state.smm.services = []; state.smm.service = null;
+        if (state.smm.category) {
+          const ds = await fetchJsonFast('/webapp/social-boost/services?lang=' + (isAr ? 'ar' : 'en') + '&platform=' + encodeURIComponent(platform) + '&category=' + encodeURIComponent(state.smm.category), 45000);
+          state.smm.services = Array.isArray(ds?.services) ? ds.services : [];
+        }
+      } catch (_) { state.smm.categories = []; state.smm.services = []; }
       state.smm.loading = false; render();
     }
-    async function loadSmmServices(platform, category) {
+    async function loadSmmServices(platform, category, query = '') {
       state.smm.loading = true; render();
       try {
-        const d = await fetchJsonFast('/webapp/social-boost/services?lang=' + (isAr ? 'ar' : 'en') + '&platform=' + encodeURIComponent(platform) + '&category=' + encodeURIComponent(category), 60000);
+        const qPart = query ? '&q=' + encodeURIComponent(query) : '';
+        const d = await fetchJsonFast('/webapp/social-boost/services?lang=' + (isAr ? 'ar' : 'en') + '&platform=' + encodeURIComponent(platform || '') + '&category=' + encodeURIComponent(category || '') + qPart, 45000);
         state.smm.services = Array.isArray(d?.services) ? d.services : [];
         state.smm.service = null;
       } catch (_) { state.smm.services = []; }
@@ -565,13 +571,17 @@
     }
 
     function socialBoost() {
-      const pBtns = (state.smm.platforms || []).map(p => `<button data-smm-platform="${esc(p.key)}" class="px-3 py-2 rounded-xl border text-xs font-bold ${state.smm.platform === p.key ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${esc(p.icon || '🚀')} ${esc(p.name)}</button>`).join('');
+      const pBtns = (state.smm.platforms || []).map(p => `<button data-smm-platform="${esc(p.key)}" class="px-3 py-2 rounded-xl border text-xs font-bold ${state.smm.platform === p.key ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${esc(p.icon || '🚀')} ${esc(p.name)}${p.count ? ' (' + p.count + ')' : ''}</button>`).join('');
       const cBtns = (state.smm.categories || []).map(c => `<button data-smm-category="${esc(c.key)}" class="px-3 py-2 rounded-xl border text-xs font-bold ${state.smm.category === c.key ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${esc(c.name)}</button>`).join('');
       const sBtns = state.smm.loading
         ? `<div class="py-4 flex justify-center"><div class="loader"></div></div>`
-        : (state.smm.services || []).map(s => `<button data-smm-service="${esc(s.id)}" class="glass rounded-xl p-2.5 text-start w-full"><div class="text-xs font-bold">${esc(s.name)}</div><div class="text-[11px] text-vxmuted">₽ ${rub(s.pricePerUnitRub)} • Min ${s.min} • Max ${s.max}</div></button>`).join('');
+        : (state.smm.services || []).map(s => {
+            const per1k = Number(s.pricePer1000Rub || (Number(s.pricePerUnitRub || 0) * 1000));
+            const activeCls = state.smm.service && String(state.smm.service.id) === String(s.id) ? 'border-blue-400 bg-blue-600/20' : '';
+            return `<button data-smm-service="${esc(s.id)}" class="glass rounded-xl p-2.5 text-start w-full border border-vxline ${activeCls}"><div class="text-xs font-bold flex items-center justify-between gap-2"><span>${s.isManual ? '🛠️ ' : ''}${esc(s.name)}</span><span class="text-blue-300 shrink-0">#${esc(s.id)}</span></div><div class="text-[11px] text-vxmuted mt-0.5">${rub(per1k)} ₽ / 1000 • Min ${s.min} • Max ${s.max}${s.refill ? ' • ♻️' : ''}</div></button>`;
+          }).join('');
       const service = state.smm.service;
-      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🚀 ${t.social_boost}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialPlatform}</div><div class="flex flex-wrap gap-1.5">${pBtns}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialCategory}</div><div class="flex flex-wrap gap-1.5">${cBtns}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialService}</div><div class="space-y-1.5">${sBtns || `<div class="text-xs text-vxmuted">-</div>`}</div></div>${service ? `<div class="glass rounded-2xl p-3 space-y-2"><input id="smmLink" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.accountLink}"><input id="smmQty" inputmode="numeric" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.quantity} (${service.min}-${service.max})"><button data-action="smm-order" class="btn-active w-full rounded-xl bg-blue-600 text-white font-extrabold py-2.5">${t.placeOrder}</button></div>` : ''}</section>`;
+      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🚀 ${t.social_boost}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3 flex gap-2"><input id="smmSearch" value="${esc(state.smm.query || '')}" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-xs" placeholder="${isAr ? 'ابحث باسم الخدمة أو رقم ID...' : 'Search service or ID...'}"><button data-action="smm-search-btn" class="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold shrink-0">🔍</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialPlatform}</div><div class="flex flex-wrap gap-1.5">${pBtns || `<div class="text-xs text-vxmuted">${isAr ? 'لا توجد خدمات متاحة حالياً — قم بمزامنة المزود من لوحة المالك' : 'No services synced yet'}</div>`}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialCategory}</div><div class="flex flex-wrap gap-1.5">${cBtns || `<div class="text-xs text-vxmuted">-</div>`}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialService}</div><div class="space-y-1.5 max-h-72 overflow-auto">${sBtns || `<div class="text-xs text-vxmuted">-</div>`}</div></div>${service ? `<div class="glass rounded-2xl p-3 space-y-2"><div class="text-xs font-bold text-blue-300">${esc(service.name)} (${rub(service.pricePer1000Rub || (service.pricePerUnitRub * 1000))} ₽ / 1000)</div><input id="smmLink" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.accountLink}"><input id="smmQty" inputmode="numeric" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.quantity} (${service.min}-${service.max})"><button data-action="smm-order" class="btn-active w-full rounded-xl bg-blue-600 text-white font-extrabold py-2.5">${t.placeOrder}</button></div>` : ''}</section>`;
     }
 
     function gameTopup() {
@@ -925,15 +935,22 @@
       document.querySelectorAll('[data-vn-app]').forEach(b => b.onclick = async () => { state.vn.app = b.dataset.vnApp; await loadVnCountries(state.vn.app); });
       document.querySelectorAll('[data-vn-country]').forEach(b => b.onclick = () => { state.vn.selectedCountry = (state.vn.countries || []).find(x => String(x.id) === String(b.dataset.vnCountry)) || null; render(); });
       document.querySelectorAll('[data-vn-buy]').forEach(b => b.onclick = () => buyVirtual(state.vn.app, b.dataset.vnBuy, b.dataset.vnProvider, Number(b.dataset.vnPrice || 0)));
-      document.querySelectorAll('[data-smm-platform]').forEach(b => b.onclick = async () => { state.smm.platform = b.dataset.smmPlatform; await loadSmmCategories(state.smm.platform); });
-      document.querySelectorAll('[data-smm-category]').forEach(b => b.onclick = async () => { state.smm.category = b.dataset.smmCategory; await loadSmmServices(state.smm.platform, state.smm.category); });
+      const smmSearchBtn = document.querySelector('[data-action="smm-search-btn"]');
+      if (smmSearchBtn) smmSearchBtn.onclick = async () => {
+        const q = document.getElementById('smmSearch')?.value?.trim() || '';
+        state.smm.query = q;
+        if (q) await loadSmmServices('', '', q);
+        else if (state.smm.platform && state.smm.category) await loadSmmServices(state.smm.platform, state.smm.category);
+      };
+      document.querySelectorAll('[data-smm-platform]').forEach(b => b.onclick = async () => { state.smm.platform = b.dataset.smmPlatform; state.smm.query = ''; await loadSmmCategories(state.smm.platform); });
+      document.querySelectorAll('[data-smm-category]').forEach(b => b.onclick = async () => { state.smm.category = b.dataset.smmCategory; state.smm.query = ''; await loadSmmServices(state.smm.platform, state.smm.category); });
       document.querySelectorAll('[data-smm-service]').forEach(b => b.onclick = () => { state.smm.service = (state.smm.services || []).find(x => String(x.id) === String(b.dataset.smmService)) || null; render(); });
       const smmOrder = document.querySelector('[data-action="smm-order"]');
       if (smmOrder) smmOrder.onclick = async () => {
         const link = document.getElementById('smmLink')?.value?.trim() || '';
         const qty = Number(normDigits(document.getElementById('smmQty')?.value || 0));
         if (!state.smm.service || !link || !qty) { toast(isAr ? 'تحقق من الرابط والكمية' : 'Check fields', false); return; }
-        const r = await fetch('/webapp/social-boost/order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: uid(), platform: state.smm.platform, category: state.smm.category, service_id: state.smm.service.id, link, quantity: qty }) });
+        const r = await fetch('/webapp/social-boost/order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: uid(), initData: tg?.initData || '', platform: state.smm.platform, category: state.smm.category, service_id: state.smm.service.id, link, quantity: qty }) });
         const d = await r.json();
         if (!d?.ok) { toast(d?.message || (isAr ? 'فشل تنفيذ الطلب' : 'Order failed'), false); return; }
         await Promise.all([refreshProfile(), loadOps()]);

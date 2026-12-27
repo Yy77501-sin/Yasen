@@ -88,79 +88,82 @@ function getVirtualNumberCountryDetailsKeyboard(appName, countryId, pageIndex, l
 }
 
 function getSocialBoostPlatformsKeyboard(platforms, lang = "ar") {
-  const byKey = Object.fromEntries(platforms.map((platform) => [platform.key, platform]));
-  const rowsOrder = [
-    ["instagram", "telegram"],
-    ["tiktok", "facebook"],
-    ["kwai", "threads"],
-    ["whatsapp", "youtube"],
-    ["twitter", "likee"],
-  ];
   const rows = [];
-  rowsOrder.forEach((pair) => {
-    const buttons = pair
-      .map((key) => byKey[key])
-      .filter(Boolean)
-      .map((platform) => ({
-        text: `• ${lang === "ar" ? platform.label_ar : platform.label_en} ${platform.icon || ""}`.trim(),
-        callback_data: `service_menu:social_boost:platform:${platform.key}`,
-      }));
-    if (buttons.length) {
-      rows.push(buttons);
-    }
-  });
+  rows.push([
+    {
+      text: lang === "ar" ? "🔍 بحث سريع عن خدمة رشق..." : "🔍 Quick Search SMM Services...",
+      callback_data: "sb:search",
+    },
+  ]);
 
-  return {
-    inline_keyboard: [
-      ...rows,
-      [{ text: lang === "ar" ? "• ➡ الصفحة الرئيسية •" : "• ➡ Main Page •", callback_data: "menu:main" }],
-    ],
-  };
+  for (let i = 0; i < platforms.length; i += 2) {
+    const chunk = platforms.slice(i, i + 2);
+    rows.push(
+      chunk.map((platform) => {
+        const label = lang === "ar" ? (platform.label_ar || platform.name) : (platform.label_en || platform.name);
+        const countTag = Number(platform.count || 0) > 0 ? ` (${platform.count})` : "";
+        return {
+          text: `${platform.icon || "🚀"} ${label}${countTag}`,
+          callback_data: `sb:p:${platform.key}`,
+        };
+      })
+    );
+  }
+
+  rows.push([
+    { text: lang === "ar" ? "🔙 القائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" },
+  ]);
+
+  return { inline_keyboard: rows };
 }
 
 function getSocialBoostCategoriesKeyboard(platform, lang = "ar") {
-  const categoryIconMap = {
-    followers: "👥",
-    members: "👥",
-    views: "👁️",
-    likes: "👍",
-    likes_reactions: "👍",
-    reactions: "💬",
-    comments: "💬",
-    comments_saves: "💾",
-    saves: "💾",
-    shares: "↪️",
-    shares_comments: "↪️",
-    subscribers: "🔔",
-    likes_shares: "🔥",
-    retweets: "🔁",
-  };
-  return {
-    inline_keyboard: [
-      ...platform.categories.map((category) => ([{
-        text: `• ${lang === "ar" ? category.label_ar : category.label_en} ${categoryIconMap[category.key] || "📌"} •`,
-        callback_data: `service_menu:social_boost:category:${platform.key}:${category.key}`,
-      }])),
-      [
-        { text: lang === "ar" ? "• ✖ رجوع •" : "• ✖ Back •", callback_data: "service:social_boost" },
-        { text: lang === "ar" ? "• 🏠 الصفحة الرئيسية •" : "• 🏠 Main Page •", callback_data: "menu:main" },
-      ],
-    ],
-  };
+  const cats = Array.isArray(platform?.categories) ? platform.categories : [];
+  const mainCats = cats.filter((c) => c.key !== "all");
+  const allCat = cats.find((c) => c.key === "all");
+
+  const rows = [];
+  for (let i = 0; i < mainCats.length; i += 2) {
+    const chunk = mainCats.slice(i, i + 2);
+    rows.push(
+      chunk.map((category) => {
+        const label = lang === "ar" ? (category.label_ar || category.name) : (category.label_en || category.name);
+        const countTag = Number(category.count || 0) > 0 ? ` (${category.count})` : "";
+        return {
+          text: `${category.icon || "📌"} ${label}${countTag}`,
+          callback_data: `sb:c:${platform.key}:${category.key}`,
+        };
+      })
+    );
+  }
+
+  if (allCat) {
+    rows.push([
+      {
+        text: `${allCat.icon || "🚀"} ${lang === "ar" ? allCat.label_ar : allCat.label_en}${Number(allCat.count || 0) > 0 ? ` (${allCat.count})` : ""}`,
+        callback_data: `sb:c:${platform.key}:all`,
+      },
+    ]);
+  }
+
+  rows.push([
+    { text: lang === "ar" ? "🔍 بحث" : "🔍 Search", callback_data: "sb:search" },
+    { text: lang === "ar" ? "🔙 المنصات" : "🔙 Platforms", callback_data: "service:social_boost" },
+    { text: lang === "ar" ? "🏠 الرئيسية" : "🏠 Main", callback_data: "menu:main" },
+  ]);
+
+  return { inline_keyboard: rows };
 }
 
 function getSocialBoostServicesKeyboard(services, platformKey, categoryKey, lang = "ar", pagination = null) {
-  const rows = [
-    [{ text: lang === "ar" ? "• 🔮 نوع السيرفر وسعر العضو الواحد •" : "• 🔮 Server type & price per unit •", callback_data: "noop" }],
-    ...services.map((service) => ([{ text: service.text, callback_data: service.callback_data }])),
-  ];
+  const rows = services.map((service) => ([{ text: service.text, callback_data: service.callback_data }]));
 
   if (pagination && pagination.totalPages > 1) {
     const pageNav = [];
     if (pagination.currentPage > 1) {
       pageNav.push({
         text: lang === "ar" ? "⬅️ السابق" : "⬅️ Prev",
-        callback_data: `service_menu:social_boost:services_page:${platformKey}:${categoryKey}:${pagination.currentPage - 1}`,
+        callback_data: `sb:sp:${platformKey}:${categoryKey}:${pagination.currentPage - 1}`,
       });
     }
     pageNav.push({
@@ -170,15 +173,16 @@ function getSocialBoostServicesKeyboard(services, platformKey, categoryKey, lang
     if (pagination.currentPage < pagination.totalPages) {
       pageNav.push({
         text: lang === "ar" ? "التالي ➡️" : "Next ➡️",
-        callback_data: `service_menu:social_boost:services_page:${platformKey}:${categoryKey}:${pagination.currentPage + 1}`,
+        callback_data: `sb:sp:${platformKey}:${categoryKey}:${pagination.currentPage + 1}`,
       });
     }
     rows.push(pageNav);
   }
 
   rows.push([
-    { text: lang === "ar" ? "• ✖ رجوع •" : "• ✖ Back •", callback_data: `service_menu:social_boost:platform:${platformKey}` },
-    { text: lang === "ar" ? "• 🏠 الصفحة الرئيسية •" : "• 🏠 Main Page •", callback_data: "menu:main" },
+    { text: lang === "ar" ? "🔍 بحث" : "🔍 Search", callback_data: "sb:search" },
+    { text: lang === "ar" ? "🔙 الأقسام" : "🔙 Categories", callback_data: `sb:p:${platformKey}` },
+    { text: lang === "ar" ? "🏠 الرئيسية" : "🏠 Main", callback_data: "menu:main" },
   ]);
 
   return { inline_keyboard: rows };
@@ -188,15 +192,8 @@ function getSocialBoostServiceDetailsKeyboard(detailRows, backCallback, lang = "
   return {
     inline_keyboard: [
       [
-        { text: lang === "ar" ? "👥 رشق متابعين" : "👥 Followers Boost", callback_data: "noop" },
-        { text: lang === "ar" ? "⭐ - النوع" : "⭐ - Type", callback_data: "noop" },
-      ],
-      ...detailRows.map((row) => ([
-        { text: String(row.value), callback_data: "noop" },
-        { text: row.label, callback_data: "noop" },
-      ])),
-      [
-        { text: lang === "ar" ? "✖ ☆ رجوع" : "✖ ☆ Back", callback_data: backCallback },
+        { text: lang === "ar" ? "🔙 رجوع للخدمات" : "🔙 Back to Services", callback_data: backCallback },
+        { text: lang === "ar" ? "🏠 الرئيسية" : "🏠 Main", callback_data: "menu:main" },
       ],
     ],
   };

@@ -72,7 +72,16 @@ const {
   grizzlyCountries,
 } = require("./services/grizzlyCacheService");
 const { smmServices, getPlatform, getCategory, getServiceInfo } = require("./constants/smmServices");
-const { fetchAndCacheSmmServices, getCachedSmmServiceById, createSmmOrder } = require("./services/smmCacheService");
+const {
+  fetchAndCacheSmmServices,
+  getCachedSmmServiceById,
+  getSmmPlatformsCatalog,
+  getSmmCategoriesForPlatform,
+  getCachedSmmServicesByCategory,
+  getEffectiveSmmCatalog,
+  searchSmmServices,
+  createSmmOrder,
+} = require("./services/smmCacheService");
 const { getGameTopupCatalog, getGamesByCategory, getGameByKey } = require("./services/gameTopupCatalogService");
 const { executeGameTopupOrder } = require("./services/gameTopupProviderService");
 const {
@@ -1383,10 +1392,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
       if (req.method === "GET" && requestUrl.pathname === "/webapp/social-boost/platforms") {
         const lang = String(req.query?.lang || "ar").toLowerCase() === "en" ? "en" : "ar";
-        const platforms = smmServices.map((p) => ({
+        const platforms = getSmmPlatformsCatalog(appStore, lang).map((p) => ({
           key: p.key,
-          name: lang === "ar" ? p.label_ar : p.label_en,
+          name: p.name,
           icon: p.icon,
+          count: p.count,
         }));
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: true, platforms }));
@@ -1395,17 +1405,30 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
       if (req.method === "GET" && requestUrl.pathname === "/webapp/social-boost/categories") {
         const lang = String(req.query?.lang || "ar").toLowerCase() === "en" ? "en" : "ar";
-        const platformKey = String(req.query?.platform || "");
-        const platform = getPlatform(platformKey);
-        if (!platform) {
-          res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ ok: false, error: "platform_not_found" }));
-          return;
-        }
-        const categories = (platform.categories || []).map((c) => ({
-          key: c.key,
-          name: lang === "ar" ? c.label_ar : c.label_en,
-        }));
+        const platformKey = String(req.query?.platform || "").toLowerCase();
+        const cats = getSmmCategoriesForPlatform(appStore, platformKey, lang);
+        const totalCount = cats.reduce((sum, c) => sum + Number(c.count || 0), 0);
+        const categories = cats.length > 1
+          ? [
+              {
+                key: "all",
+                icon: "📋",
+                name: lang === "ar" ? `الكل (${totalCount})` : `All (${totalCount})`,
+                count: totalCount,
+              },
+              ...cats.map((c) => ({
+                key: c.key,
+                icon: c.icon,
+                name: `${c.icon ? c.icon + " " : ""}${c.name} (${c.count})`,
+                count: c.count,
+              })),
+            ]
+          : cats.map((c) => ({
+              key: c.key,
+              icon: c.icon,
+              name: `${c.icon ? c.icon + " " : ""}${c.name} (${c.count})`,
+              count: c.count,
+            }));
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: true, categories }));
         return;
@@ -1413,26 +1436,40 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
       if (req.method === "GET" && requestUrl.pathname === "/webapp/social-boost/services") {
         const lang = String(req.query?.lang || "ar").toLowerCase() === "en" ? "en" : "ar";
-        const platformKey = String(req.query?.platform || "");
-        const categoryKey = String(req.query?.category || "");
-        const category = getCategory(platformKey, categoryKey);
-        if (!category) {
-          res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ ok: false, error: "category_not_found" }));
-          return;
+        const platformKey = String(req.query?.platform || "").toLowerCase();
+        const categoryKey = String(req.query?.category || "").toLowerCase();
+        const query = String(req.query?.q || "").trim();
+
+        let list = [];
+        if (query) {
+          list = searchSmmServices(query, appStore, 60);
+        } else if (categoryKey === "all") {
+          list = getEffectiveSmmCatalog(appStore, { includeDisabled: false })
+            .filter((s) => s.platformKey === platformKey)
+            .sort((a, b) => Number(a.pricePer1000Rub || 0) - Number(b.pricePer1000Rub || 0));
+        } else {
+          list = getCachedSmmServicesByCategory(platformKey, categoryKey, appStore);
         }
-        const services = (category.services || []).map((s) => {
-          const serviceInfo = getServiceInfo(s.id);
-          const cached = getCachedSmmServiceById(s.id);
-          const unit = Number(cached?.pricePerUnitRub || 0);
-          return {
-            id: String(s.id),
-            name: lang === "ar" ? (cached?.nameAr || serviceInfo?.service?.name_ar || s.name_ar) : (cached?.nameEn || serviceInfo?.service?.name_en || s.name_en),
-            pricePerUnitRub: Number.isFinite(unit) ? Number(unit.toFixed(4)) : 0,
-            min: Number(cached?.min || 0),
-            max: Number(cached?.max || 0),
-          };
-        }).filter((x) => x.pricePerUnitRub > 0);
+
+        const services = list
+          .map((cached) => {
+            const unit = Number(cached?.pricePerUnitRub || 0);
+            const per1k = Number(cached?.pricePer1000Rub || 0);
+            return {
+              id: String(cached.serviceId),
+              name: lang === "ar" ? (cached.nameAr || cached.name) : (cached.nameEn || cached.name),
+              pricePerUnitRub: Number.isFinite(unit) ? Number(unit.toFixed(6)) : 0,
+              pricePer1000Rub: Number.isFinite(per1k) ? Number(per1k.toFixed(2)) : 0,
+              sellUsdPer1000: Number(cached.sellUsdPer1000 || 0),
+              min: Number(cached.min || 1),
+              max: Number(cached.max || 100000),
+              refill: Boolean(cached.refill),
+              isManual: Boolean(cached.isManual),
+            };
+          })
+          .filter((x) => x.pricePerUnitRub > 0)
+          .slice(0, 100);
+
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: true, services }));
         return;
@@ -1444,70 +1481,117 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           const userId = requireWebAppUser(req, res, payload);
           if (!userId) return;
           await withUserLock(userId, async () => {
-          if (isBlockedByMaintenance(userId, appStore)) {
-            res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
-            return;
-          }
-          const serviceId = String(payload?.service_id || "");
-          const link = String(payload?.link || "").trim();
-          const quantity = Number(payload?.quantity || 0);
-          const user = appStore.findUserById(userId);
-          const cached = getCachedSmmServiceById(serviceId);
-          if (!user || !cached || !link || !Number.isFinite(quantity)) {
-            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "invalid_payload" }));
-            return;
-          }
-          if (user.isBanned) {
-            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
-            return;
-          }
-          const min = Number(cached.min || 1);
-          const max = Number(cached.max || 100000);
-          if (quantity < min || quantity > max) {
-            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "invalid_quantity", min, max }));
-            return;
-          }
-          const total = Number((Number(cached.pricePerUnitRub || 0) * quantity).toFixed(4));
-          if (Number(user.balance || 0) < total) {
-            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "insufficient_balance", need: total, balance: Number(user.balance || 0) }));
-            return;
-          }
-          const order = await createSmmOrder({ serviceId, link, quantity });
-          if (!order?.success) {
-            res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "provider_failed" }));
-            return;
-          }
-          appStore.deductBalance(userId, total);
-          appStore.incrementTransactions(userId);
-          const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : null;
-          const smmMargin = Math.max(0, Number(smmCfg?.profitMarginPercent ?? 30));
-          const profitRub = smmMargin > 0
-            ? Math.max(0, Number((total - total / (1 + smmMargin / 100)).toFixed(2)))
-            : 0;
-          const rubRateSmm = Math.max(1, Number(process.env.RUB_PER_USD || 85));
-          const supplierCostUsd = Number(((total - profitRub) / rubRateSmm).toFixed(4));
-          appStore.addProfit(profitRub);
-          appStore.addTransaction({
-            type: "social_boost_order",
-            userId,
-            serviceKey: "social_boost",
-            providerKey: "storm_smm",
-            serviceId,
-            link,
-            quantity,
-            amount: total,
-            profitRub,
-            supplierCostUsd,
-            providerOrderId: String(order.orderId || ""),
-          });
-          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ ok: true, order_id: String(order.orderId || ""), charged_rub: total }));
+            if (isBlockedByMaintenance(userId, appStore)) {
+              res.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+              res.end(JSON.stringify({ ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() }));
+              return;
+            }
+            const serviceId = String(payload?.service_id || "").trim();
+            const link = String(payload?.link || "").trim();
+            const quantity = Math.floor(Number(payload?.quantity || 0));
+            const user = appStore.findUserById(userId);
+            const cached = getCachedSmmServiceById(serviceId, appStore);
+            if (!user || !cached || !link || !Number.isFinite(quantity) || quantity <= 0) {
+              res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+              res.end(JSON.stringify({ ok: false, error: "invalid_payload" }));
+              return;
+            }
+            if (user.isBanned) {
+              res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+              res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
+              return;
+            }
+            const min = Number(cached.min || 1);
+            const max = Number(cached.max || 100000);
+            if (quantity < min || quantity > max) {
+              res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+              res.end(JSON.stringify({ ok: false, error: "invalid_quantity", min, max }));
+              return;
+            }
+            const per1kRub = Number(cached.pricePer1000Rub || (Number(cached.pricePerUnitRub || 0) * 1000));
+            const total = Math.max(0.01, Number(((per1kRub / 1000) * quantity).toFixed(2)));
+            if (Number(user.balance || 0) < total) {
+              res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+              res.end(JSON.stringify({ ok: false, error: "insufficient_balance", need: total, balance: Number(user.balance || 0) }));
+              return;
+            }
+            const order = await createSmmOrder({ serviceId, link, quantity, appStore });
+            if (!order?.success) {
+              res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
+              res.end(JSON.stringify({ ok: false, error: order?.error || "provider_failed" }));
+              return;
+            }
+            appStore.deductBalance(userId, total);
+            appStore.incrementTransactions(userId);
+            const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : null;
+            const smmMargin = Math.max(0, Number(smmCfg?.profitMarginPercent ?? 30));
+            const rubRateSmm = Math.max(1, Number(smmCfg?.exchangeRateRubPerUsd || process.env.SMM_RUB_PER_USD || process.env.RUB_PER_USD || 85));
+            const costUsdPer1k = Number(cached.costUsdPer1000 || 0);
+            const supplierCostUsd = costUsdPer1k > 0
+              ? Number(((costUsdPer1k / 1000) * quantity).toFixed(4))
+              : Number((total / (1 + smmMargin / 100) / rubRateSmm).toFixed(4));
+            const profitRub = costUsdPer1k > 0
+              ? Math.max(0, Number((total - supplierCostUsd * rubRateSmm).toFixed(2)))
+              : (smmMargin > 0 ? Math.max(0, Number((total - total / (1 + smmMargin / 100)).toFixed(2))) : 0);
+
+            appStore.addProfit(profitRub);
+            const tx = appStore.addTransaction({
+              type: "social_boost_order",
+              userId,
+              serviceKey: "social_boost",
+              providerKey: order.providerId || (order.manual ? "manual" : "smmtigers"),
+              providerName: order.providerName || cached.providerName || "SMMTigers",
+              serviceId: String(cached.serviceId),
+              serviceName: String(cached.nameAr || cached.name || serviceId),
+              link,
+              quantity,
+              amount: total,
+              profitRub,
+              supplierCostUsd,
+              providerOrderId: String(order.orderId || ""),
+              status: order.manual ? "pending" : "completed",
+            });
+
+            if (order.manual && ADMIN_ID) {
+              safeTelegramCall(
+                () =>
+                  bot.sendMessage(
+                    ADMIN_ID,
+                    [
+                      "🛠️ <b>طلب رشق يدوي جديد (WebApp)</b>",
+                      `👤 العميل: <code>${userId}</code>`,
+                      `📦 الخدمة: <b>${cached.nameAr || serviceId}</b>`,
+                      `🔢 الكمية: <b>${quantity}</b>`,
+                      `🔗 الرابط: <code>${link}</code>`,
+                      `💰 المدفوع: <b>${total} RUB</b>`,
+                      `🆔 العملية: <code>${tx.id}</code>`,
+                    ].join("\n"),
+                    {
+                      parse_mode: "HTML",
+                      reply_markup: {
+                        inline_keyboard: [
+                          [
+                            { text: "✅ تأكيد الإتمام", callback_data: `admin:smm_ord_done:${tx.id}` },
+                            { text: "❌ رفض واسترداد", callback_data: `admin:smm_ord_refund:${tx.id}` },
+                          ],
+                        ],
+                      },
+                    }
+                  ),
+                "webapp.smm.manualNotifyAdmin"
+              );
+            }
+
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(
+              JSON.stringify({
+                ok: true,
+                order_id: String(order.orderId || ""),
+                tx_id: String(tx.id || ""),
+                manual: Boolean(order.manual),
+                charged_rub: total,
+              })
+            );
           });
         } catch (error) {
           logBotError("http.webapp.smm.order", error);

@@ -23,8 +23,19 @@ const { sendOrEditMessage } = require("./profileService");
 const { safeTelegramCall } = require("./telegramSafe");
 const { logBotError } = require("./errorLogger");
 const { getGrizzlyVirtualNumberCatalog, paginateVirtualNumberCountries, getServicePrices, extractPrice } = require("./grizzlyService");
-const { getCachedSmmServiceById, getCachedSmmServices, createSmmOrder } = require("./smmCacheService");
-const { smmServices, getPlatform, getCategory, getServiceInfo } = require("../constants/smmServices");
+const {
+  getCachedSmmServiceById,
+  getCachedSmmServices,
+  getCachedSmmServicesByCategory,
+  getSmmPlatformsCatalog,
+  getSmmCategoriesForPlatform,
+  getPlatformDef,
+  getCategoryDef,
+  searchSmmServices,
+  createSmmOrder,
+} = require("./smmCacheService");
+const { getPlatform, getCategory, getServiceInfo } = require("../constants/smmServices");
+const { ADMIN_ID, isAdminUser } = require("../config");
 const { getUserLang, getArray, t } = require("../locales");
 const { escapeHtml, formatRuble } = require("../utils/formatters");
 const { getUserState, setUserState, clearUserState } = require("./stateStore");
@@ -318,441 +329,6 @@ function buildSocialBoostDetailText(lang, payload) {
   );
 }
 
-async function sendSocialBoostMenu(bot, chatId, user, options = {}) {
-  const lang = getUserLang(user);
-  return sendOrEditMessage(
-    bot,
-    chatId,
-    buildVaultxServiceCard(lang, "social_boost"),
-    getSocialBoostPlatformsKeyboard(smmServices, lang),
-    options.messageId,
-    "sendSocialBoostMenu"
-  );
-}
-
-async function sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, options = {}) {
-  const lang = getUserLang(user);
-  let platform = getPlatform(platformKey);
-
-  if (!platform) {
-    platform = { key: platformKey, label_ar: platformKey, label_en: platformKey, categories: [] };
-  }
-
-  // Get dynamic categories from cached provider services
-  const allCached = typeof getCachedSmmServices === "function" ? getCachedSmmServices() : [];
-  const platformCached = allCached.filter((item) => item.platformKey === platformKey);
-
-  const categoriesMap = new Map();
-  // 1. Add curated static categories
-  (platform.categories || []).forEach((cat) => {
-    categoriesMap.set(cat.key, {
-      key: cat.key,
-      label_ar: cat.label_ar,
-      label_en: cat.label_en,
-    });
-  });
-
-  // 2. Add dynamic categories found in cached provider services
-  platformCached.forEach((item) => {
-    const catKey = item.categoryKey || "general";
-    if (!categoriesMap.has(catKey)) {
-      categoriesMap.set(catKey, {
-        key: catKey,
-        label_ar: item.categoryLabelAr || item.categoryKey || "خدمات عامة",
-        label_en: item.categoryLabelEn || item.categoryKey || "General Services",
-      });
-    }
-  });
-
-  // 3. Add "All Services" category if dynamic services exist
-  if (platformCached.length > 0 && !categoriesMap.has("all")) {
-    categoriesMap.set("all", {
-      key: "all",
-      label_ar: "إظهار كافة الخدمات 🚀",
-      label_en: "All Available Services 🚀",
-    });
-  }
-
-  const mergedCategories = Array.from(categoriesMap.values());
-  const updatedPlatform = { ...platform, categories: mergedCategories };
-
-  return sendOrEditMessage(
-    bot,
-    chatId,
-    buildSocialBoostCategoriesText(lang, updatedPlatform),
-    getSocialBoostCategoriesKeyboard(updatedPlatform, lang),
-    options.messageId,
-    "sendSocialBoostCategoriesMenu"
-  );
-}
-
-async function sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, options = {}) {
-  const lang = getUserLang(user);
-  let platform = getPlatform(platformKey);
-  let category = getCategory(platformKey, categoryKey);
-
-  if (!platform) {
-    platform = { key: platformKey, label_ar: platformKey, label_en: platformKey, categories: [] };
-  }
-  if (!category) {
-    category = {
-      key: categoryKey,
-      label_ar: categoryKey === "all" ? "كافة الخدمات" : categoryKey,
-      label_en: categoryKey === "all" ? "All Services" : categoryKey,
-      services: [],
-    };
-  }
-
-  // Retrieve all services cached dynamically from provider(s)
-  const allCached = typeof getCachedSmmServices === "function" ? getCachedSmmServices() : [];
-  const dynamicServices = allCached.filter((item) => {
-    if (item.platformKey !== platformKey) return false;
-    if (categoryKey === "all") return true;
-    return item.categoryKey === categoryKey;
-  });
-
-  // Combine curated services with provider dynamic services without duplicates
-  const serviceMap = new Map();
-
-  if (Array.isArray(category.services)) {
-    category.services.forEach((service) => {
-      const serviceInfo = getServiceInfo(service.id);
-      const cached = getCachedSmmServiceById(service.id);
-      if (cached) {
-        const sName = getSocialBoostServiceName(lang, serviceInfo, cached);
-        const unitPrice = cached.pricePerUnitRubFormatted || (Number.isFinite(cached.pricePerUnitRub) ? Number(cached.pricePerUnitRub).toFixed(4) : "0.01");
-        serviceMap.set(String(service.id), {
-          id: String(service.id),
-          name: sName,
-          price: unitPrice,
-          cached,
-        });
-      }
-    });
-  }
-
-  // Add all dynamic services from providers
-  dynamicServices.forEach((cached) => {
-    const idStr = String(cached.serviceId || cached.service);
-    if (!serviceMap.has(idStr)) {
-      const sName = lang === "ar" ? (cached.nameAr || cached.name) : (cached.nameEn || cached.name);
-      const unitPrice = cached.pricePerUnitRubFormatted || (Number.isFinite(cached.pricePerUnitRub) ? Number(cached.pricePerUnitRub).toFixed(4) : "0.01");
-      serviceMap.set(idStr, {
-        id: idStr,
-        name: sName,
-        price: unitPrice,
-        cached,
-      });
-    }
-  });
-
-  const availableServices = Array.from(serviceMap.values());
-
-  if (!availableServices.length) {
-    const emptyText = lang === "ar"
-      ? "لا توجد خدمات مضافة لهذه الفئة حالياً.\nيمكنك الضغط على زر التحديث في لوحة التحكم لجلب الخدمات من المزود."
-      : "No services are configured for this category yet.\nYou can add them later.";
-    return sendOrEditMessage(
-      bot,
-      chatId,
-      emptyText,
-      {
-        inline_keyboard: [
-          [{ text: lang === "ar" ? "• ✖ رجوع •" : "• ✖ Back •", callback_data: `service_menu:social_boost:platform:${platformKey}` }],
-          [{ text: lang === "ar" ? "• 🏠 الصفحة الرئيسية •" : "• 🏠 Main Page •", callback_data: "menu:main" }],
-        ],
-      },
-      options.messageId,
-      "sendSocialBoostServicesMenu.empty"
-    );
-  }
-
-  // Pagination support (6 services per page)
-  const PAGE_SIZE = 6;
-  const currentPage = Math.max(1, Number(options.page || 1));
-  const totalPages = Math.ceil(availableServices.length / PAGE_SIZE) || 1;
-  const pageServices = availableServices.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-
-  const serviceButtons = pageServices.map((service) => {
-    let cleanName = String(service.name || "").trim();
-    if (lang === "ar") {
-      // Strip any lingering English letters (a-z, A-Z) to guarantee 100% Arabic UI
-      cleanName = cleanName
-        .replace(/[a-zA-Z]/g, "")
-        .replace(/[\[\]\(\)\{\}\_\-\|\:\,\/\\]+/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (!cleanName || cleanName.length < 2) {
-        cleanName = "خدمة رشق ممتازة";
-      }
-    }
-    return {
-      text: lang === "ar"
-        ? `🟢 ${cleanName}\n💰 ( ${service.price} ₽ لكل 1 )`
-        : `🟢 ${cleanName} (${service.price} ₽)`,
-      callback_data: `service_menu:social_boost:service:${platformKey}:${categoryKey}:${service.id}`,
-    };
-  });
-
-  const pagination = totalPages > 1 ? { currentPage, totalPages } : null;
-
-  return sendOrEditMessage(
-    bot,
-    chatId,
-    buildSocialBoostServicesText(lang, platform, category),
-    getSocialBoostServicesKeyboard(serviceButtons, platformKey, categoryKey, lang, pagination),
-    options.messageId,
-    "sendSocialBoostServicesMenu"
-  );
-}
-
-async function sendSocialBoostServiceDetails(bot, chatId, user, platformKey, categoryKey, serviceId, options = {}) {
-  const lang = getUserLang(user);
-  let serviceInfo = getServiceInfo(serviceId);
-  const cached = getCachedSmmServiceById(serviceId);
-
-  if (!cached) {
-    return sendOrEditMessage(bot, chatId, t(lang, "smm_service_not_found"), { inline_keyboard: [[{ text: t(lang, "socialBoost_btn_back"), callback_data: `service_menu:social_boost:category:${platformKey}:${categoryKey}` }]] }, options.messageId, "sendSocialBoostServiceDetails.error");
-  }
-
-  if (!serviceInfo) {
-    const platform = getPlatform(platformKey) || { key: platformKey, label_ar: cached.platformLabelAr || platformKey, label_en: cached.platformLabelEn || platformKey };
-    const category = getCategory(platformKey, categoryKey) || { key: categoryKey, label_ar: cached.categoryLabelAr || categoryKey, label_en: cached.categoryLabelEn || categoryKey };
-    serviceInfo = {
-      platform,
-      category,
-      service: {
-        id: String(serviceId),
-        name_ar: cached.nameAr || cached.name,
-        name_en: cached.nameEn || cached.name,
-      },
-    };
-  }
-
-  const serviceName = getSocialBoostServiceName(lang, serviceInfo, cached);
-  const pricePer1000 = cached.pricePer1000RubFormatted
-    || (Number.isFinite(cached.pricePer1000Rub) ? Number(cached.pricePer1000Rub).toFixed(4) : getSocialBoostFallback(lang, "socialBoost_unknown"));
-  const unitPriceValue = Number(cached?.pricePerUnitRub || 0);
-  const pricePerOne = Number.isFinite(unitPriceValue) && unitPriceValue > 0
-    ? `${unitPriceValue.toFixed(4)} ₽`
-    : "0.0000 ₽";
-  const qualityLabel = getSocialBoostQuality(lang, cached);
-  const minValue = Number(cached?.min || 0) || 0;
-  const detailRows = [
-    { label: lang === "ar" ? "💰 - السعر / 1k :" : "💰 - Price / 1k :", value: `${pricePer1000}` },
-    { label: lang === "ar" ? "🚀 - السرعة :" : "🚀 - Speed :", value: getSocialBoostMetricValue(lang, cached.speed) },
-    { label: lang === "ar" ? "🏁 - التعبئة :" : "🏁 - Refill :", value: getSocialBoostRefill(lang, cached) },
-    { label: lang === "ar" ? "🛡 - الجودة :" : "🛡 - Quality :", value: getSocialBoostQuality(lang, cached) },
-    { label: lang === "ar" ? "🌀 - النزول :" : "🌀 - Drop :", value: getSocialBoostMetricValue(lang, cached.dropRate, "socialBoost_drop_default") },
-    { label: lang === "ar" ? "📍 - الحد الأدنى :" : "📍 - Min :", value: getSocialBoostMetricValue(lang, cached.min) },
-    { label: lang === "ar" ? "🟢 - الحد الأقصى :" : "🟢 - Max :", value: getSocialBoostMetricValue(lang, cached.max) },
-    { label: lang === "ar" ? "⏰ - الوقت :" : "⏰ - Time :", value: getSocialBoostMetricValue(lang, cached.startTime) },
-  ];
-
-  setUserState(user.userId, "SMM_AWAIT_LINK", { platformKey, categoryKey, serviceId: String(serviceId) });
-
-  return sendOrEditMessage(
-    bot,
-    chatId,
-    buildSocialBoostDetailText(lang, {
-      serviceName,
-      quality: qualityLabel,
-      pricePerOne,
-      min: minValue,
-    }),
-    getSocialBoostServiceDetailsKeyboard(detailRows, `service_menu:social_boost:category:${platformKey}:${categoryKey}`, lang),
-    options.messageId,
-    "sendSocialBoostServiceDetails"
-  );
-}
-
-function isValidBoostLink(value) {
-  const text = String(value || "").trim();
-  if (!text || text.length < 2) return false;
-  return /^https?:\/\/\S+$/i.test(text) || /^@?[\w.-]{3,}$/i.test(text) || /^(t\.me|instagram\.com|tiktok\.com|youtube\.com|facebook\.com|x\.com|twitter\.com)\/\S+$/i.test(text);
-}
-
-function buildAwaitQuantityText(lang, payload) {
-  if (lang === "ar") {
-    return [
-      `الحساب: ${payload.link}`,
-      "",
-      `🪴 يرجى إرسال عدد الأعضاء، تذكر أقل عدد للطلب ${payload.min} وأقصى عدد للطلب ${payload.max}`,
-      "",
-      `👤 سعر العضو الواحد: ${payload.unitPrice} 🪙`,
-      "",
-      `🏆 يمكنك رشق ${payload.max} 👥`,
-    ].join("\n");
-  }
-
-  return [
-    `Account: ${payload.link}`,
-    "",
-    `🪴 Send quantity. Min ${payload.min}, max ${payload.max}`,
-    "",
-    `👤 Unit price: ${payload.unitPrice} 🪙`,
-    "",
-    `🏆 Max available: ${payload.max} 👥`,
-  ].join("\n");
-}
-
-function buildExecutionText(lang, payload) {
-  if (lang === "ar") {
-    return [
-      "📋 ملخص العملية: 👇",
-      "",
-      `🕵🏻 النوع: ${payload.serviceName}`,
-      `🪴 الحساب: ${payload.link}`,
-      `📗 العدد المطلوب: [${payload.quantity}] ✅`,
-      `🗼 الضمان: ${payload.refill}`,
-      `💰 السعر: ${payload.total} 🪙`,
-      `💳 رصيدك الآن: ${payload.currentBalance}`,
-      `🏆 رصيدك بعد الخصم: ${payload.afterBalance}`,
-      "",
-      payload.statusLine,
-    ].join("\n");
-  }
-
-  return [
-    "📋 Order summary: 👇",
-    "",
-    `🕵🏻 Type: ${payload.serviceName}`,
-    `🪴 Account: ${payload.link}`,
-    `📗 Quantity: [${payload.quantity}] ✅`,
-    `🗼 Refill: ${payload.refill}`,
-    `💰 Price: ${payload.total} 🪙`,
-    `💳 Current balance: ${payload.currentBalance}`,
-    `🏆 Balance after charge: ${payload.afterBalance}`,
-    "",
-    payload.statusLine,
-  ].join("\n");
-}
-
-async function handleSocialBoostTextInput(bot, msg, appStore) {
-  try {
-    const state = getUserState(msg.from.id);
-    if (!state || !String(state.name || "").startsWith("SMM_AWAIT_")) {
-      return false;
-    }
-
-    const user = appStore.getOrCreateUser(msg.from);
-    const lang = getUserLang(user);
-    const text = String(msg.text || "").trim();
-
-    if (text.toLowerCase() === "cancel") {
-      clearUserState(user.userId);
-      await safeTelegramCall("handleSocialBoostTextInput.cancel", () =>
-        bot.sendMessage(msg.chat.id, lang === "ar" ? "تم إلغاء العملية." : "Operation canceled.")
-      );
-      await sendSocialBoostMenu(bot, msg.chat.id, user);
-      return true;
-    }
-
-    if (state.name === "SMM_AWAIT_LINK") {
-      if (!isValidBoostLink(text)) {
-        await safeTelegramCall("handleSocialBoostTextInput.invalidLink", () =>
-          bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ الرابط غير صالح، أرسل رابطًا عامًا صحيحًا." : "❌ Invalid link. Send a valid public link.")
-        );
-        return true;
-      }
-
-      const cached = getCachedSmmServiceById(state.serviceId);
-      const min = Number(cached?.min || 10) || 10;
-      const max = Number(cached?.max || 100000) || 100000;
-      const unitPriceNum = Number(cached?.pricePerUnitRub || 0);
-      const unitPrice = Number.isFinite(unitPriceNum) && unitPriceNum > 0 ? unitPriceNum.toFixed(4) : "0.0000";
-
-      setUserState(user.userId, "SMM_AWAIT_QUANTITY", {
-        platformKey: state.platformKey,
-        categoryKey: state.categoryKey,
-        serviceId: state.serviceId,
-        link: text,
-      });
-
-      await safeTelegramCall("handleSocialBoostTextInput.awaitQty", () =>
-        bot.sendMessage(msg.chat.id, buildAwaitQuantityText(lang, { link: text, min, max, unitPrice }), {
-          reply_markup: {
-            inline_keyboard: [
-              [{ text: lang === "ar" ? "- رجوع" : "- Back", callback_data: `service_menu:social_boost:category:${state.platformKey}:${state.categoryKey}` }],
-            ],
-          },
-        })
-      );
-      return true;
-    }
-
-    if (state.name === "SMM_AWAIT_QUANTITY") {
-      if (!/^\d+$/.test(text)) {
-        await safeTelegramCall("handleSocialBoostTextInput.invalidQtyType", () =>
-          bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ أرسل رقمًا صحيحًا فقط." : "❌ Send a valid number only.")
-        );
-        return true;
-      }
-
-      const quantity = Number(text);
-      const cached = getCachedSmmServiceById(state.serviceId);
-      if (!cached) {
-        clearUserState(user.userId);
-        await safeTelegramCall("handleSocialBoostTextInput.missingService", () =>
-          bot.sendMessage(msg.chat.id, lang === "ar" ? "الخدمة غير متاحة الآن." : "Service is unavailable now.")
-        );
-        return true;
-      }
-
-      let serviceInfo = getServiceInfo(state.serviceId);
-      if (!serviceInfo) {
-        serviceInfo = {
-          platform: { key: cached.platformKey || "other", label_ar: cached.platformLabelAr || "عام", label_en: cached.platformLabelEn || "General" },
-          category: { key: cached.categoryKey || "other", label_ar: cached.categoryLabelAr || "عام", label_en: cached.categoryLabelEn || "General" },
-          service: {
-            id: String(state.serviceId),
-            name_ar: cached.nameAr || cached.name,
-            name_en: cached.nameEn || cached.name,
-          },
-        };
-      }
-
-      const min = Number(cached.min || 1);
-      const max = Number(cached.max || 100000);
-      if (!Number.isFinite(quantity) || quantity < min || quantity > max) {
-        await safeTelegramCall("handleSocialBoostTextInput.outOfRange", () =>
-          bot.sendMessage(msg.chat.id, lang === "ar" ? `❌ العدد يجب أن يكون بين ${min} و ${max}.` : `❌ Quantity must be between ${min} and ${max}.`)
-        );
-        return true;
-      }
-
-      const unitPrice = Number(cached.pricePerUnitRub || 0);
-      const total = Number((unitPrice * quantity).toFixed(4));
-      const currentUser = appStore.findUserById(user.userId);
-      const currentBalance = Number(currentUser?.balance || 0);
-      const afterBalance = Number((currentBalance - total).toFixed(4));
-      const serviceName = getSocialBoostServiceName(lang, serviceInfo, cached);
-      const refill = getSocialBoostRefill(lang, cached);
-
-      if (currentBalance < total) {
-        await safeTelegramCall("handleSocialBoostTextInput.insufficient", () =>
-          bot.sendMessage(
-            msg.chat.id,
-            buildExecutionText(lang, {
-              serviceName,
-              link: state.link,
-              quantity,
-              refill,
-              total: formatRuble(total),
-              currentBalance: formatRuble(currentBalance),
-              afterBalance: formatRuble(afterBalance),
-              statusLine: lang === "ar" ? "❌ للأسف لا يوجد لديك رصيد كافي 🥺" : "❌ Insufficient balance",
-            }),
-            {
-              reply_markup: {
-                inline_keyboard: [[{ text: lang === "ar" ? "- الغاء" : "- Cancel", callback_data: "social_boost:cancel" }]],
-              },
-            }
-          )
-        );
-        return true;
-      }
-
 function explainSmmError(rawError, lang = "ar") {
   const err = String(rawError || "").toLowerCase();
   if (err.includes("not enough balance") || err.includes("insufficient balance") || err.includes("low balance")) {
@@ -785,6 +361,472 @@ function explainSmmError(rawError, lang = "ar") {
     : `❌ Provider failed to place order (${rawError || "Network error"}).`;
 }
 
+async function sendSocialBoostMenu(bot, chatId, user, options = {}) {
+  const lang = getUserLang(user);
+  const appStore = options.appStore || null;
+  const platforms = getSmmPlatformsCatalog(appStore, lang);
+
+  if (!platforms.length) {
+    const emptyText = lang === "ar"
+      ? [
+          "🚀 <b>قسم رشق التطبيقات ومنصات التواصل</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          "⚠️ لا توجد خدمات متاحة أو مزامنة حالياً.",
+          isAdminUser(user?.userId)
+            ? "💡 يمكنك مزامنة الخدمات من <b>SMMTigers</b> الآن أو إضافة خدمات يدوياً من لوحة الإدارة."
+            : "⏳ يجري تحديث وتنسيق خدمات الرشق، يرجى المحاولة بعد قليل.",
+        ].join("\n")
+      : "🚀 <b>Social Boost (SMM)</b>\n\nServices are being updated. Please check back shortly.";
+
+    const keyboard = { inline_keyboard: [] };
+    if (isAdminUser(user?.userId)) {
+      keyboard.inline_keyboard.push([
+        { text: "🔄 مزامنة SMMTigers الآن", callback_data: "admin:smm_sync_now", style: "success" },
+        { text: "✍️ إضافة خدمة يدوياً", callback_data: "admin:smm_manual_add" },
+      ]);
+      keyboard.inline_keyboard.push([
+        { text: "⚙️ إدارة الرشق", callback_data: "admin:hub:smm" },
+      ]);
+    }
+    keyboard.inline_keyboard.push([{ text: lang === "ar" ? "🔙 القائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" }]);
+    return sendOrEditMessage(bot, chatId, emptyText, keyboard, options.messageId, "sendSocialBoostMenu.empty");
+  }
+
+  return sendOrEditMessage(
+    bot,
+    chatId,
+    buildVaultxServiceCard(lang, "social_boost"),
+    getSocialBoostPlatformsKeyboard(platforms, lang),
+    options.messageId,
+    "sendSocialBoostMenu"
+  );
+}
+
+async function sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, options = {}) {
+  const lang = getUserLang(user);
+  const appStore = options.appStore || null;
+  const platDef = getPlatformDef(platformKey);
+  const categories = getSmmCategoriesForPlatform(appStore, platformKey, lang);
+  const totalInPlat = categories.reduce((sum, c) => sum + Number(c.count || 0), 0);
+
+  if (!categories.length) {
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      lang === "ar"
+        ? `${platDef.icon} <b>${escapeHtml(platDef.label_ar)}</b>\n\n⚠️ لا توجد خدمات نشطة لهذه المنصة حالياً.`
+        : `${platDef.icon} <b>${escapeHtml(platDef.label_en)}</b>\n\nNo active services right now.`,
+      {
+        inline_keyboard: [
+          [{ text: lang === "ar" ? "🔙 رجوع للمنصات" : "🔙 Back to Platforms", callback_data: "service:social_boost" }],
+        ],
+      },
+      options.messageId,
+      "sendSocialBoostCategoriesMenu.empty"
+    );
+  }
+
+  const withAll = [...categories];
+  if (categories.length > 1) {
+    withAll.push({
+      key: "all",
+      icon: "🚀",
+      label_ar: "جميع الخدمات",
+      label_en: "All Services",
+      name: lang === "ar" ? "جميع الخدمات" : "All Services",
+      count: totalInPlat,
+    });
+  }
+
+  const updatedPlatform = {
+    key: platDef.key,
+    icon: platDef.icon,
+    label_ar: platDef.label_ar,
+    label_en: platDef.label_en,
+    categories: withAll,
+  };
+
+  const header = lang === "ar"
+    ? [
+        `${platDef.icon} <b>تبويبات رشق ${escapeHtml(platDef.label_ar)}</b>`,
+        "━━━━━━━━━━━━━━━━━━━",
+        `📦 إجمالي الخدمات المتوفرة: <code>${totalInPlat}</code> خدمة`,
+        "💡 اختر الفئة المطلوبة لعرض السيرفرات والأسعار:",
+      ].join("\n")
+    : `${platDef.icon} <b>${escapeHtml(platDef.label_en)} Categories</b>\n━━━━━━━━━━━━━━━━━━━\n📦 Total Services: <code>${totalInPlat}</code>\n💡 Select a category tab:`;
+
+  return sendOrEditMessage(
+    bot,
+    chatId,
+    header,
+    getSocialBoostCategoriesKeyboard(updatedPlatform, lang),
+    options.messageId,
+    "sendSocialBoostCategoriesMenu"
+  );
+}
+
+async function sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, options = {}) {
+  const lang = getUserLang(user);
+  const appStore = options.appStore || null;
+  const platDef = getPlatformDef(platformKey);
+  const catDef = categoryKey === "all"
+    ? { key: "all", icon: "🚀", label_ar: "جميع الخدمات", label_en: "All Services" }
+    : getCategoryDef(categoryKey);
+
+  const availableServices = categoryKey === "all"
+    ? getCachedSmmServices(appStore)
+        .filter((s) => s.platformKey === platformKey)
+        .sort((a, b) => {
+          if (Boolean(a.isManual) !== Boolean(b.isManual)) return a.isManual ? -1 : 1;
+          return Number(a.pricePer1000Rub || 0) - Number(b.pricePer1000Rub || 0);
+        })
+    : getCachedSmmServicesByCategory(platformKey, categoryKey, appStore);
+
+  if (!availableServices.length) {
+    const emptyText = lang === "ar"
+      ? "⚠️ لا توجد خدمات مضافة لهذه الفئة حالياً."
+      : "No services are configured for this category yet.";
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      emptyText,
+      {
+        inline_keyboard: [
+          [{ text: lang === "ar" ? "🔙 رجوع للفئات" : "🔙 Back", callback_data: `sb:p:${platformKey}` }],
+          [{ text: lang === "ar" ? "🏠 الرئيسية" : "🏠 Main", callback_data: "menu:main" }],
+        ],
+      },
+      options.messageId,
+      "sendSocialBoostServicesMenu.empty"
+    );
+  }
+
+  const PAGE_SIZE = 8;
+  const currentPage = Math.max(1, Number(options.page || 1));
+  const totalPages = Math.ceil(availableServices.length / PAGE_SIZE) || 1;
+  const safePage = Math.min(currentPage, totalPages);
+  const pageServices = availableServices.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  const serviceButtons = pageServices.map((s) => {
+    const rawLabel = lang === "ar" ? (s.nameAr || s.name) : (s.nameEn || s.name);
+    const shortTitle = String(rawLabel || "خدمة رشق").replace(/\s+/g, " ").trim().slice(0, 36);
+    const badge = s.isManual ? "⭐" : "🔹";
+    const refillTag = s.refill ? " ♻️" : "";
+    const priceTag = `${s.pricePer1000RubFormatted}₽/1k`;
+    return {
+      text: `${badge} ${shortTitle}${refillTag} • ${priceTag}`,
+      callback_data: `sb:s:${s.serviceId}`,
+    };
+  });
+
+  const header = lang === "ar"
+    ? [
+        `${platDef.icon} <b>${escapeHtml(platDef.label_ar)} — ${catDef.icon} ${escapeHtml(catDef.label_ar)}</b>`,
+        "━━━━━━━━━━━━━━━━━━━",
+        `📊 عدد السيرفرات: <code>${availableServices.length}</code> | صفحة <code>${safePage}/${totalPages}</code>`,
+        "💡 السعر الظاهر لكل <b>1,000</b> (♻️ = ضمان تعويض | ⭐ = خدمة خاصة).",
+      ].join("\n")
+    : `${platDef.icon} <b>${escapeHtml(platDef.label_en)} — ${escapeHtml(catDef.label_en)}</b>\n━━━━━━━━━━━━━━━━━━━\n📊 Services: <code>${availableServices.length}</code> | Page <code>${safePage}/${totalPages}</code>\n💡 Price shown per <b>1,000</b> (♻️ = Refill).`;
+
+  const pagination = totalPages > 1 ? { currentPage: safePage, totalPages } : null;
+
+  return sendOrEditMessage(
+    bot,
+    chatId,
+    header,
+    getSocialBoostServicesKeyboard(serviceButtons, platformKey, categoryKey, lang, pagination),
+    options.messageId,
+    "sendSocialBoostServicesMenu"
+  );
+}
+
+async function sendSocialBoostServiceDetails(bot, chatId, user, platformKey, categoryKey, serviceId, options = {}) {
+  const lang = getUserLang(user);
+  const appStore = options.appStore || null;
+  const cached = getCachedSmmServiceById(serviceId, appStore);
+
+  if (!cached) {
+    const fallbackBack = platformKey ? `sb:p:${platformKey}` : "service:social_boost";
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      lang === "ar" ? "⚠️ هذه الخدمة لم تعد متاحة حالياً." : "Service is unavailable right now.",
+      { inline_keyboard: [[{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: fallbackBack }]] },
+      options.messageId,
+      "sendSocialBoostServiceDetails.error"
+    );
+  }
+
+  const resolvedPlatformKey = platformKey || cached.platformKey || "telegram";
+  const resolvedCategoryKey = categoryKey || cached.categoryKey || "members";
+  const serviceName = lang === "ar" ? (cached.nameAr || cached.name) : (cached.nameEn || cached.name);
+  const pricePer1000Rub = Number(cached.pricePer1000Rub || 0).toFixed(2);
+  const sellUsdPer1000 = Number(cached.sellUsdPer1000 || 0).toFixed(2);
+  const pricePerUnit = Number(cached.pricePerUnitRub || 0).toFixed(5);
+  const refillText = getSocialBoostRefill(lang, cached);
+  const qualityText = getSocialBoostQuality(lang, cached);
+
+  setUserState(user.userId, "SMM_AWAIT_LINK", {
+    platformKey: resolvedPlatformKey,
+    categoryKey: resolvedCategoryKey,
+    serviceId: String(cached.serviceId),
+  });
+
+  const text = lang === "ar"
+    ? [
+        `${cached.platformIcon || "🚀"} <b>${escapeHtml(serviceName)}</b>`,
+        "━━━━━━━━━━━━━━━━━━━",
+        `🆔 <b>رقم الخدمة:</b> <code>#${escapeHtml(cached.serviceId)}</code>${cached.isManual ? " (⭐ خدمة مخصصة)" : ""}`,
+        `📂 <b>التبويب:</b> ${escapeHtml(cached.platformLabelAr)} ⬅️ ${escapeHtml(cached.categoryLabelAr)}`,
+        `💰 <b>السعر لكل 1,000:</b> <code>${pricePer1000Rub} ₽</code> (≈ <code>$${sellUsdPer1000}</code>)`,
+        `💵 <b>سعر الوحدة (1):</b> <code>${pricePerUnit} ₽</code>`,
+        `📏 <b>الحد الأدنى / الأقصى:</b> <code>${cached.min}</code> - <code>${cached.max}</code>`,
+        `♻️ <b>التعويض (Refill):</b> ${escapeHtml(refillText)} | 🛡 <b>الجودة:</b> ${escapeHtml(qualityText)}`,
+        ...(cached.description ? [`📝 <b>ملاحظات:</b> ${escapeHtml(cached.description.slice(0, 180))}`] : []),
+        "━━━━━━━━━━━━━━━━━━━",
+        "⬇️ <b>أرسل الآن رابط الحساب أو القناة أو المنشور (تأكد أنه عام Public):</b>",
+        "<i>أو أرسل Cancel للإلغاء</i>",
+      ].join("\n")
+    : [
+        `${cached.platformIcon || "🚀"} <b>${escapeHtml(serviceName)}</b>`,
+        "━━━━━━━━━━━━━━━━━━━",
+        `🆔 <b>Service ID:</b> <code>#${escapeHtml(cached.serviceId)}</code>`,
+        `💰 <b>Price / 1,000:</b> <code>${pricePer1000Rub} ₽</code> (≈ <code>$${sellUsdPer1000}</code>)`,
+        `📏 <b>Min / Max:</b> <code>${cached.min}</code> - <code>${cached.max}</code>`,
+        `♻️ <b>Refill:</b> ${escapeHtml(refillText)}`,
+        "━━━━━━━━━━━━━━━━━━━",
+        "⬇️ <b>Send your public account / post link now:</b>",
+      ].join("\n");
+
+  return sendOrEditMessage(
+    bot,
+    chatId,
+    text,
+    getSocialBoostServiceDetailsKeyboard([], `sb:c:${resolvedPlatformKey}:${resolvedCategoryKey}`, lang),
+    options.messageId,
+    "sendSocialBoostServiceDetails"
+  );
+}
+
+async function sendSocialBoostSearchResults(bot, chatId, user, queryText, options = {}) {
+  const lang = getUserLang(user);
+  const appStore = options.appStore || null;
+  const results = searchSmmServices(queryText, appStore, 12);
+
+  if (!results.length) {
+    return safeTelegramCall("sendSocialBoostSearchResults.empty", () =>
+      bot.sendMessage(
+        chatId,
+        lang === "ar"
+          ? `🔍 لم يتم العثور على خدمات مطابقة لـ <b>${escapeHtml(queryText)}</b>.\nأرسل كلمة أخرى (مثل: <code>تيليجرام أعضاء</code> أو <code>لايكات</code> أو رقم الخدمة):`
+          : `🔍 No services matched <b>${escapeHtml(queryText)}</b>. Try another keyword:`,
+        {
+          parse_mode: "HTML",
+          reply_markup: {
+            inline_keyboard: [[{ text: lang === "ar" ? "🔙 رجوع للمنصات" : "🔙 Back", callback_data: "service:social_boost" }]],
+          },
+        }
+      )
+    );
+  }
+
+  clearUserState(user.userId);
+  const rows = results.map((s) => ([{
+    text: `${s.platformIcon || "🔹"} ${(lang === "ar" ? s.nameAr : s.nameEn).slice(0, 34)} • ${s.pricePer1000RubFormatted}₽/1k`,
+    callback_data: `sb:s:${s.serviceId}`,
+  }]));
+  rows.push([
+    { text: lang === "ar" ? "🔍 بحث جديد" : "🔍 New Search", callback_data: "sb:search" },
+    { text: lang === "ar" ? "🔙 المنصات" : "🔙 Platforms", callback_data: "service:social_boost" },
+  ]);
+
+  return safeTelegramCall("sendSocialBoostSearchResults.list", () =>
+    bot.sendMessage(
+      chatId,
+      lang === "ar"
+        ? `🔍 <b>نتائج البحث عن:</b> <code>${escapeHtml(queryText)}</code> (${results.length})`
+        : `🔍 <b>Search results for:</b> <code>${escapeHtml(queryText)}</code> (${results.length})`,
+      { parse_mode: "HTML", reply_markup: { inline_keyboard: rows } }
+    )
+  );
+}
+
+function isValidBoostLink(value) {
+  const text = String(value || "").trim();
+  if (!text || text.length < 2) return false;
+  return /^https?:\/\/\S+$/i.test(text) || /^@?[\w.-]{3,}$/i.test(text) || /^(t\.me|instagram\.com|tiktok\.com|youtube\.com|facebook\.com|x\.com|twitter\.com)\/\S+$/i.test(text);
+}
+
+function buildAwaitQuantityText(lang, payload) {
+  if (lang === "ar") {
+    return [
+      `🔗 <b>الرابط:</b> <code>${escapeHtml(payload.link)}</code>`,
+      "",
+      `🪴 يرجى إرسال الكمية المطلوبة (أقل عدد: <code>${payload.min}</code> | أقصى عدد: <code>${payload.max}</code>)`,
+      `💰 السعر لكل 1,000: <code>${payload.pricePer1000} ₽</code>`,
+      `💵 سعر الوحدة: <code>${payload.unitPrice} ₽</code>`,
+    ].join("\n");
+  }
+
+  return [
+    `🔗 <b>Link:</b> <code>${escapeHtml(payload.link)}</code>`,
+    "",
+    `🪴 Send quantity (Min <code>${payload.min}</code> | Max <code>${payload.max}</code>)`,
+    `💰 Price / 1,000: <code>${payload.pricePer1000} ₽</code>`,
+  ].join("\n");
+}
+
+function buildExecutionText(lang, payload) {
+  if (lang === "ar") {
+    return [
+      "📋 <b>ملخص عملية الرشق:</b>",
+      "━━━━━━━━━━━━━━━━━━━",
+      `🕵🏻 <b>الخدمة:</b> ${escapeHtml(payload.serviceName)}`,
+      `🔗 <b>الرابط:</b> <code>${escapeHtml(payload.link)}</code>`,
+      `📗 <b>الكمية:</b> <code>${payload.quantity}</code>`,
+      `♻️ <b>الضمان:</b> ${escapeHtml(payload.refill)}`,
+      `💰 <b>التكلفة:</b> <code>${payload.total} ₽</code>`,
+      `💳 <b>رصيدك قبل:</b> <code>${payload.currentBalance} ₽</code>`,
+      `🏆 <b>رصيدك بعد:</b> <code>${payload.afterBalance} ₽</code>`,
+      "",
+      payload.statusLine,
+    ].join("\n");
+  }
+
+  return [
+    "📋 <b>Order summary:</b>",
+    "━━━━━━━━━━━━━━━━━━━",
+    `🕵🏻 <b>Service:</b> ${escapeHtml(payload.serviceName)}`,
+    `🔗 <b>Link:</b> <code>${escapeHtml(payload.link)}</code>`,
+    `📗 <b>Quantity:</b> <code>${payload.quantity}</code>`,
+    `♻️ <b>Refill:</b> ${escapeHtml(payload.refill)}`,
+    `💰 <b>Total:</b> <code>${payload.total} ₽</code>`,
+    `💳 <b>Before:</b> <code>${payload.currentBalance} ₽</code>`,
+    `🏆 <b>After:</b> <code>${payload.afterBalance} ₽</code>`,
+    "",
+    payload.statusLine,
+  ].join("\n");
+}
+
+async function handleSocialBoostTextInput(bot, msg, appStore) {
+  try {
+    const state = getUserState(msg.from.id);
+    if (!state || !String(state.name || "").startsWith("SMM_AWAIT_")) {
+      return false;
+    }
+
+    const user = appStore.getOrCreateUser(msg.from);
+    const lang = getUserLang(user);
+    const text = String(msg.text || "").trim();
+
+    if (text.toLowerCase() === "cancel") {
+      clearUserState(user.userId);
+      await safeTelegramCall("handleSocialBoostTextInput.cancel", () =>
+        bot.sendMessage(msg.chat.id, lang === "ar" ? "تم إلغاء العملية." : "Operation canceled.")
+      );
+      await sendSocialBoostMenu(bot, msg.chat.id, user, { appStore });
+      return true;
+    }
+
+    if (state.name === "SMM_AWAIT_SEARCH") {
+      await sendSocialBoostSearchResults(bot, msg.chat.id, user, text, { appStore });
+      return true;
+    }
+
+    if (state.name === "SMM_AWAIT_LINK") {
+      if (!isValidBoostLink(text)) {
+        await safeTelegramCall("handleSocialBoostTextInput.invalidLink", () =>
+          bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ الرابط غير صالح، أرسل رابطًا عامًا صحيحًا." : "❌ Invalid link. Send a valid public link.")
+        );
+        return true;
+      }
+
+      const cached = getCachedSmmServiceById(state.serviceId, appStore);
+      const min = Number(cached?.min || 10) || 10;
+      const max = Number(cached?.max || 100000) || 100000;
+      const unitPriceNum = Number(cached?.pricePerUnitRub || 0);
+      const unitPrice = Number.isFinite(unitPriceNum) && unitPriceNum > 0 ? unitPriceNum.toFixed(5) : "0.00000";
+      const pricePer1000 = Number(cached?.pricePer1000Rub || 0).toFixed(2);
+
+      setUserState(user.userId, "SMM_AWAIT_QUANTITY", {
+        platformKey: state.platformKey,
+        categoryKey: state.categoryKey,
+        serviceId: state.serviceId,
+        link: text,
+      });
+
+      await safeTelegramCall("handleSocialBoostTextInput.awaitQty", () =>
+        bot.sendMessage(msg.chat.id, buildAwaitQuantityText(lang, { link: text, min, max, unitPrice, pricePer1000 }), {
+          parse_mode: "HTML",
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: `sb:c:${state.platformKey}:${state.categoryKey}` }],
+            ],
+          },
+        })
+      );
+      return true;
+    }
+
+    if (state.name === "SMM_AWAIT_QUANTITY") {
+      if (!/^\d+$/.test(text)) {
+        await safeTelegramCall("handleSocialBoostTextInput.invalidQtyType", () =>
+          bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ أرسل رقمًا صحيحًا فقط." : "❌ Send a valid integer only.")
+        );
+        return true;
+      }
+
+      const quantity = Number(text);
+      const cached = getCachedSmmServiceById(state.serviceId, appStore);
+      if (!cached) {
+        clearUserState(user.userId);
+        await safeTelegramCall("handleSocialBoostTextInput.missingService", () =>
+          bot.sendMessage(msg.chat.id, lang === "ar" ? "الخدمة غير متاحة الآن." : "Service is unavailable now.")
+        );
+        return true;
+      }
+
+      const min = Number(cached.min || 1);
+      const max = Number(cached.max || 100000);
+      if (!Number.isFinite(quantity) || quantity < min || quantity > max) {
+        await safeTelegramCall("handleSocialBoostTextInput.outOfRange", () =>
+          bot.sendMessage(msg.chat.id, lang === "ar" ? `❌ العدد يجب أن يكون بين ${min} و ${max}.` : `❌ Quantity must be between ${min} and ${max}.`)
+        );
+        return true;
+      }
+
+      const total = Math.max(0.01, Number(((Number(cached.pricePer1000Rub || 0) / 1000) * quantity).toFixed(2)));
+      const currentUser = appStore.findUserById(user.userId);
+      const currentBalance = Number(currentUser?.balance || 0);
+      const afterBalance = Number((currentBalance - total).toFixed(2));
+      const serviceName = lang === "ar" ? (cached.nameAr || cached.name) : (cached.nameEn || cached.name);
+      const refill = getSocialBoostRefill(lang, cached);
+
+      if (currentBalance < total) {
+        await safeTelegramCall("handleSocialBoostTextInput.insufficient", () =>
+          bot.sendMessage(
+            msg.chat.id,
+            buildExecutionText(lang, {
+              serviceName,
+              link: state.link,
+              quantity,
+              refill,
+              total: formatRuble(total),
+              currentBalance: formatRuble(currentBalance),
+              afterBalance: formatRuble(afterBalance),
+              statusLine: lang === "ar" ? "❌ للأسف لا يوجد لديك رصيد كافٍ 🥺" : "❌ Insufficient balance",
+            }),
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [[{ text: lang === "ar" ? "🔙 إلغاء" : "🔙 Cancel", callback_data: "social_boost:cancel" }]],
+              },
+            }
+          )
+        );
+        return true;
+      }
+
       const order = await createSmmOrder({
         serviceId: state.serviceId,
         link: state.link,
@@ -808,8 +850,9 @@ function explainSmmError(rawError, lang = "ar") {
               statusLine: errorReasonText,
             }),
             {
+              parse_mode: "HTML",
               reply_markup: {
-                inline_keyboard: [[{ text: lang === "ar" ? "- الغاء" : "- Cancel", callback_data: "social_boost:cancel" }]],
+                inline_keyboard: [[{ text: lang === "ar" ? "🔙 إلغاء" : "🔙 Cancel", callback_data: "social_boost:cancel" }]],
               },
             }
           )
@@ -820,31 +863,76 @@ function explainSmmError(rawError, lang = "ar") {
       appStore.deductBalance(user.userId, total);
       appStore.incrementTransactions(user.userId);
       const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : null;
-      const smmMargin = Math.max(0, Number(smmCfg?.profitMarginPercent ?? 30));
-      const profitRub = smmMargin > 0
-        ? Math.max(0, Number((total - total / (1 + smmMargin / 100)).toFixed(2)))
-        : 0;
-      const rubPerUsd = Math.max(1, Number(process.env.RUB_PER_USD || 85));
-      const supplierCostUsd = Number(((total - profitRub) / rubPerUsd).toFixed(4));
-      appStore.addProfit(profitRub);
-      appStore.addTransaction({
+      const rubPerUsd = Math.max(1, Number(cached.rubPerUsd || smmCfg?.exchangeRateRubPerUsd || process.env.RUB_PER_USD || 85));
+      const supplierCostUsd = Number((((Number(cached.costUsdPer1000 || 0) / 1000) * quantity)).toFixed(4));
+      const supplierCostRub = Number((supplierCostUsd * rubPerUsd).toFixed(2));
+      const profitRub = cached.isManual && cached.executionMode === "manual" && supplierCostUsd === 0
+        ? total
+        : Math.max(0, Number((total - supplierCostRub).toFixed(2)));
+      if (profitRub > 0) {
+        appStore.addProfit(profitRub);
+      }
+
+      const tx = appStore.addTransaction({
         type: "social_boost_order",
         userId: user.userId,
         serviceKey: "social_boost",
-        providerKey: String(order.providerId || "storm_smm"),
+        providerKey: String(order.providerId || "smm"),
+        providerName: String(order.providerName || cached.providerName || "SMMTigers"),
         platformKey: state.platformKey,
         categoryKey: state.categoryKey,
         serviceId: String(state.serviceId),
+        serviceName: String(serviceName),
         link: state.link,
         quantity,
         amount: total,
         profitRub,
         supplierCostUsd,
         providerOrderId: String(order.orderId || ""),
+        status: order.manual ? "pending" : "completed",
       });
 
       const updated = appStore.findUserById(user.userId);
       clearUserState(user.userId);
+
+      // Notify owner when manual service order is placed
+      if (order.manual && ADMIN_ID && tx?.id) {
+        safeTelegramCall("handleSocialBoostTextInput.notifyAdminManual", () =>
+          bot.sendMessage(
+            ADMIN_ID,
+            [
+              "🔔 <b>طلب رشق يدوي جديد بانتظار التنفيذ!</b>",
+              "━━━━━━━━━━━━━━━━━━━",
+              `👤 <b>العميل:</b> <code>${user.userId}</code> (${escapeHtml(user.firstName || user.username || "")})`,
+              `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(order.orderId)}</code>`,
+              `🕵🏻 <b>الخدمة:</b> ${escapeHtml(serviceName)}`,
+              `🔗 <b>الرابط:</b> <code>${escapeHtml(state.link)}</code>`,
+              `📗 <b>الكمية:</b> <code>${quantity}</code> | 💰 <b>المبلغ:</b> <code>${formatRuble(total)} ₽</code>`,
+            ].join("\n"),
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [
+                  [
+                    { text: "✅ تم التنفيذ للعميل", callback_data: `admin:smm_ord_done:${tx.id}`, style: "success" },
+                    { text: "❌ إلغاء واسترداد المبلغ", callback_data: `admin:smm_ord_refund:${tx.id}`, style: "danger" },
+                  ],
+                ],
+              },
+            }
+          )
+        ).catch(() => {});
+      }
+
+      const receiptButtons = [];
+      if (!order.manual && tx?.id) {
+        const trackRow = [{ text: lang === "ar" ? "🔄 تحديث حالة الطلب" : "🔄 Check Status", callback_data: `sb:st:${tx.id}` }];
+        if (cached.refill) {
+          trackRow.push({ text: lang === "ar" ? "♻️ طلب تعويض" : "♻️ Refill", callback_data: `sb:rf:${tx.id}` });
+        }
+        receiptButtons.push(trackRow);
+      }
+      receiptButtons.push([{ text: lang === "ar" ? "🏠 الصفحة الرئيسية" : "🏠 Main Page", callback_data: "menu:main" }]);
 
       await safeTelegramCall("handleSocialBoostTextInput.success", () =>
         bot.sendMessage(
@@ -857,14 +945,17 @@ function explainSmmError(rawError, lang = "ar") {
             total: formatRuble(total),
             currentBalance: formatRuble(currentBalance),
             afterBalance: formatRuble(updated?.balance || 0),
-            statusLine: lang === "ar"
-              ? `✅ تم تنفيذ العملية بنجاح | رقم الطلب: ${order.orderId}`
-              : `✅ Order placed successfully | ID: ${order.orderId}`,
+            statusLine: order.manual
+              ? (lang === "ar"
+                  ? `⏳ تم استلام الطلب وسيُنفذ يدوياً قريباً | رقم الطلب: <code>${escapeHtml(order.orderId)}</code>`
+                  : `⏳ Manual order received | ID: <code>${escapeHtml(order.orderId)}</code>`)
+              : (lang === "ar"
+                  ? `✅ تم إرسال الطلب بنجاح | رقم الطلب: <code>${escapeHtml(order.orderId)}</code>`
+                  : `✅ Order placed successfully | ID: <code>${escapeHtml(order.orderId)}</code>`),
           }),
           {
-            reply_markup: {
-              inline_keyboard: [[{ text: lang === "ar" ? "- الصفحة الرئيسية" : "- Main Page", callback_data: "menu:main" }]],
-            },
+            parse_mode: "HTML",
+            reply_markup: { inline_keyboard: receiptButtons },
           }
         )
       );
@@ -1024,6 +1115,7 @@ module.exports = {
   sendSocialBoostCategoriesMenu,
   sendSocialBoostServicesMenu,
   sendSocialBoostServiceDetails,
+  sendSocialBoostSearchResults,
   sendProAccountsMenu,
   sendProSubcategoryMenu,
   sendSocialAccountsMenu,
