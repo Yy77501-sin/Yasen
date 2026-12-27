@@ -34,7 +34,6 @@ const {
   searchSmmServices,
   createSmmOrder,
 } = require("./smmCacheService");
-const { getPlatform, getCategory, getServiceInfo } = require("../constants/smmServices");
 const { ADMIN_ID, isAdminUser } = require("../config");
 const { getUserLang, getArray, t } = require("../locales");
 const { escapeHtml, formatRuble } = require("../utils/formatters");
