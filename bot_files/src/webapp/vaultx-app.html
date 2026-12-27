@@ -174,6 +174,8 @@
     function rub(v) { return Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
     function normDigits(v) {
       return String(v || "")
+        .replace(/\u066b/g, ".")
+        .replace(/\u066c/g, "")
         .replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
         .replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
         .replace(/,/g, ".");
@@ -689,10 +691,10 @@
           : (isAr ? `كل $1.00 = ${m?.yer_per_usd || 535} ريال يمني` : `$1.00 = ${m?.yer_per_usd || 535} YER`);
         const accNameRow = m?.account_name ? `<div class="text-xs text-vxmuted mt-1.5">${isAr ? 'اسم المستلم:' : 'Recipient:'} <span class="text-[#eaf2ff] font-extrabold">${esc(m.account_name)}</span></div>` : '';
         const refLabel = isLocalYer
-          ? (isAr ? 'رقم حسابك أو الرقم البديل' : 'Your Account / Alternative Number')
+          ? (isAr ? 'رقم جوالك المرسل أو الرقم البديل' : 'Your Sender Phone / Alternative Number')
           : (isAr ? 'رقم العملية (Order ID / TxID)' : 'Order ID / Transaction ID');
         const refPlaceholder = isLocalYer
-          ? (isAr ? 'هنا رقم حسابك أو الرقم البديل' : 'Your account or alternative number here')
+          ? (isAr ? 'مثال: 771234567 أو الرقم البديل' : 'e.g. 771234567 or alternative number')
           : (isAr ? 'مثال: 29481029384' : 'e.g. 29481029384');
 
         detailCard = hasAccount ? `<div class="glass rounded-2xl p-4 border border-blue-400/25 space-y-3">
@@ -712,7 +714,7 @@
           <div class="space-y-2.5">
             <div>
               <label class="text-xs text-vxmuted font-semibold">${t.amount} (${m?.local_currency || 'YER'})</label>
-              <input id="payAmount" inputmode="decimal" class="w-full mt-1 rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-blue-400" placeholder="${isLocalYer ? '200' : '5.00'}">
+              <input id="payAmount" inputmode="decimal" class="w-full mt-1 rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-blue-400" placeholder="${isLocalYer ? '300' : '5.00'}">
             </div>
             <div>
               <label class="text-xs text-vxmuted font-semibold">${refLabel}</label>
@@ -721,6 +723,7 @@
           </div>
 
           <div id="payConv" class="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2.5 text-sm font-extrabold text-emerald-200 text-center">${t.converter}: $0.00 USD</div>
+          <div id="payFeedback" class="hidden rounded-xl px-3 py-2.5 text-xs font-bold leading-relaxed whitespace-pre-line"></div>
           <div class="text-[11px] text-vxmuted text-center leading-relaxed">
             ${isAr ? '🔒 تحقق فوري وآمن: ادفع أولاً ثم اضغط الزر بالأسفل ليتم شحن حسابك مباشرةً عند المطابقة.' : '🔒 Instant verification: pay first, then tap below to credit immediately upon match.'}
           </div>
@@ -1057,15 +1060,29 @@
         const txt = document.getElementById('accId')?.innerText || '';
         try { await navigator.clipboard.writeText(txt); cp.textContent = t.copied; setTimeout(() => cp.textContent = t.copy, 900); } catch (_) {}
       };
+      const showPayFeedback = (msg, type) => {
+        const fb = document.getElementById('payFeedback');
+        if (!fb) return;
+        fb.classList.remove('hidden', 'border-emerald-400/40', 'bg-emerald-500/15', 'text-emerald-200', 'border-amber-400/40', 'bg-amber-500/15', 'text-amber-100', 'border-rose-400/40', 'bg-rose-500/15', 'text-rose-200');
+        if (type === 'ok') {
+          fb.classList.add('border', 'border-emerald-400/40', 'bg-emerald-500/15', 'text-emerald-200');
+        } else if (type === 'pending') {
+          fb.classList.add('border', 'border-amber-400/40', 'bg-amber-500/15', 'text-amber-100');
+        } else {
+          fb.classList.add('border', 'border-rose-400/40', 'bg-rose-500/15', 'text-rose-200');
+        }
+        fb.textContent = msg;
+      };
       const sp = document.querySelector('[data-action="submit-payment"]');
       if (sp) sp.onclick = async () => {
-        const amount = normDigits(document.getElementById('payAmount')?.value || '');
+        const amount = normDigits(document.getElementById('payAmount')?.value || '').trim();
         const tx = normDigits(document.getElementById('payTx')?.value || '').trim();
         const n = Number(amount);
         if (!Number.isFinite(n) || n <= 0 || !tx || tx.length < 4) {
           const invalidMsg = (state.selectedMethod === 'jeeb' || state.selectedMethod === 'kuraimi_pos')
-            ? (isAr ? 'أدخل المبلغ ورقم حسابك أو الرقم البديل بشكل صحيح' : 'Check amount and account/alt number')
-            : (isAr ? 'أدخل المبلغ ورقم العملية بشكل صحيح' : 'Check amount and Transaction ID');
+            ? (isAr ? 'أدخل المبلغ ورقم جوالك أو الرقم البديل بشكل صحيح (4 خانات فأكثر).' : 'Check amount and phone/alt number')
+            : (isAr ? 'أدخل المبلغ ورقم العملية بشكل صحيح.' : 'Check amount and Transaction ID');
+          showPayFeedback(invalidMsg, 'err');
           toast(invalidMsg, false);
           if (tg?.showAlert) tg.showAlert(invalidMsg);
           return;
@@ -1075,6 +1092,7 @@
           const res = await submitGateway(state.selectedMethod, n, tx);
           if (!res?.ok || !res?.matched) {
             const errMsg = res?.message || (isAr ? 'لا توجد عملية مطابقة للشحن الخاص بك.' : 'No matching payment found.');
+            showPayFeedback(errMsg, res?.pendingSaved ? 'pending' : 'err');
             toast(errMsg, false);
             if (tg?.showAlert) tg.showAlert(errMsg);
             sp.disabled = false; sp.textContent = t.payConfirm;
@@ -1082,12 +1100,14 @@
           }
           await Promise.all([refreshProfile(), loadOps()]);
           const okMsg = res.message || (isAr ? 'تم تلقي إشعار الدفع ✅ تم شحن حسابك.' : 'Payment verified ✅');
+          showPayFeedback(okMsg, 'ok');
           toast(okMsg, true);
           if (tg?.showAlert) tg.showAlert(okMsg);
           sp.disabled = false; sp.textContent = t.payConfirm;
           if (tg?.close) setTimeout(() => tg.close(), 1400);
         } catch (_) {
           const errMsg = isAr ? 'حدث خطأ أثناء التحقق من الدفع' : 'Verification error';
+          showPayFeedback(errMsg, 'err');
           toast(errMsg, false);
           if (tg?.showAlert) tg.showAlert(errMsg);
           sp.disabled = false; sp.textContent = t.payConfirm;

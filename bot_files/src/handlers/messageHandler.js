@@ -38,10 +38,12 @@ const { fetchAndCacheSmmServices } = require("../services/smmCacheService");
 const {
   submitGatewayTopupRequest,
   parseGatewaySmsPayload,
+  processSmsWebhook,
 } = require("../services/topupVerificationService");
 const { getGatewayMethodConfig } = require("../services/topupService");
 const {
   buildJeebAdminHub,
+  buildJeebIncomingLogMenu,
   buildUserManageCard,
   buildUserSearchResultsMenu,
 } = require("../services/adminCommandCenterService");
@@ -833,6 +835,103 @@ async function handleAdminState(bot, msg, appStore) {
       return true;
     }
 
+    if (state.name === "ADMIN_JEEB_SET_MIN") {
+      const normalizedMin = textTrim
+        .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+        .replace(/,/g, "");
+      const minYer = Number(normalizedMin);
+      if (!Number.isFinite(minYer) || minYer < 1) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ أدخل رقماً صحيحاً أكبر من 1 (مثال: <code>200</code>):", "⚠️ أدخل رقماً صحيحاً.");
+        return true;
+      }
+      appStore.updateJeebSettings({ minYer: Math.round(minYer) });
+      clearUserState(msg.from.id);
+      const menu = buildJeebAdminHub(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث الحد الأدنى للإيداع إلى: <code>${Math.round(minYer)} ر.ي</code>\n\n${menu.text}`,
+        "✅ تم تحديث الحد الأدنى.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_JEEB_IMPORT_SMS") {
+      clearUserState(msg.from.id);
+      const parsed = parseGatewaySmsPayload({ method: "jeeb", text: textTrim });
+      if (parsed.ignored) {
+        await safeSendHtmlOrText(
+          bot,
+          msg.chat.id,
+          `🚫 <b>تم رفض هذه الرسالة (ليست إيداعاً وارداً):</b>\n• السبب: <code>${escapeHtml(parsed.reason)}</code>`,
+          "تم رفض الرسالة.",
+          { reply_markup: { inline_keyboard: [[{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }]] } }
+        );
+        return true;
+      }
+      if (parsed.amountLocal <= 0) {
+        await safeSendHtmlOrText(
+          bot,
+          msg.chat.id,
+          "⚠️ تعذر استخراج <b>المبلغ</b> من النص المرسل. تأكد من لصق كامل إشعار جيب مع المبلغ وحاول مجدداً.",
+          "تعذر استخراج المبلغ.",
+          { reply_markup: { inline_keyboard: [[{ text: "🔄 إعادة المحاولة", callback_data: "admin:jeeb_import_sms" }], [{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }]] } }
+        );
+        return true;
+      }
+
+      const res = await processSmsWebhook(bot, appStore, {
+        method: "jeeb",
+        text: textTrim,
+        source: "admin_sms_import",
+      });
+
+      let replyText = "";
+      if (res.duplicate) {
+        replyText = "⚠️ هذه الرسالة مسجلة مسبقاً في السجل ولم تُكرر.";
+      } else if (res.matched) {
+        replyText = [
+          "✅ <b>تم تسجيل إشعار جيب وشحن العميل فوراً!</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          `👤 <b>العميل المشحون:</b> <code>${res.userId}</code>`,
+          `💵 <b>المبلغ:</b> <code>${escapeHtml(res.amountLocal)} ${escapeHtml(res.currency || "YER")}</code> (<b>$${Number(res.usdAdded || 0).toFixed(2)}</b>)`,
+          `📱 <b>المطابقة عبر:</b> <code>${escapeHtml(parsed.senderPhoneNormalized || parsed.txId || "-")}</code>`,
+        ].join("\n");
+      } else {
+        const sameAmtWaiting = typeof appStore.getPendingGatewayClaims === "function"
+          ? appStore.getPendingGatewayClaims("jeeb").filter((c) => Math.abs(Number(c.gatewayAmountLocal || 0) - parsed.amountLocal) <= 0.01)
+          : [];
+        const hintRows = sameAmtWaiting.length
+          ? [
+              "",
+              `⏳ <b>توجد ${sameAmtWaiting.length} طلبات عملاء منتظرة بنفس المبلغ (${parsed.amountLocal} YER) برقم مختلف:</b>`,
+              ...sameAmtWaiting.map((c) => `• عميل <code>${c.userId}</code> أدخل: <code>${escapeHtml(c.gatewaySenderPhone || c.gatewayTxId || "-")}</code>`),
+              "💡 تأكد أن العميل أدخل نفس الرقم أو البديل المستخرج أعلاه ثم يضغط «تحقق من الدفع».",
+            ]
+          : ["", "✅ أصبحت العملية محفوظة وجاهزة — فور ضغط العميل «تحقق من الدفع» وإدخال نفس الرقم والمبلغ سيُشحن حسابه تلقائياً."];
+
+        replyText = [
+          "📥 <b>تم تسجيل وحفظ إشعار جيب في الأرشيف بنجاح!</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          `💵 <b>المبلغ المستخرج:</b> <code>${parsed.amountLocal} ${escapeHtml(parsed.currency || "YER")}</code>`,
+          `📱 <b>رقم المرسل / البديل:</b> ${parsed.hasSenderPhone ? `<code>${escapeHtml(parsed.senderPhoneNormalized)}</code> ✅` : "<i>غير موجود في النص</i>"}`,
+          ...(parsed.hasExplicitTxId ? [`🆔 <b>رقم المرجع:</b> <code>${escapeHtml(parsed.txId)}</code>`] : []),
+          ...hintRows,
+        ].join("\n");
+      }
+
+      await safeSendHtmlOrText(bot, msg.chat.id, replyText, "تم تسجيل إشعار جيب.", {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "📋 فتح سجل الإشعارات والطلبات", callback_data: "admin:jeeb_incoming" }],
+            [{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }],
+          ],
+        },
+      });
+      return true;
+    }
+
     if (state.name === "ADMIN_JEEB_TEST_PARSE") {
       clearUserState(msg.from.id);
       const parsed = parseGatewaySmsPayload({ method: "jeeb", text: textTrim });
@@ -843,9 +942,15 @@ async function handleAdminState(bot, msg, appStore) {
             `• الحالة: ${parsed.ok ? "✅ <b>ناجحة وجاهزة للشحن التلقائي الفوري!</b>" : "⚠️ <b>ناقصة</b> (" + escapeHtml(parsed.reason) + ")"}`,
             `• المبلغ المستخرج: <b><code>${parsed.amountLocal || 0} ${escapeHtml(parsed.currency || "YER")}</code></b>`,
             `• رقم المرسل / الرقم البديل: ${parsed.hasSenderPhone ? `<b><code>${escapeHtml(parsed.senderPhoneNormalized)}</code></b> ✅` : "🔴 <i>لم يتم العثور على رقم الجوال أو البديل بالإشعار</i>"}`,
+            ...(parsed.hasExplicitTxId ? [`• رقم المرجع المستخرج: <code>${escapeHtml(parsed.txId)}</code>`] : []),
           ].join("\n");
       await safeSendHtmlOrText(bot, msg.chat.id, resultText, "تم اختبار قراءة الرسالة.", {
-        reply_markup: { inline_keyboard: [[{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }]] },
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "📥 حفظ وتسجيل هذه الرسالة الآن", callback_data: "admin:jeeb_import_sms" }],
+            [{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }],
+          ],
+        },
       });
       return true;
     }
@@ -1916,7 +2021,10 @@ async function handleTextMessage(bot, msg, appStore) {
     if (jeebState && jeebState.name === "AWAITING_JEEB_PAYMENT") {
       const lang = getUserLang(user);
       const rawInput = String(msg.text || "")
+        .replace(/\u066b/g, ".")
+        .replace(/\u066c/g, "")
         .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+        .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
         .trim();
 
       if (/^(?:cancel|إلغاء|الغاء)$/i.test(rawInput)) {
@@ -1927,7 +2035,12 @@ async function handleTextMessage(bot, msg, appStore) {
         return;
       }
 
-      const tokens = rawInput.split(/[\s|,]+/).filter(Boolean);
+      // Extract phone/alt + amount smoothly whether user sends "771234567 300", "300 771234567", or "300 ريال من 771234567"
+      const tokens = rawInput
+        .replace(/(?:ريال(?:\s*يمني)?|ر\.?\s*ي|yer|من|مبلغ|رقم|البديل)/gi, " ")
+        .split(/[\s|,\-:]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
       let txId = "";
       let amountLocal = 0;
 
@@ -1943,10 +2056,10 @@ async function handleTextMessage(bot, msg, appStore) {
           amountLocal = Number(tokens[0]);
           txId = cleanTok(tokens[1]);
         } else {
-          // Alternative number + amount: pick longer token or second token smartly
+          // Alternative number + amount: pick longer token as alt/ref if numeric/alnum and shorter as amount
           const t0Num = Number(tokens[0]);
           const t1Num = Number(tokens[1]);
-          if (Number.isFinite(t0Num) && t0Num > 0 && tokens[1].length >= 4 && tokens[0].length <= tokens[1].length) {
+          if (Number.isFinite(t0Num) && t0Num > 0 && tokens[1].length >= 4 && (!Number.isFinite(t1Num) || tokens[0].length <= tokens[1].length)) {
             amountLocal = t0Num;
             txId = tokens[1];
           } else {
@@ -1961,7 +2074,7 @@ async function handleTextMessage(bot, msg, appStore) {
           bot.sendMessage(
             msg.chat.id,
             lang === "ar"
-              ? "❌ أرسل <b>هنا رقم حسابك أو الرقم البديل مع المبلغ</b> في رسالة واحدة (الرقم ثم المبلغ)."
+              ? "❌ أرسل <b>رقم حسابك أو الرقم البديل مع المبلغ</b> في رسالة واحدة (مثال: <code>771234567 300</code>)."
               : "❌ Send <b>your account or alternative number and Amount</b> separated by a space.",
             { parse_mode: "HTML" }
           )
@@ -1993,7 +2106,9 @@ async function handleTextMessage(bot, msg, appStore) {
       });
 
       if (!res.ok || !res.matched) {
-        let errText = lang === "ar" ? "❌ لا توجد عملية مطابقة للشحن الخاص بك." : "❌ No matching payment found.";
+        let errText = lang === "ar"
+          ? `❌ ${escapeHtml(res.message || "لا توجد عملية مطابقة للشحن الخاص بك.")}`
+          : "❌ No matching payment found.";
         if (res.error === "invalid_input") {
           errText = lang === "ar"
             ? "❌ تأكد من كتابة رقم حسابك أو الرقم البديل والمبلغ بشكل صحيح."

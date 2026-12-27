@@ -642,7 +642,7 @@ async function handleAdminCallbacks(bot, query, appStore) {
       }
 
       case "admin:jeeb_guide": {
-        const menu = buildMacroDroidGuideText();
+        const menu = buildMacroDroidGuideText(appStore);
         await safeTelegramCall("admin.jeebGuide", () =>
           bot.editMessageText(menu.text, {
             chat_id: chatId,
@@ -688,12 +688,85 @@ async function handleAdminCallbacks(bot, query, appStore) {
         );
         return true;
 
+      case "admin:jeeb_set_min":
+        setUserState(query.from.id, "ADMIN_JEEB_SET_MIN");
+        await safeTelegramCall("admin.jeebSetMin", () =>
+          bot.sendMessage(
+            chatId,
+            "📉 <b>تعديل الحد الأدنى للإيداع عبر جيب</b>\n\nأرسل أقل مبلغ مسموح بالريال اليمني (مثال: <code>200</code> أو <code>300</code>):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:jeeb_gen_token": {
+        const envToken = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
+        let activeToken = envToken;
+        let sourceLabel = "Render Environment (<code>SMS_WEBHOOK_TOKEN</code>)";
+        if (!envToken && typeof appStore.generateJeebWebhookToken === "function") {
+          activeToken = appStore.generateJeebWebhookToken();
+          sourceLabel = "مولّد تلقائياً ومحفوظ بالبوت ✅";
+        }
+        await safeTelegramCall("admin.jeebGenToken", () =>
+          bot.sendMessage(
+            chatId,
+            [
+              "🔑 <b>رمز أمان ربط جيب وقارئ الإشعارات</b>",
+              "━━━━━━━━━━━━━━━━━━━",
+              `• <b>المصدر:</b> ${sourceLabel}`,
+              `• <b>الرمز (Token):</b>\n<code>${escapeHtml(activeToken)}</code>`,
+              "",
+              envToken
+                ? "💡 ملاحظة: متغير <code>SMS_WEBHOOK_TOKEN</code> مضبوط في Render وسيُستخدم تلقائياً. يمكنك نسخ الرمز أعلاه أو استخدام الرابط الجاهز في دليل الربط."
+                : "✅ تم توليد وحفظ رمز أمان جديد للبوت فوراً بدون الحاجة لإعادة تشغيل Render! انسخ الرمز أو الرابط الجاهز أدناه:",
+            ].join("\n"),
+            {
+              parse_mode: "HTML",
+              disable_web_page_preview: true,
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: "📘 عرض الرابط الجاهز ودليل القارئ", callback_data: "admin:jeeb_guide" }],
+                  [{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }],
+                ],
+              },
+            }
+          )
+        );
+        return true;
+      }
+
+      case "admin:jeeb_import_sms":
+        setUserState(query.from.id, "ADMIN_JEEB_IMPORT_SMS");
+        await safeTelegramCall("admin.jeebImportSms", () =>
+          bot.sendMessage(
+            chatId,
+            [
+              "📥 <b>استيراد وتسجيل رسالة/إشعار جيب يدوياً</b>",
+              "━━━━━━━━━━━━━━━━━━━",
+              "أرسل أو ألصق الآن نص رسالة أو إشعار التحويل الوارد من تطبيق <b>جيب</b> كما وصل إلى جوالك (مثال: <code>تم إضافة 300 ريال لحسابك من 77xxxxxxx...</code>).",
+              "",
+              "✅ سيقوم البوت تلقائياً بـ:",
+              "1) قراءة المبلغ ورقم المرسل/الرقم البديل وتسجيل العملية في الأرشيف.",
+              "2) مطابقة وشحن العميل فوراً إذا كان قد أرسل طلب تحقق مسبقاً، أو تجهيزها له فور ضغطه «تحقق من الدفع».",
+              "",
+              "أو اكتب <code>Cancel</code> للإلغاء:",
+            ].join("\n"),
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [[{ text: "❌ إلغاء", callback_data: "admin:jeeb_hub" }]],
+              },
+            }
+          )
+        );
+        return true;
+
       case "admin:jeeb_test_parse":
         setUserState(query.from.id, "ADMIN_JEEB_TEST_PARSE");
         await safeTelegramCall("admin.jeebTestParse", () =>
           bot.sendMessage(
             chatId,
-            "🧪 <b>اختبار قراءة إشعار جيب</b>\n\nانسخ وألصق نص رسالة/إشعار جيب الوارد كما وصلك على الجوال الآن لأتحقق لك فوراً من استخراج رقم العملية والمبلغ (بدون إضافة رصيد):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            "🧪 <b>اختبار قراءة إشعار جيب</b>\n\nانسخ وألصق نص رسالة/إشعار جيب الوارد كما وصلك على الجوال الآن لأتحقق لك فوراً من استخراج رقم المرسل/المرجع والمبلغ (بدون حفظ أو إضافة رصيد):\nأو اكتب <code>Cancel</code> للإلغاء:",
             { parse_mode: "HTML" }
           )
         );
@@ -3368,7 +3441,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           const lang = getUserLang(user);
           const cfg = getGatewayMethodConfig("jeeb", appStore);
           const acc = String(cfg?.account_id || "").trim();
-          if (!acc || acc === "123456789" || acc === "777000111") {
+          if (!acc || acc === "123456789" || acc === "777000111" || acc === "000000000") {
             await safeTelegramCall("topup.jeeb.unconfigured", () =>
               bot.answerCallbackQuery(query.id, {
                 text: lang === "ar" ? "محفظة جيب غير مفعّلة حالياً من الإدارة." : "Jaib wallet is not configured yet.",
@@ -3377,19 +3450,35 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
             );
             return true;
           }
-          await sendJeebTopupMenu(bot, chatId, {
-            messageId,
-            lang,
-            userId: user.userId,
-            appStore,
-          });
-          await safeTelegramCall("topup.jeeb.useMiniApp", () =>
-            bot.answerCallbackQuery(query.id, {
-              text: lang === "ar"
-                ? "يرجى إتمام تأكيد دفع جيب من التطبيق المصغر."
-                : "Please confirm your Jaib payment via the Mini App.",
-              show_alert: true,
-            })
+          setUserState(user.userId, "AWAITING_JEEB_PAYMENT");
+          await safeTelegramCall("topup.jeeb.prompt", () =>
+            bot.sendMessage(
+              chatId,
+              lang === "ar"
+                ? [
+                    "📲 <b>تأكيد الدفع عبر محفظة جيب</b>",
+                    "━━━━━━━━━━━━━━━━━━━",
+                    "أرسل الآن <b>رقم جوالك المرسل (أو الرقم البديل) + المبلغ بالريال اليمني</b> في رسالة واحدة:",
+                    "• مثال رقم جوال: <code>771234567 300</code>",
+                    "• مثال رقم بديل: <code>123456 300</code>",
+                    "",
+                    "💡 اكتب <code>Cancel</code> للإلغاء.",
+                  ].join("\n")
+                : [
+                    "📲 <b>Confirm Jaib Wallet Payment</b>",
+                    "━━━━━━━━━━━━━━━━━━━",
+                    "Send your <b>Sender Phone (or Alternative Number) + Amount (YER)</b> in one message:",
+                    "• Example: <code>771234567 300</code>",
+                    "",
+                    "💡 Send <code>Cancel</code> to cancel.",
+                  ].join("\n"),
+              {
+                parse_mode: "HTML",
+                reply_markup: {
+                  inline_keyboard: [[{ text: lang === "ar" ? "↩️ رجوع لمحفظة جيب" : "↩️ Back to Jaib", callback_data: "topup:auto:jeeb" }]],
+                },
+              }
+            )
           );
           return true;
         }

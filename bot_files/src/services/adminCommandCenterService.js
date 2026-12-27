@@ -2,7 +2,7 @@ const { checkSmsProviderBalance, checkSmmProviderBalance } = require("./provider
 const { getRecentErrors } = require("./errorLogger");
 const { checkChannelsBotAdminStatus } = require("./channelService");
 const { escapeHtml, formatRuble, formatUsd, getUserUsdBalance, RUB_PER_USD } = require("../utils/formatters");
-const { isAdminUser } = require("../config");
+const { isAdminUser, getRuntimePublicBaseUrl } = require("../config");
 const fs = require("fs");
 const path = require("path");
 
@@ -505,9 +505,15 @@ async function buildDiagnosticsReport(appStore, bot = null) {
     }
   }
 
-  const smsTokenOk = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
+  const smsTokenOk = Boolean(
+    String(
+      process.env.SMS_WEBHOOK_TOKEN ||
+        (typeof appStore.getEffectiveSmsWebhookToken === "function" ? appStore.getEffectiveSmsWebhookToken() : "") ||
+        ""
+    ).trim()
+  );
   if (!smsTokenOk) {
-    issues.push("📲 <b>محفظة جيب / MacroDroid:</b> مفتاح <code>SMS_WEBHOOK_TOKEN</code> غير مضبوط — الدفع التلقائي عبر MacroDroid متوقف حتى يتم إضافته في متغيرات Render!");
+    issues.push("📲 <b>محفظة جيب / قارئ الإشعارات:</b> رمز الأمان غير مضبوط — افتح <b>«📲 محفظة جيب (MacroDroid)»</b> واضغط <b>«🔑 توليد رمز الأمان»</b> أو أضف <code>SMS_WEBHOOK_TOKEN</code> في Render.");
   }
   const jeebCfg = typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings() : {};
   if (!jeebCfg.accountId || jeebCfg.accountId === "123456789") {
@@ -976,8 +982,10 @@ async function buildChannelStatusReport(bot) {
 }
 
 function resolveWebhookBaseUrl() {
+  const runtimeUrl = typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "";
   return String(
-    process.env.PUBLIC_BASE_URL ||
+    runtimeUrl ||
+      process.env.PUBLIC_BASE_URL ||
       process.env.RENDER_EXTERNAL_URL ||
       process.env.KEEP_ALIVE_URL ||
       ""
@@ -986,35 +994,58 @@ function resolveWebhookBaseUrl() {
     .replace(/\/+$/, "");
 }
 
+function getEffectiveTokenSafe(appStore) {
+  const envTok = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
+  if (envTok) return envTok;
+  return appStore && typeof appStore.getEffectiveSmsWebhookToken === "function"
+    ? String(appStore.getEffectiveSmsWebhookToken() || "").trim()
+    : "";
+}
+
 function buildJeebAdminHub(appStore) {
   const settings = appStore.getJeebSettings();
   const baseUrl = resolveWebhookBaseUrl();
   const webhookUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
-  const tokenSet = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
+  const effectiveToken = getEffectiveTokenSafe(appStore);
+  const envTokenSet = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
+  const tokenSet = Boolean(effectiveToken);
 
   const incoming = typeof appStore.getReceivedGatewayPayments === "function"
     ? appStore.getReceivedGatewayPayments("jeeb")
     : [];
   const unclaimedCount = incoming.filter((r) => !r.claimed).length;
   const claimedCount = incoming.filter((r) => r.claimed).length;
-  const pendingClaims = (appStore.transactions || []).filter(
-    (t) => t.type === "topup_gateway_pending" && t.status === "pending" && t.gatewayMethod === "jeeb"
-  ).length;
+  const pendingClaims = typeof appStore.getPendingGatewayClaims === "function"
+    ? appStore.getPendingGatewayClaims("jeeb").length
+    : (appStore.transactions || []).filter(
+        (t) => t.type === "topup_gateway_pending" && t.status === "pending" && t.gatewayMethod === "jeeb"
+      ).length;
+  const lastAttempts = typeof appStore.getWebhookAttempts === "function" ? appStore.getWebhookAttempts(1) : [];
+  const lastAttempt = lastAttempts[0] || null;
 
   const accOk = Boolean(settings.accountId && settings.accountId !== "123456789" && settings.accountId !== "777000111");
   const lines = [
-    "📲 <b>إدارة الدفع التلقائي — محفظة جيب (MacroDroid)</b>",
+    "📲 <b>إدارة الدفع التلقائي — محفظة جيب (Jaib)</b>",
     LINE,
     `• <b>حساب جيب المستلم:</b> ${accOk ? `<code>${escapeHtml(settings.accountId)}</code> ✅` : "🔴 <i>غير مضبوط!</i>"}`,
     `• <b>اسم المستلم:</b> ${settings.accountName ? escapeHtml(settings.accountName) : "<i>غير محدد (اختياري)</i>"}`,
     `• <b>سعر الصرف:</b> كل <code>$1.00</code> = <code>${settings.yerPerUsd} ر.ي</code>`,
     `• <b>الحد الأدنى:</b> <code>${settings.minYer} ر.ي</code>`,
     LINE,
-    `• <b>رمز أمان MacroDroid:</b> ${tokenSet ? "🟢 مضبوط (<code>SMS_WEBHOOK_TOKEN</code>)" : "🔴 غير مضبوط في Render!"}`,
+    `• <b>رمز أمان القارئ:</b> ${
+      tokenSet
+        ? `🟢 مضبوط (${envTokenSet ? "Render Env" : "تلقائي"}) <code>${escapeHtml(maskKey(effectiveToken))}</code>`
+        : "🔴 غير مضبوط! اضغط <b>«🔑 توليد رمز الأمان»</b> أدناه."
+    }`,
     `• <b>رابط الاستقبال (Webhook):</b>\n<code>${escapeHtml(webhookUrl)}</code>`,
+    ...(lastAttempt
+      ? [
+          `• <b>آخر اتصال من قارئ الإشعارات:</b> HTTP <code>${lastAttempt.status}</code> (${escapeHtml(lastAttempt.outcome)})`,
+        ]
+      : ["• <b>آخر اتصال من قارئ الإشعارات:</b> <i>لم يصل أي طلب حتى الآن</i>"]),
     LINE,
-    `📥 <b>إشعارات جيب المستلمة:</b> <code>${incoming.length}</code> (بانتظار المطالبة: <code>${unclaimedCount}</code> | منفّذة: <code>${claimedCount}</code>)`,
-    `⏳ <b>طلبات عملاء معلقة:</b> <code>${pendingClaims}</code>`,
+    `📥 <b>إشعارات جيب المسجلة:</b> <code>${incoming.length}</code> (جاهزة للمطابقة: <code>${unclaimedCount}</code> | مشحونة: <code>${claimedCount}</code>)`,
+    `⏳ <b>طلبات عملاء بانتظار الإشعار:</b> <code>${pendingClaims}</code>`,
   ];
 
   return {
@@ -1026,12 +1057,19 @@ function buildJeebAdminHub(appStore) {
           { text: "👤 اسم المستلم", callback_data: "admin:jeeb_set_name" },
         ],
         [
-          { text: "💱 تعديل سعر الدولار (ر.ي)", callback_data: "admin:jeeb_set_rate" },
-          { text: "📥 سجل إشعارات MacroDroid", callback_data: "admin:jeeb_incoming" },
+          { text: "💱 سعر الدولار (ر.ي)", callback_data: "admin:jeeb_set_rate" },
+          { text: "📉 الحد الأدنى (ر.ي)", callback_data: "admin:jeeb_set_min" },
         ],
         [
-          { text: "📋 دليل ربط MacroDroid", callback_data: "admin:jeeb_guide" },
-          { text: "🧪 اختبار قراءة رسالة جيب", callback_data: "admin:jeeb_test_parse" },
+          { text: "📥 استيراد/تسجيل رسالة جيب يدوياً", callback_data: "admin:jeeb_import_sms", style: "success" },
+        ],
+        [
+          { text: "📋 سجل الإشعارات والطلبات", callback_data: "admin:jeeb_incoming" },
+          { text: "🧪 اختبار قراءة رسالة", callback_data: "admin:jeeb_test_parse" },
+        ],
+        [
+          { text: "🔑 توليد/عرض رمز الأمان", callback_data: "admin:jeeb_gen_token" },
+          { text: "📘 دليل ربط التطبيق القارئ", callback_data: "admin:jeeb_guide" },
         ],
         [{ text: "🔙 العودة للوحة المالك", callback_data: "admin:panel" }],
       ],
@@ -1043,42 +1081,60 @@ function buildJeebIncomingLogMenu(appStore) {
   const list = typeof appStore.getReceivedGatewayPayments === "function"
     ? [...appStore.getReceivedGatewayPayments("jeeb")].slice(-6).reverse()
     : [];
+  const waitingClaims = typeof appStore.getPendingGatewayClaims === "function"
+    ? appStore.getPendingGatewayClaims("jeeb").slice(-5).reverse()
+    : [];
   const attempts = typeof appStore.getWebhookAttempts === "function"
-    ? appStore.getWebhookAttempts(5)
+    ? appStore.getWebhookAttempts(6)
     : [];
 
   const lines = [
-    "📥 <b>آخر إشعارات محفظة جيب (من MacroDroid)</b>",
+    "📥 <b>سجل إشعارات محفظة جيب والطلبات المعلقة</b>",
     LINE,
   ];
 
   if (!list.length) {
-    lines.push("لم يُسجّل أي إشعار تحويل صالح من MacroDroid حتى الآن.");
+    lines.push("• لا توجد إشعارات تحويل مسجلة لجيب حتى الآن.");
   } else {
+    lines.push("<b>1️⃣ آخر الإشعارات المستلمة:</b>");
     list.forEach((rec, idx) => {
       const phoneLabel = rec.senderPhoneNormalized || rec.senderPhone || rec.claimedTxId || "";
       const refLabel = phoneLabel
-        ? `رقم المرسل: <code>${escapeHtml(phoneLabel)}</code>`
+        ? `المرسل: <code>${escapeHtml(phoneLabel)}</code>`
         : rec.hasTxId && rec.txId
           ? `مرجع: <code>${escapeHtml(rec.txId)}</code>`
           : "<i>بدون رقم مرسل بالإشعار</i>";
+      const srcTag = rec.source === "admin_sms_import" ? "استيراد يدوي" : "ويب هوك";
       const st = rec.claimed
-        ? `✅ شُحنت تلقائياً للعميل <code>${rec.claimedByUserId || ""}</code>`
-        : "🟡 بانتظار تأكيد العميل (سيُشحن تلقائياً فور إدخال رقم جواله والمبلغ)";
+        ? `✅ شُحنت للعميل <code>${rec.claimedByUserId || ""}</code>`
+        : "🟡 جاهزة للمطابقة الفورية";
       lines.push(
-        `${idx + 1}. <b>${escapeHtml(rec.amountLocal)} ${escapeHtml(rec.currency)}</b> (${refLabel})\n    ${st}`
+        `${idx + 1}. <b>${escapeHtml(rec.amountLocal)} ${escapeHtml(rec.currency)}</b> (${refLabel} • ${srcTag})\n    ${st}`
       );
     });
   }
 
-  lines.push("", LINE, "📡 <b>آخر محاولات اتصال MacroDroid بالسيرفر:</b>");
+  lines.push("", "<b>2️⃣ طلبات عملاء بانتظار وصول الإشعار:</b>");
+  if (!waitingClaims.length) {
+    lines.push("<i>لا توجد طلبات معلقة حالياً.</i>");
+  } else {
+    waitingClaims.forEach((c, idx) => {
+      const phoneOrAlt = c.gatewaySenderPhone || c.gatewayTxId || "-";
+      const tTime = String(c.createdAt || "").replace("T", " ").slice(11, 19);
+      lines.push(
+        `${idx + 1}. عميل <code>${c.userId}</code> | <b>${escapeHtml(c.gatewayAmountLocal)} YER</b> | رقم: <code>${escapeHtml(phoneOrAlt)}</code> (${escapeHtml(tTime)})`
+      );
+    });
+  }
+
+  lines.push("", LINE, "📡 <b>آخر محاولات اتصال القارئ بالسيرفر:</b>");
   if (!attempts.length) {
-    lines.push("<i>لا توجد أي طلبات HTTP واصلة إلى /webhook/jeeb أو /webhook/sms حتى الآن (تأكد من إعداد رابط HTTP Request في MacroDroid).</i>");
+    lines.push("<i>لا توجد أي طلبات HTTP واصلة إلى /webhook/jeeb أو /webhook/sms حتى الآن.</i>");
   } else {
     attempts.forEach((a, idx) => {
       const atTime = String(a.at || "").replace("T", " ").slice(11, 19);
       const icon = a.status === 200 ? "🟢" : "🔴";
-      lines.push(`${idx + 1}. ${icon} HTTP <code>${a.status}</code> • <code>${escapeHtml(a.outcome)}</code> (${escapeHtml(atTime)})`);
+      lines.push(`${idx + 1}. ${icon} HTTP <code>${a.status}</code> • <code>${escapeHtml(a.outcome)}</code>${a.detail ? ` (${escapeHtml(a.detail)})` : ""} • <code>${escapeHtml(atTime)}</code>`);
     });
   }
 
@@ -1086,6 +1142,7 @@ function buildJeebIncomingLogMenu(appStore) {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
+        [{ text: "📥 استيراد/تسجيل رسالة جيب الآن", callback_data: "admin:jeeb_import_sms", style: "success" }],
         [{ text: "🔄 تحديث السجل", callback_data: "admin:jeeb_incoming" }],
         [{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }],
       ],
@@ -1093,31 +1150,36 @@ function buildJeebIncomingLogMenu(appStore) {
   };
 }
 
-function buildMacroDroidGuideText() {
+function buildMacroDroidGuideText(appStore = null) {
   const baseUrl = resolveWebhookBaseUrl();
   const url = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
+  const token = getEffectiveTokenSafe(appStore);
+  const directUrlWithToken = token ? `${url}?token=${token}` : `${url}?token=YOUR_TOKEN`;
+
   const text = [
-    "📋 <b>دليل ربط تطبيق MacroDroid بمحفظة جيب (100% تلقائي)</b>",
+    "📘 <b>دليل ربط قارئ الإشعارات والرسائل بمحفظة جيب</b>",
     LINE,
-    "1️⃣ <b>في Render (متغيرات البيئة Environment):</b>",
-    "• أضف <code>SMS_WEBHOOK_TOKEN</code> وضع فيه كلمة سر قوية من اختيارك.",
-    "• أضف <code>JEEB_ACCOUNT_ID</code> وضع فيه رقم/كود محفظتك في جيب.",
+    "⚠️ <b>لماذا قد لا تظهر بعض حوالات جيب في قارئ الرسائل؟</b>",
+    "• تطبيق <b>جيب (Jaib)</b> يرسل أحياناً <b>إشعار تطبيق (Notification)</b> فقط بدون رسالة SMS تقليدية، أو يرسل SMS باسم مرسل <code>Jaib</code>.",
+    "• لذلك يجب تفعيل <b>قراءة إشعارات التطبيقات (Notification Access)</b> لتطبيق <b>جيب</b> وليس رسائل SMS فقط!",
     "",
-    "2️⃣ <b>في تطبيق MacroDroid (إنشاء ماكرو جديد):</b>",
-    "• <b>المشغّل (Trigger):</b> اختر <b>واحداً فقط</b> حتى لا يتكرر الإشعار:",
-    "   - <i>Notification Received</i> (تطبيق <b>جيب / Jaib</b>)",
-    "   - أو <i>SMS Received</i> (لرسائل جيب النصية).",
-    "<i>(ملاحظة: البوت يستخرج المبلغ + رقم جوال المرسل تلقائياً من رسالة جيب ويطابقهما مع إدخال العميل في النموذج ✅)</i>",
+    "1️⃣ <b>إعداد رابط الاستقبال (Webhook URL):</b>",
+    `• الرابط الرئيسي:\n<code>${escapeHtml(url)}</code>`,
+    ...(token
+      ? [
+          `• أو الرابط الجاهز شاملة كلمة السر (للتطبيقات التي لا تدعم Headers):\n<code>${escapeHtml(directUrlWithToken)}</code>`,
+        ]
+      : ["• اضغط <b>«🔑 توليد/عرض رمز الأمان»</b> في لوحة جيب أولاً لإنشاء رمز الأمان."]),
     "",
-    "• <b>الإجراء (Action ← HTTP Request):</b>",
-    `   - <b>Method:</b> <code>POST</code>`,
-    `   - <b>URL:</b> <code>${escapeHtml(url)}</code>`,
-    "   - <b>Content-Type:</b> <code>application/json</code>",
-    "   - <b>Headers:</b> <code>X-Webhook-Token</code> = قيمة <code>SMS_WEBHOOK_TOKEN</code>",
-    "   - <b>Body (JSON):</b>",
+    "2️⃣ <b>الإعداد في MacroDroid أو SMS Forwarder:</b>",
+    "• <b>المشغّل 1:</b> Notification Received ← اختر تطبيق <b>جيب (Jaib)</b>.",
+    "• <b>المشغّل 2 (اختياري):</b> SMS Received ← من أي مرسل يحتوي <code>جيب</code> أو <code>Jaib</code>.",
+    "• <b>الطريقة (Method):</b> <code>POST</code>",
+    "• <b>Headers:</b> <code>X-Webhook-Token</code> = رمز الأمان (أو استخدم الرابط مع <code>?token=...</code>)",
+    "• <b>Body (JSON):</b>",
     "<code>{\n  \"method\": \"jeeb\",\n  \"sender\": \"{sms_number}\",\n  \"title\": \"{not_title}\",\n  \"text\": \"{notification} {sms_body}\"\n}</code>",
     "",
-    "3️⃣ بعد الحفظ، اضغط زر <b>«🧪 اختبار قراءة رسالة جيب»</b> وألصق نسخة من إشعار جيب للتأكد من استخراج المبلغ ورقم المرسل بدقة.",
+    "💡 <b>حل فوري لأي حوالة لم تصل للقارئ:</b> استخدم زر <b>«📥 استيراد/تسجيل رسالة جيب يدوياً»</b> في لوحة جيب وألصق نص إشعار جيب ليُشحن العميل فوراً!",
   ].join("\n");
 
   return {

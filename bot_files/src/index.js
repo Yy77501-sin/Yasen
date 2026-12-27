@@ -565,7 +565,10 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           const isJeeb = method === "jeeb" || method === "kuraimi_pos";
           const txId = String(payload?.sender_phone || payload?.phone || payload?.tx_id || payload?.txId || "").trim();
           const rawAmt = String(payload?.amount_local || payload?.amount || 0)
+            .replace(/\u066b/g, ".")
+            .replace(/\u066c/g, "")
             .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+            .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
             .replace(/,/g, ".");
           const amountLocal = Number(rawAmt);
 
@@ -576,7 +579,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               matched: false,
               error: "invalid_input",
               message: isJeeb
-                ? "أدخل المبلغ وهنا رقم حسابك أو الرقم البديل بشكل صحيح."
+                ? "أدخل المبلغ ورقم حسابك أو الرقم البديل بشكل صحيح."
                 : "أدخل المبلغ ورقم العملية بشكل صحيح.",
             }));
             return;
@@ -608,7 +611,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           if (!result.ok || !result.matched) {
             const errorMessages = {
               invalid_input: isJeeb
-                ? "رقم الحساب أو الرقم البديل غير صالح."
+                ? "رقم الحساب أو الرقم البديل غير صالح (4 خانات فأكثر)."
                 : "رقم العملية غير صالح (أدخل 4 خانات فأكثر).",
               already_paid: "⚠️ رقم العملية هذا تم استخدامه وشحنه مسبقاً.",
               rate_limited: "⏳ تم تجاوز الحد المسموح لمحاولات التحقق، حاول بعد 20 دقيقة.",
@@ -620,6 +623,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             res.end(JSON.stringify({
               ok: false,
               matched: false,
+              pendingSaved: Boolean(result.pendingSaved),
               error: result.error || "no_matching_payment",
               message: result.message || errorMessages[result.error] || "لا توجد عملية مطابقة للشحن الخاص بك.",
             }));
@@ -1734,11 +1738,124 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       }
 
       if (
-        req.method === "POST" &&
+        (req.method === "POST" || req.method === "GET") &&
         (requestUrl.pathname === "/webhook/sms" ||
           requestUrl.pathname === "/webhook/jeeb" ||
           requestUrl.pathname === "/webhook/kuraimi")
       ) {
+        const esc = (v) => String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const handleSmsPayload = async (parsed, rawBodyForLog = "") => {
+          const headerMethod = String(req.headers?.["x-webhook-method"] || req.query?.method || "").trim();
+          if (headerMethod && !parsed.method) {
+            parsed.method = headerMethod;
+          }
+          if (requestUrl.pathname === "/webhook/jeeb" && !parsed.method) {
+            parsed.method = "jeeb";
+          } else if (requestUrl.pathname === "/webhook/kuraimi" && !parsed.method) {
+            parsed.method = "kuraimi_pos";
+          }
+          const rawPreview = String(parsed.text || parsed.notification || parsed.sms || parsed.message || rawBodyForLog || "").slice(0, 180);
+          const effectiveConfiguredToken = String(
+            process.env.SMS_WEBHOOK_TOKEN ||
+              (typeof appStore.getEffectiveSmsWebhookToken === "function" ? appStore.getEffectiveSmsWebhookToken() : "") ||
+              ""
+          ).trim();
+
+          if (!isSmsWebhookAuthorized(req, parsed, appStore)) {
+            const hasTokenConfigured = Boolean(effectiveConfiguredToken);
+            const errCode = hasTokenConfigured ? "unauthorized" : "sms_webhook_token_not_configured";
+            const status = hasTokenConfigured ? 401 : 503;
+            if (typeof appStore.recordWebhookAttempt === "function") {
+              appStore.recordWebhookAttempt({ path: requestUrl.pathname, status, outcome: errCode, preview: rawPreview });
+            }
+            notifyWebhookOwner(
+              hasTokenConfigured
+                ? [
+                    "⚠️ <b>محاولة اتصال فاشلة من تطبيق قارئ الإشعارات (401 رمز أمان خاطئ)</b>",
+                    "تأكد أن Header <code>X-Webhook-Token</code> أو معامل الرابط <code>?token=...</code> يطابق رمز الأمان في لوحة جيب.",
+                  ].join("\n")
+                : [
+                    "🔴 <b>وصل إشعار من قارئ الرسائل لكن مفتاح الأمان غير مضبوط!</b>",
+                    "افتح <b>إدارة جيب</b> واضغط <b>«🔑 توليد رمز الأمان»</b> أو أضف <code>SMS_WEBHOOK_TOKEN</code> في Render.",
+                  ].join("\n")
+            );
+            res.writeHead(status, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: errCode }));
+            return;
+          }
+
+          const result = await processSmsWebhook(bot, appStore, parsed);
+          if (typeof appStore.recordWebhookAttempt === "function") {
+            appStore.recordWebhookAttempt({
+              path: requestUrl.pathname,
+              status: 200,
+              outcome: result.matched ? "matched_paid" : (result.storedUnclaimed ? "stored_unclaimed" : (result.reason || "ok")),
+              detail: `amt=${result.amountLocal || 0} phone=${result.senderPhone || result.txId || ""}`,
+              preview: rawPreview,
+            });
+          }
+
+          if (result.storedUnclaimed && !result.matched && ADMIN_ID) {
+            const methodAr = result.method === "kuraimi_pos" ? "نقطة مشتريات كريمي" : result.method === "binance" ? "باينانس باي" : "محفظة جيب";
+            safeTelegramCall("http.webhook.unclaimedNotice", () =>
+              bot.sendMessage(
+                ADMIN_ID,
+                [
+                  `📥 <b>وصل إشعار ${esc(methodAr)} (جاهز للتحقق الفوري)</b>`,
+                  `💵 <b>المبلغ المستخرج:</b> <code>${esc(result.amountLocal)} ${esc(result.currency || "YER")}</code>`,
+                  `📱 <b>رقم المرسل / المرجع:</b> ${result.senderPhone || result.txId ? `<code>${esc(result.senderPhone || result.txId)}</code>` : "⚠️ <i>لم يُعثر على رقم المرسل في نص الإشعار!</i>"}`,
+                  "",
+                  result.senderPhone || result.txId
+                    ? "✅ فور ضغط العميل «تحقق من الدفع» في التطبيق المصغر سيتم شحن حسابه فوراً."
+                    : "⚠️ تأكد أن تطبيق القارئ يرسل كامل نص الإشعار بما فيه رقم المرسل أو الرقم البديل.",
+                ].join("\n"),
+                { parse_mode: "HTML", disable_notification: true }
+              )
+            ).catch(() => {});
+          } else if (result.ignored && !result.duplicate) {
+            notifyWebhookOwner(
+              [
+                "⚠️ <b>وصل إشعار للبوت لكن لم يُقرأ كدفع معتمد:</b>",
+                `• <b>السبب:</b> <code>${esc(result.reason || "ignored")}</code>`,
+                `• <b>النص الوارد:</b> <code>${esc(rawPreview || "(فارغ)")}</code>`,
+              ].join("\n")
+            );
+          }
+
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, ...result }));
+        };
+
+        if (req.method === "GET") {
+          const q = req.query || {};
+          const hasSmsPayload = Boolean(q.text || q.sms || q.notification || q.message || q.body || q.amount);
+          if (!hasSmsPayload) {
+            const hasTokenConfigured = Boolean(
+              String(
+                process.env.SMS_WEBHOOK_TOKEN ||
+                  (typeof appStore.getEffectiveSmsWebhookToken === "function" ? appStore.getEffectiveSmsWebhookToken() : "") ||
+                  ""
+              ).trim()
+            );
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({
+              ok: true,
+              endpoint: requestUrl.pathname,
+              methodHint: "Send HTTP POST (JSON / form-urlencoded / plain text) with X-Webhook-Token header or ?token=...",
+              tokenConfigured: hasTokenConfigured,
+            }));
+            return;
+          }
+          try {
+            await handleSmsPayload({ ...q }, JSON.stringify(q));
+          } catch (error) {
+            logBotError("http.sms_webhook_get", error, { path: requestUrl.pathname });
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: "invalid sms query payload" }));
+          }
+          return;
+        }
+
         let body = "";
         let aborted = false;
         req.on("data", (chunk) => {
@@ -1751,81 +1868,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
         req.on("end", async () => {
           if (aborted) return;
-          const esc = (v) => String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
           try {
             const trimmed = String(body || "").trim();
             const ct = String(req.headers?.["content-type"] || "").toLowerCase();
             const parsed = parseResilientWebhookBody(trimmed, ct);
-            if (requestUrl.pathname === "/webhook/jeeb" && !parsed.method) {
-              parsed.method = "jeeb";
-            } else if (requestUrl.pathname === "/webhook/kuraimi" && !parsed.method) {
-              parsed.method = "kuraimi_pos";
-            }
-            const rawPreview = String(parsed.text || parsed.notification || parsed.sms || trimmed || "").slice(0, 180);
-
-            if (!isSmsWebhookAuthorized(req, parsed)) {
-              const hasTokenConfigured = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
-              const errCode = hasTokenConfigured ? "unauthorized" : "sms_webhook_token_not_configured";
-              const status = hasTokenConfigured ? 401 : 503;
-              if (typeof appStore.recordWebhookAttempt === "function") {
-                appStore.recordWebhookAttempt({ path: requestUrl.pathname, status, outcome: errCode, preview: rawPreview });
-              }
-              notifyWebhookOwner(
-                hasTokenConfigured
-                  ? [
-                      "⚠️ <b>محاولة اتصال فاشلة من MacroDroid (401 رمز أمان خاطئ)</b>",
-                      "تأكد أن Header <code>X-Webhook-Token</code> في MacroDroid يطابق تماماً قيمة <code>SMS_WEBHOOK_TOKEN</code> في Render.",
-                    ].join("\n")
-                  : [
-                      "🔴 <b>وصل إشعار من MacroDroid لكن مفتاح الأمان غير مضبوط في Render!</b>",
-                      "أضف المتغير <code>SMS_WEBHOOK_TOKEN</code> في إعدادات Environment على Render وضع نفس الكلمة في MacroDroid.",
-                    ].join("\n")
-              );
-              res.writeHead(status, { "Content-Type": "application/json" });
-              res.end(JSON.stringify({ ok: false, error: errCode }));
-              return;
-            }
-
-            const result = await processSmsWebhook(bot, appStore, parsed);
-            if (typeof appStore.recordWebhookAttempt === "function") {
-              appStore.recordWebhookAttempt({
-                path: requestUrl.pathname,
-                status: 200,
-                outcome: result.matched ? "matched_paid" : (result.storedUnclaimed ? "stored_unclaimed" : (result.reason || "ok")),
-                detail: `amt=${result.amountLocal || 0} phone=${result.senderPhone || result.txId || ""}`,
-                preview: rawPreview,
-              });
-            }
-
-            if (result.storedUnclaimed && !result.matched && ADMIN_ID) {
-              const methodAr = result.method === "kuraimi_pos" ? "نقطة مشتريات كريمي" : result.method === "binance" ? "باينانس باي" : "محفظة جيب";
-              safeTelegramCall("http.webhook.unclaimedNotice", () =>
-                bot.sendMessage(
-                  ADMIN_ID,
-                  [
-                    `📥 <b>وصل إشعار ${esc(methodAr)} من MacroDroid (جاهز للتحقق الفوري)</b>`,
-                    `💵 <b>المبلغ المستخرج:</b> <code>${esc(result.amountLocal)} ${esc(result.currency || "YER")}</code>`,
-                    `📱 <b>رقم المرسل / المرجع:</b> ${result.senderPhone || result.txId ? `<code>${esc(result.senderPhone || result.txId)}</code>` : "⚠️ <i>لم يُعثر على رقم المرسل في نص الإشعار!</i>"}`,
-                    "",
-                    result.senderPhone || result.txId
-                      ? "✅ فور ضغط العميل «تحقق من الدفع» في التطبيق المصغر سيتم شحن حسابه فوراً."
-                      : "⚠️ تأكد أن MacroDroid يرسل كامل نص الإشعار بما فيه رقم المرسل أو المرجع.",
-                  ].join("\n"),
-                  { parse_mode: "HTML", disable_notification: true }
-                )
-              ).catch(() => {});
-            } else if (result.ignored && !result.duplicate) {
-              notifyWebhookOwner(
-                [
-                  "⚠️ <b>وصل إشعار لـ MacroDroid لكن لم يُقرأ كدفع معتمد:</b>",
-                  `• <b>السبب:</b> <code>${esc(result.reason || "ignored")}</code>`,
-                  `• <b>النص الوارد:</b> <code>${esc(rawPreview || "(فارغ)")}</code>`,
-                ].join("\n")
-              );
-            }
-
-            res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ ok: true, ...result }));
+            await handleSmsPayload(parsed, trimmed);
           } catch (error) {
             logBotError("http.sms_webhook", error, { path: requestUrl.pathname });
             if (typeof appStore.recordWebhookAttempt === "function") {
@@ -1837,7 +1884,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 preview: String(body || "").slice(0, 180),
               });
             }
-            notifyWebhookOwner(`⚠️ <b>خطأ في استقبال Webhook من MacroDroid:</b>\n<code>${esc(error?.message || "invalid payload")}</code>`);
+            notifyWebhookOwner(`⚠️ <b>خطأ في استقبال Webhook من قارئ الإشعارات:</b>\n<code>${esc(error?.message || "invalid payload")}</code>`);
             res.writeHead(400, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ ok: false, error: "invalid sms payload" }));
           }

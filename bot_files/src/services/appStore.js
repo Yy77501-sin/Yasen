@@ -694,12 +694,42 @@ class AppStore {
       accountName: String(saved.accountName || process.env.JEEB_ACCOUNT_NAME || "").trim(),
       yerPerUsd: Math.max(1, Number(saved.yerPerUsd || process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 535)),
       minYer: Math.max(1, Number(saved.minYer || process.env.JEEB_MIN_YER || 200)),
+      hasRuntimeWebhookToken: Boolean(String(saved.webhookToken || "").trim()),
     };
   }
 
+  getEffectiveSmsWebhookToken() {
+    const envToken = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
+    if (envToken) return envToken;
+    return String(this.config?.jeebSettings?.webhookToken || "").trim();
+  }
+
+  generateJeebWebhookToken() {
+    const token = `vx_${crypto.randomBytes(16).toString("hex")}`;
+    const existing = this.config?.jeebSettings && typeof this.config.jeebSettings === "object"
+      ? { ...this.config.jeebSettings }
+      : {};
+    this.config.jeebSettings = {
+      ...this.getJeebSettings(),
+      ...existing,
+      webhookToken: token,
+    };
+    this.persistAll({ immediate: true });
+    return token;
+  }
+
   updateJeebSettings(updates = {}) {
+    const saved = this.config?.jeebSettings && typeof this.config.jeebSettings === "object"
+      ? this.config.jeebSettings
+      : {};
     const current = this.getJeebSettings();
-    const next = { ...current };
+    const next = {
+      accountId: current.accountId,
+      accountName: current.accountName,
+      yerPerUsd: current.yerPerUsd,
+      minYer: current.minYer,
+      ...(saved.webhookToken ? { webhookToken: String(saved.webhookToken).trim() } : {}),
+    };
     if (updates.accountId !== undefined) {
       next.accountId = String(updates.accountId || "").trim();
     }
@@ -714,6 +744,9 @@ class AppStore {
       const min = Number(updates.minYer);
       if (Number.isFinite(min) && min >= 1) next.minYer = min;
     }
+    if (updates.webhookToken !== undefined) {
+      next.webhookToken = String(updates.webhookToken || "").trim();
+    }
     this.config.jeebSettings = next;
     this.persistAll({ immediate: true });
     return this.getJeebSettings();
@@ -726,17 +759,29 @@ class AppStore {
     return list.filter((p) => String(p.method || "").toLowerCase() === targetMethod);
   }
 
+  getPendingGatewayClaims(method = "jeeb") {
+    const m = String(method || "").trim().toLowerCase();
+    return (this.transactions || []).filter(
+      (tx) =>
+        tx &&
+        tx.type === "topup_gateway_pending" &&
+        tx.status === "pending" &&
+        (!m || String(tx.gatewayMethod || "").toLowerCase() === m)
+    );
+  }
+
   findReceivedGatewayPayment(method, normalizedTxId) {
     const m = String(method || "").trim().toLowerCase();
     const tx = String(normalizedTxId || "").trim().toLowerCase();
     if (!m || !tx) return null;
+    const isPhoneAmount = m === "jeeb" || m === "kuraimi_pos";
     const list = this.getReceivedGatewayPayments(m);
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const rec = list[i];
-      if (
-        String(rec.normalizedTxId || "").toLowerCase() === tx ||
-        String(rec.claimedTxId || "").toLowerCase() === tx
-      ) {
+      if (rec.hasTxId && String(rec.normalizedTxId || "").toLowerCase() === tx) {
+        return rec;
+      }
+      if (!isPhoneAmount && rec.claimedTxId && String(rec.claimedTxId || "").toLowerCase() === tx) {
         return rec;
       }
     }
@@ -772,17 +817,20 @@ class AppStore {
       if (!rec || rec.claimed) continue;
       if (targetCurr && String(rec.currency || "").toUpperCase() !== targetCurr) continue;
 
-      const recSender = String(rec.senderPhoneNormalized || rec.senderPhone || "").trim().toLowerCase();
-      if (!recSender) continue;
-      const phoneMatches = recSender === targetSender
-        || (recSender.length >= 9 && targetSender.length >= 9 && recSender.slice(-9) === targetSender.slice(-9));
-      if (!phoneMatches) continue;
-
       const recAmt = Number(rec.amountLocal || 0);
       if (!Number.isFinite(recAmt) || Math.abs(recAmt - targetAmt) > 0.01) continue;
 
       const receivedMs = Date.parse(rec.receivedAt || "");
       if (Number.isFinite(receivedMs) && nowMs - receivedMs > maxAgeMs) continue;
+
+      const recSender = String(rec.senderPhoneNormalized || rec.senderPhone || "").trim().toLowerCase();
+      const recAltTx = rec.hasTxId ? String(rec.normalizedTxId || "").trim().toLowerCase() : "";
+      const phoneMatches = Boolean(recSender) && (
+        recSender === targetSender ||
+        (recSender.length >= 9 && targetSender.length >= 9 && recSender.slice(-9) === targetSender.slice(-9))
+      );
+      const txMatches = Boolean(options.includeTxIdMatch && recAltTx && recAltTx === targetSender);
+      if (!phoneMatches && !txMatches) continue;
 
       return rec;
     }

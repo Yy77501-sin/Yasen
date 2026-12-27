@@ -640,7 +640,7 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
         `📉 <b>الحد الأدنى للإيداع:</b> <code>${minYer} ر.ي</code>`,
         "━━━━━━━━━━━━━━━━━━━",
         "1️⃣ حوّل المبلغ المطلوب من تطبيق <b>جيب (Jaib)</b> إلى الرقم/الحساب أعلاه (اضغط على الرقم للنسخ).",
-        "2️⃣ بعد إتمام التحويل، افتح <b>«التطبيق المصغر»</b> بالأسفل وأدخل <b>المبلغ + هنا رقم حسابك أو الرقم البديل</b> ليتم شحن رصيدك فوراً وتلقائياً.",
+        "2️⃣ بعد إتمام التحويل، افتح <b>«التطبيق المصغر»</b> أو اضغط <b>«🔍 تحقق من الدفع داخل البوت»</b> وأدخل <b>المبلغ + رقم جوالك المرسل أو الرقم البديل</b> ليتم شحن رصيدك فوراً وتلقائياً.",
       ]
     : [
         "📲 <b>Top Up via Jaib Wallet (Auto 24/7)</b>",
@@ -651,7 +651,7 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
         `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
         "━━━━━━━━━━━━━━━━━━━",
         "1️⃣ Transfer the desired amount in <b>Jaib</b> app to the account above (tap to copy).",
-        "2️⃣ After sending, open the <b>Mini App</b> below and enter <b>Amount + your account or alternative number</b> for instant automatic credit.",
+        "2️⃣ After sending, open the <b>Mini App</b> or tap <b>🔍 Verify in Bot Chat</b> and enter <b>Amount + your phone or alternative number</b> for instant automatic credit.",
       ];
 
   const hasPendingJeeb = Boolean(
@@ -683,6 +683,13 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
       },
     ]);
   }
+
+  inline_keyboard.push([
+    {
+      text: isAr ? "🔍 تحقق من الدفع داخل البوت" : "🔍 Verify Payment in Bot",
+      callback_data: "topup:jeeb:submit",
+    },
+  ]);
 
   if (hasPendingJeeb) {
     inline_keyboard.push([
