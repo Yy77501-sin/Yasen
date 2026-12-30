@@ -90,6 +90,37 @@ async function checkSmsProviderBalance(providerKey, appStore) {
     }
   }
 
+  const tgstorexService = require("./tgstorexService");
+  if (tgstorexService.isTgstorexProvider(provider)) {
+    const info = await tgstorexService.checkBalance(provider);
+    if (!info.ok) {
+      return {
+        success: false,
+        key: providerKey,
+        name,
+        balance: "0.00",
+        currency: providerCurrency,
+        formatted: info.message || "تعذر الاتصال بمزود الخدمات",
+        statusText: info.code === "UNAUTHORIZED" ? "مفتاح خاطئ ❌" : "تعذر الاتصال ❌",
+        raw: null,
+        error: info.message || info.code || "tgstorex_error",
+      };
+    }
+    const bal = String(Number(info.balance || 0).toFixed(2));
+    const curr = String(info.currency || "USD").toUpperCase();
+    const sym = curr === "USD" ? "$" : (curr === "RUB" ? "₽" : curr);
+    return {
+      success: true,
+      key: providerKey,
+      name,
+      balance: bal,
+      currency: curr,
+      formatted: `${bal} ${sym}`,
+      statusText: "متصل بنجاح ✅",
+      raw: info,
+    };
+  }
+
   const stormService = require("./stormService");
   if (stormService.isStormProvider(provider)) {
     const info = await stormService.getNumbersInfo(provider);

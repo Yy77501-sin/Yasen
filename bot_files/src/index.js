@@ -2004,6 +2004,10 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           const currencyMeta = getCurrencyMeta(displayCode);
           const balanceDisplay = user ? formatUserBalance(user) : "$0.00";
 
+          if (tgstorexMod.isTgstorexConfigured()) {
+            await tgstorexMod.getTelegramPrices().catch(() => {});
+          }
+
           const starsPricing = getStarsPricing(appStore);
           const premPricing = getTgPremiumPricing(appStore);
 

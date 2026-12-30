@@ -380,8 +380,9 @@
         [
           ["مضبوط بمفتاح API", diag.configured ? "نعم" : "لا — أضف TGSTOREX_API_KEY"],
           ["الحالة", diag.status || "غير مفحوص"],
-          ["طريقة المصادقة المكتشفة", diag.authMode || "-"],
-          ["الأرقام المتاحة", String(diag.countriesCount || 0)],
+          ["رصيد المزود", diag.walletBalance !== null && diag.walletBalance !== undefined ? `$${Number(diag.walletBalance).toFixed(2)}` : "-"],
+          ["الأرقام المتاحة (دول)", String(diag.countriesCount || 0)],
+          ["النجوم وبريميوم", diag.starsReady ? "متصل ✅" : "-"],
           ["الخدمات المسحوبة", String(diag.servicesCount || 0)],
           ["آخر خطأ", diag.lastError || "لا يوجد"],
         ].forEach(([l, v]) => {

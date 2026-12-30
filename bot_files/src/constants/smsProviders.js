@@ -65,6 +65,14 @@ function getSmsProvider(providerKey = "") {
     }
   }
 
+  if (key.startsWith("tg_")) {
+    try {
+      const { getTgReadyProvider } = require("./tgReadyProviders");
+      const envTg = getTgReadyProvider(key);
+      if (envTg) return envTg;
+    } catch (_) {}
+  }
+
   return SMS_PROVIDERS[key] || null;
 }
 

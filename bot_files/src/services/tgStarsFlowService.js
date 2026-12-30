@@ -22,7 +22,8 @@ function getStarsPricing(appStore = null) {
   const enabled = svcCfg?.enabled !== false;
   const marginPercent = Math.max(0, Number(svcCfg?.profitMarginPercent ?? process.env.TGSTOREX_PROFIT_MARGIN_PERCENT ?? 25));
   const rubPerUsd = Math.max(1, Number(svcCfg?.exchangeRateRubPerUsd || RUB_PER_USD || 85));
-  const unitCostUsd = Math.max(0.005, Number(svcCfg?.unitCostUsd || DEFAULT_STAR_COST_USD));
+  const liveUnitUsd = Number(tgstorex.getCachedTelegramPrices?.()?.stars?.unitUsd || 0);
+  const unitCostUsd = Math.max(0.005, Number(svcCfg?.unitCostUsd || (liveUnitUsd > 0 ? liveUnitUsd : DEFAULT_STAR_COST_USD)));
   const overrides = svcCfg?.overrides && typeof svcCfg.overrides === "object" ? svcCfg.overrides : {};
 
   const calcPackRub = (qty) => {
@@ -49,6 +50,9 @@ function normalizeTelegramUsername(raw) {
 async function sendTgStarsMenu(bot, chatId, user, options = {}) {
   const lang = getUserLang(user);
   const appStore = options.appStore || null;
+  if (tgstorex.isTgstorexConfigured()) {
+    await tgstorex.getTelegramPrices().catch(() => {});
+  }
   const pricing = getStarsPricing(appStore);
 
   if (!pricing.enabled) {

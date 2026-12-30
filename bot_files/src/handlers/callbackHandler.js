@@ -140,6 +140,7 @@ const {
   handleCheckSms,
   handleCancelSms,
   handleStormTgLogout,
+  handleTgstorexResendCode,
 } = require("../services/telegramReadyService");
 const {
   buildServiceHub,
@@ -3563,6 +3564,12 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         if (query.data.startsWith("tg_ready:logout:")) {
           const [, , providerKey, activationId] = query.data.split(":");
           await handleStormTgLogout(bot, chatId, query, providerKey, activationId, appStore);
+          return true;
+        }
+
+        if (query.data.startsWith("tg_ready:resend:")) {
+          const [, , providerKey, activationId] = query.data.split(":");
+          await handleTgstorexResendCode(bot, chatId, query, providerKey, activationId, appStore);
           return true;
         }
 

@@ -565,11 +565,16 @@ function getTgPremiumPricing(appStore = null) {
   const marginPct = Math.max(0, Number(cfg?.profitMarginPercent ?? process.env.TGSTOREX_PROFIT_MARGIN_PERCENT ?? 25));
   const rubPerUsd = Math.max(1, Number(cfg?.exchangeRateRubPerUsd || RUB_PER_USD || 85));
   const overrides = cfg?.overrides && typeof cfg.overrides === "object" ? cfg.overrides : {};
-  const baseUsd = { 3: 11.99, 6: 15.99, 12: 28.99 };
+  const livePrem = tgstorexService.getCachedTelegramPrices?.()?.premium || {};
+  const baseUsd = {
+    3: Number(livePrem[3] || livePrem["3"] || 12.97),
+    6: Number(livePrem[6] || livePrem["6"] || 17.29),
+    12: Number(livePrem[12] || livePrem["12"] || 31.34),
+  };
   const getPriceRub = (months) => {
     const ov = Number(overrides[String(months)] || 0);
     if (ov > 0) return Number(ov.toFixed(2));
-    return Number((Number(baseUsd[months] || 11.99) * (1 + marginPct / 100) * rubPerUsd).toFixed(2));
+    return Number((Number(baseUsd[months] || 12.97) * (1 + marginPct / 100) * rubPerUsd).toFixed(2));
   };
   return { marginPct, rubPerUsd, getPriceRub };
 }
@@ -1067,6 +1072,9 @@ async function handleProAccountsCallback(bot, query, appStore) {
     // Automated Telegram Premium flow
     if (data === "pro:tgprem") {
       clearUserState(user.userId);
+      if (tgstorexService.isTgstorexConfigured()) {
+        await tgstorexService.getTelegramPrices().catch(() => {});
+      }
       const pricing = getTgPremiumPricing(appStore);
       const plans = [
         { months: 3, label: lang === "ar" ? "3 أشهر" : "3 Months" },
@@ -1406,6 +1414,7 @@ async function handleProAccountsTextInput(bot, msg, appStore) {
 }
 
 module.exports = {
+  getTgPremiumPricing,
   sendProAccountsHome,
   handleProAccountsCallback,
   handleProAccountsTextInput,

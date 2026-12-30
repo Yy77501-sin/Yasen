@@ -9,12 +9,14 @@ function isProviderConfigured() {
   );
 }
 
-async function executeGameTopupOrder({ game, playerId, zoneId = "", packageItem = null, quantity = null, idempotencyKey = "" }) {
+async function executeGameTopupOrder({ game, playerId, zoneId = "", packageItem = null, quantity = null, parameters = null, idempotencyKey = "" }) {
   // Primary unified provider: tgstorex.com (when TGSTOREX_API_KEY is configured on Render)
   if (tgstorexService.isTgstorexConfigured()) {
     const pkgName = packageItem ? String(packageItem.units_en || packageItem.units_ar || "") : "";
     const qty = packageItem ? 1 : Math.max(1, Number(quantity || 1));
     const res = await tgstorexService.buyGameTopupOrder({
+      packageId: Number(packageItem?.providerPackageId || 0),
+      parameters: parameters || packageItem?.parameters || null,
       serviceId: String(game?.providerServiceId || game?.key || ""),
       gameKey: String(game?.key || ""),
       playerId: String(playerId || ""),
