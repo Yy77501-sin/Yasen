@@ -161,6 +161,8 @@ const {
   buildSmmRenderGuideMenu,
   buildManualSmmListMenu,
   buildSingleManualSmmMenu,
+  buildPaymentMethodsHub,
+  buildBackupManagerHub,
 } = require("../services/adminCommandCenterService");
 const {
   CUSTOM_EMOJI_SLOTS,
@@ -239,7 +241,7 @@ async function handleAdminCallbacks(bot, query, appStore) {
       case "admin:toggle_maintenance": {
         const result = appStore.toggleMaintenanceMode();
         const alertText = result.maintenanceMode
-          ? `🔴 تم إيقاف البوت للصيانة.\nالرسالة للعملاء: ${result.maintenanceMessage}`
+          ? `🔴 تم إيقاف البوت والتطبيق المصغر للصيانة.\nالرسالة: Bot stopped update`
           : "🟢 تم تشغيل البوت وعاد للعمل للجميع.";
         await safeTelegramCall("admin.toggleMaintenance.answer", () =>
           bot.answerCallbackQuery(query.id, { text: alertText, show_alert: true })
@@ -249,6 +251,34 @@ async function handleAdminCallbacks(bot, query, appStore) {
           lang: getUserLang(appStore.findUserById(query.from.id)),
           appStore,
         });
+        return true;
+      }
+
+      case "admin:payment_methods": {
+        clearUserState(query.from.id);
+        const menu = buildPaymentMethodsHub(appStore);
+        await safeTelegramCall("admin.paymentMethods", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:backup_manager": {
+        clearUserState(query.from.id);
+        const menu = buildBackupManagerHub(appStore);
+        await safeTelegramCall("admin.backupManager", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
         return true;
       }
 

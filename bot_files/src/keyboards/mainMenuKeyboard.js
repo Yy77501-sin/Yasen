@@ -421,18 +421,14 @@ function getAdminPanelKeyboard(lang = "ar", options = {}) {
       ],
       [
         { text: isAr ? "👥 العملاء والأرصدة" : "👥 Users & Balances", callback_data: "admin:users_hub" },
-        { text: isAr ? "📢 إذاعة للعملاء" : "📢 Broadcast", callback_data: "admin:broadcast" },
-      ],
-      [
-        { text: isAr ? "📲 محفظة جيب (MacroDroid)" : "📲 Jaib & MacroDroid", callback_data: "admin:jeeb_hub" },
         { text: isAr ? "💳 شحن رصيدي (المالك)" : "💳 Topup Owner", callback_data: "admin:add_my_balance" },
       ],
       [
+        { text: isAr ? "💳 إدارة طرق الدفع (جيب وآخرون)" : "💳 Payment Methods Management", callback_data: "admin:payment_methods", style: "primary" },
         { text: isAr ? "✨ الرموز المتحركة والأيقونات" : "✨ Animated Icons", callback_data: "admin:custom_emojis", style: "primary" },
       ],
       [
-        { text: isAr ? "💾 نسخة احتياطية كاملة" : "💾 Full Backup", callback_data: "admin:acc_export_json" },
-        { text: isAr ? "🗑 تصفير شامل (بدء من الصفر)" : "🗑 Factory Reset", callback_data: "admin:reset_confirm", style: "danger" },
+        { text: isAr ? "💾 رفع ودفع نسخة احتياطية للبوت" : "💾 Backup Upload & Push", callback_data: "admin:backup_manager", style: "success" },
       ],
       [
         { text: isAr ? "🔙 العودة للقائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" },

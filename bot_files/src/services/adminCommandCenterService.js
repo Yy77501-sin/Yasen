@@ -1343,6 +1343,59 @@ function buildSingleManualSmmMenu(appStore, manualId) {
   };
 }
 
+function buildPaymentMethodsHub(appStore) {
+  const settings = appStore.getJeebSettings();
+  const accOk = Boolean(settings.accountId && settings.accountId !== "123456789");
+  const lines = [
+    "💳 <b>إدارة طرق الدفع المركزية (TopSIM)</b>",
+    LINE,
+    `• <b>محفظة جيب (Jaib / MacroDroid):</b> ${accOk ? `<code>${escapeHtml(settings.accountId)}</code> ✅` : "🔴 <i>غير مضبوط</i>"}`,
+    `• <b>تحويلات الكوريمي / نقاط البيع:</b> 🟢 مفعلة`,
+    `• <b>بوابات العملات الرقمية (Cryptomus / CryptoBot):</b> ${process.env.CRYPTOMUS_MERCHANT_ID || process.env.CRYPTO_PAY_TOKEN ? "🟢 مرتبطة" : "🟡 بدون مفتاح"}`,
+    `• <b>نجوم تيليجرام (Telegram Stars):</b> 🟢 مفعلة تلقائياً`,
+    LINE,
+    "<i>اختر البوابة أو الطريقة التي تريد تعديل إعداداتها:</i>",
+  ];
+
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "📲 محفظة جيب (Jaib & MacroDroid)", callback_data: "admin:jeeb_hub", style: "primary" }],
+        [{ text: "💳 تحويلات الكوريمي والبطاقات", callback_data: "admin:kuraimi_hub" }],
+        [{ text: "💎 إعدادات العملات الرقمية", callback_data: "admin:crypto_hub" }],
+        [{ text: "⭐ إعدادات نجوم تيليجرام", callback_data: "admin:stars_hub" }],
+        [{ text: "🔙 العودة للوحة المالك", callback_data: "admin:panel" }],
+      ],
+    },
+  };
+}
+
+function buildBackupManagerHub(appStore) {
+  const usersCount = (appStore.getUsers ? appStore.getUsers() : []).length;
+  const txCount = Array.isArray(appStore.transactions) ? appStore.transactions.length : 0;
+  const lines = [
+    "💾 <b>نظام النسخ الاحتياطي (رفع ودفح النسخ)</b>",
+    LINE,
+    `• <b>العملاء المسجلون:</b> <code>${usersCount}</code>`,
+    `• <b>المعاملات المحفوظة:</b> <code>${txCount}</code>`,
+    LINE,
+    "💡 يمكنك تنزيل نسخة احتياطية بصيغة JSON لحفظ بيانات البوت، أو رفع ملف نسخة احتياطية سابقة لاستعادة كافة البيانات فوراً.",
+  ];
+
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "📥 تنزيل نسخة احتياطية كاملة (JSON)", callback_data: "admin:acc_export_json", style: "success" }],
+        [{ text: "📤 رفع واستعادة نسخة احتياطية (Restore)", callback_data: "admin:restore_data", style: "primary" }],
+        [{ text: "🗂 حفظ السيرفر تلقائياً", callback_data: "admin:upload_data" }],
+        [{ text: "🔙 العودة للوحة المالك", callback_data: "admin:panel" }],
+      ],
+    },
+  };
+}
+
 module.exports = {
   getHubMeta,
   maskKey,
@@ -1365,4 +1418,6 @@ module.exports = {
   buildSmmRenderGuideMenu,
   buildManualSmmListMenu,
   buildSingleManualSmmMenu,
+  buildPaymentMethodsHub,
+  buildBackupManagerHub,
 };
