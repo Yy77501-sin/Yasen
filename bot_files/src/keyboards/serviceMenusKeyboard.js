@@ -1,4 +1,5 @@
 const { t } = require("../locales");
+const { formatRubInCurrency, formatUsdPrice } = require("../utils/formatters");
 
 function chunkButtons(items, mapFn, perRow = 2) {
   const rows = [];
@@ -63,7 +64,7 @@ function getVirtualNumbersCountriesKeyboard(appName, countries, pageIndex, total
 
   for (let index = 0; index < countries.length; index += 2) {
     rows.push(countries.slice(index, index + 2).map((country) => ({
-      text: `${country.flag} ${lang === "ar" ? country.name_ar : country.name_en || country.name_ar} — ${country.sellPrice} RUB`,
+      text: `${country.flag} ${lang === "ar" ? country.name_ar : country.name_en || country.name_ar} — ${formatRubInCurrency(country.sellPrice, "USD")}`,
       callback_data: `service_menu:virtual_numbers:country:${encodedAppName}:${country.id}:${pageIndex}`,
     })));
   }
@@ -332,7 +333,7 @@ function getGameTopupGamesKeyboard(games, categoryKey, pageIndex, totalPages, la
     callback_data: `gt:g:${game.key}:${categoryKey}`,
   }));
 
-  rows.push([{ text: lang === "ar" ? "رجوع" : "Back", callback_data: "service:game_topup" }]);
+  rows.push([{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "service:game_topup" }]);
   return { inline_keyboard: rows };
 }
 
@@ -346,14 +347,17 @@ function getGameTopupPackagesKeyboard(game, categoryKey, pageIndex, lang = "ar")
 
   game.packages.forEach((item, index) => {
     const callback = `gt:p:${game.key}:${index}:${categoryKey}`;
+    const usdPrice = Number(item.priceUsd ?? 0) > 0
+      ? formatUsdPrice(item.priceUsd)
+      : formatRubInCurrency(item.priceRub ?? 0, "USD");
     rows.push([
       { text: lang === "ar" ? item.units_ar : item.units_en, callback_data: callback },
-      { text: item.priceLabel || `$${Number(item.priceUsd ?? item.priceRub ?? 0).toFixed(2)}`, callback_data: callback },
+      { text: item.priceLabel || usdPrice, callback_data: callback },
     ]);
   });
 
   rows.push([{ text: lang === "ar" ? "🛠️ شحن مخصص" : "🛠️ Custom Top-up", callback_data: `gt:c:${game.key}:${categoryKey}` }]);
-  rows.push([{ text: lang === "ar" ? "رجوع" : "Back", callback_data: `gt:cat:${categoryKey}` }]);
+  rows.push([{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: `gt:cat:${categoryKey}` }]);
 
   return { inline_keyboard: rows };
 }

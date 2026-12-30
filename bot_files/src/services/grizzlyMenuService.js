@@ -3,6 +3,7 @@ const { grizzlyServices, grizzlyCountries, getGrizzlyServiceCode, getGrizzlyCoun
 const { getGrizzlyCountriesKeyboard } = require("../keyboards/grizzlyKeyboard");
 const { sendOrEditMessage } = require("./profileService");
 const { getUserLang, t, getArray } = require("../locales");
+const { formatRubInCurrency } = require("../utils/formatters");
 
 const PAGE_SIZE = 36;
 
@@ -24,7 +25,7 @@ function buildCountryButton(lang, id, apiPrice) {
   return {
     id: String(id),
     price: finalPriceRub,
-    text: `₽${finalPriceRub} : ${country.flag} ${name} 🚀`,
+    text: `${formatRubInCurrency(finalPriceRub, "USD")} : ${country.flag} ${name} 🚀`,
   };
 }
 
@@ -119,7 +120,7 @@ async function sendGrizzlyCountryDetails(bot, chatId, user, serviceCode, country
   const countryName = lang === "ar"
     ? country.name_ar || t(lang, `grizzly_country_${countryId}`) || t(lang, "grizzly_country_other")
     : t(lang, `grizzly_country_${countryId}`) || country.name_ar || t(lang, "grizzly_country_other");
-  const priceText = finalPriceRub === null ? t(lang, "grizzly_price_unavailable") : `${finalPriceRub} RUB`;
+  const priceText = finalPriceRub === null ? t(lang, "grizzly_price_unavailable") : `${formatRubInCurrency(finalPriceRub, "USD")} USD`;
   const serviceLabel = findServiceLabel(lang, serviceCode);
 
   const body = t(lang, "grizzly_selected_body")

@@ -4,7 +4,14 @@ const { safeTelegramCall } = require("./telegramSafe");
 const { logBotError } = require("./errorLogger");
 const { getUserLang } = require("../locales");
 const { setUserState, getUserState, clearUserState } = require("./stateStore");
-const { escapeHtml, formatRubInCurrency, formatUserBalance, getUserDisplayCurrency, RUB_PER_USD } = require("../utils/formatters");
+const {
+  escapeHtml,
+  formatRubInCurrency,
+  formatUsdPrice,
+  formatUserBalance,
+  getUserUsdBalance,
+  RUB_PER_USD,
+} = require("../utils/formatters");
 const { buildVaultxServiceCard } = require("../utils/serviceHeroCards");
 const { withUserLock } = require("./userLock");
 const tgstorexService = require("./tgstorexService");
@@ -626,7 +633,7 @@ function buildDurationsKeyboard(lang, category, app, plan) {
   for (const duration of durations) {
     const callback = `pro:dur:${category.key}:${app.key}:${plan.key}:${duration.key}`;
     rows.push([
-      { text: `${duration.price}$`, callback_data: callback },
+      { text: formatUsdPrice(duration.price), callback_data: callback },
       { text: lang === "ar" ? duration.label_ar : duration.label_en, callback_data: callback },
     ]);
   }
@@ -670,12 +677,13 @@ function applyTemplate(text, data) {
 }
 
 function buildSummaryText(lang, draft) {
+  const priceDisplay = formatUsdPrice(draft.price);
   if (lang === "ar") {
     return vaultCard(
       "♦️ ❨ فـاتـــورة تـأكـيـــد الـطـلـــب ❩ ♦️",
       [
         `🔹 الخدمة: ${escapeHtml(draft.appName)} - ${escapeHtml(draft.planName)} | ⏳ المدة: ${escapeHtml(draft.durationLabel)}`,
-        `⚙️ التفعيل: ${escapeHtml(draft.methodLabel)} | 💰 الإجمالي المطلوب: ${draft.price}$`,
+        `⚙️ التفعيل: ${escapeHtml(draft.methodLabel)} | 💰 الإجمالي المطلوب: ${priceDisplay}`,
         "⚠️ يتم التنفيذ يدوياً للأمان (يستغرق 1 إلى 12 ساعة).",
       ],
       "⬇️ يرجى مراجعة طلبك والضغط على تأكيد لإتمامه ⬇️"
@@ -686,7 +694,7 @@ function buildSummaryText(lang, draft) {
     "♦️ ❨ ORDER CONFIRMATION INVOICE ❩ ♦️",
     [
       `🔹 Service: ${escapeHtml(draft.appName)} - ${escapeHtml(draft.planName)} | ⏳ Duration: ${escapeHtml(draft.durationLabel)}`,
-      `⚙️ Activation: ${escapeHtml(draft.methodLabel)} | 💰 Total: ${draft.price}$`,
+      `⚙️ Activation: ${escapeHtml(draft.methodLabel)} | 💰 Total: ${priceDisplay}`,
       "⚠️ Manual secure execution (takes 1 to 12 hours).",
     ],
     "⬇️ Please review your request and press confirm ⬇️"
@@ -922,21 +930,29 @@ async function confirmOrder(bot, query, appStore) {
     return true;
   }
 
+  const priceUsd = Number(draft.price || 0);
+  const chargeRub = Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
   const freshUser = appStore.findUserById(user.userId);
-  if (!freshUser || Number(freshUser.balance || 0) < Number(draft.price)) {
+  if (!freshUser || !Number.isFinite(priceUsd) || priceUsd <= 0 || getUserUsdBalance(freshUser) + 0.0001 < priceUsd) {
     await safeTelegramCall("pro.confirm.insufficient", () =>
       bot.answerCallbackQuery(query.id, { text: texts.insufficient, show_alert: true })
     );
     return true;
   }
 
-  appStore.deductBalance(user.userId, Number(draft.price));
+  if (!appStore.spendUsdEquivalent(user.userId, priceUsd, RUB_PER_USD)) {
+    await safeTelegramCall("pro.confirm.insufficient", () =>
+      bot.answerCallbackQuery(query.id, { text: texts.insufficient, show_alert: true })
+    );
+    return true;
+  }
   appStore.incrementTransactions(user.userId);
   const tx = appStore.addTransaction({
     type: "pro_accounts_order",
     serviceKey: "pro_accounts",
     userId: user.userId,
-    amount: Number(draft.price),
+    amount: chargeRub,
+    amountUsd: priceUsd,
     status: "pending",
     proOrder: {
       ...draft,
@@ -952,7 +968,7 @@ async function confirmOrder(bot, query, appStore) {
     `🏷️ Plan: ${escapeHtml(draft.planName)}`,
     `⏳ Duration: ${escapeHtml(draft.durationLabel)}`,
     `⚙️ Method: ${escapeHtml(draft.methodLabel)}`,
-    `💵 Total: ${draft.price}$`,
+    `💵 Total: $${priceUsd.toFixed(2)}`,
     draft.inputMode === "url"
       ? `🔗 URL: <code>${escapeHtml(draft.userInput || "-")}</code>`
       : `🔐 Credentials: <code>${escapeHtml(draft.userInput || "-")}</code>`,
@@ -1085,7 +1101,7 @@ async function handleProAccountsCallback(bot, query, appStore) {
         bot,
         chatId,
         [
-          "💎 <b>تيليجرام بريميوم (Telegram Premium)</b>",
+          lang === "ar" ? "💎 <b>تيليجرام بريميوم (Telegram Premium)</b>" : "💎 <b>Telegram Premium</b>",
           FRAME,
           lang === "ar"
             ? "تفعيل رسمي ومباشر على حسابك عبر اليوزرنيم بدون كلمة مرور!"
@@ -1096,7 +1112,7 @@ async function handleProAccountsCallback(bot, query, appStore) {
         {
           inline_keyboard: [
             ...plans.map((p) => [{
-              text: `💎 ${p.label} — ${formatRubInCurrency(pricing.getPriceRub(p.months), getUserDisplayCurrency(user), pricing.rubPerUsd)}`,
+              text: `💎 ${p.label} — ${formatRubInCurrency(pricing.getPriceRub(p.months), "USD", pricing.rubPerUsd)}`,
               callback_data: `pro:tgprem:plan:${p.months}`,
             }]),
             [{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "service:pro_accounts" }],
@@ -1113,7 +1129,7 @@ async function handleProAccountsCallback(bot, query, appStore) {
       if (![3, 6, 12].includes(months)) return true;
       const pricing = getTgPremiumPricing(appStore);
       const totalRub = pricing.getPriceRub(months);
-      const totalDisplay = formatRubInCurrency(totalRub, getUserDisplayCurrency(user), pricing.rubPerUsd);
+      const totalDisplay = formatRubInCurrency(totalRub, "USD", pricing.rubPerUsd);
       setUserState(user.userId, "PRO_AWAIT_TGPREM_USER", { months, totalRub });
       await sendOrEditMessage(
         bot,
@@ -1142,20 +1158,24 @@ async function handleProAccountsCallback(bot, query, appStore) {
         }
         const fresh = appStore.findUserById(user.userId);
         const curPricing = getTgPremiumPricing(appStore);
-        const reqDisplay = formatRubInCurrency(totalRub, getUserDisplayCurrency(fresh || user), curPricing.rubPerUsd);
+        const reqDisplay = formatRubInCurrency(totalRub, "USD", curPricing.rubPerUsd);
         if (!fresh || Number(fresh.balance || 0) < Number(totalRub || 0)) {
           clearUserState(user.userId);
           await bot.editMessageText(
-            `❌ رصيدك غير كافٍ. المطلوب: <b>${escapeHtml(reqDisplay)}</b>`,
-            { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع", callback_data: "menu:digital_hub" }]] } }
+            lang === "en"
+              ? `❌ Insufficient balance. Required: <b>${escapeHtml(reqDisplay)}</b>`
+              : `❌ رصيدك غير كافٍ. المطلوب: <b>${escapeHtml(reqDisplay)}</b>`,
+            { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: lang === "en" ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] } }
           );
           return;
         }
         if (!tgstorexService.isTgstorexConfigured()) {
           clearUserState(user.userId);
           await bot.editMessageText(
-            "⚠️ <b>الخدمة غير متاحة مؤقتاً حالياً.</b>\nلم يتم خصم أي مبلغ من رصيدك.",
-            { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع", callback_data: "menu:digital_hub" }]] } }
+            lang === "en"
+              ? "⚠️ <b>Service temporarily unavailable.</b>\nNo funds were deducted from your balance."
+              : "⚠️ <b>الخدمة غير متاحة مؤقتاً حالياً.</b>\nلم يتم خصم أي مبلغ من رصيدك.",
+            { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: lang === "en" ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] } }
           );
           return;
         }
@@ -1166,8 +1186,10 @@ async function handleProAccountsCallback(bot, query, appStore) {
         if (!res.ok) {
           appStore.addBalance(user.userId, totalRub);
           await bot.editMessageText(
-            `❌ <b>تعذر تفعيل الاشتراك حالياً</b>\n${escapeHtml(tgstorexService.sanitizeTgstorexPublicError(res.message))}\n♻️ <b>تم إعادة كامل المبلغ إلى رصيدك تلقائياً.</b>`,
-            { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع", callback_data: "menu:digital_hub" }]] } }
+            lang === "en"
+              ? `❌ <b>Unable to activate subscription right now</b>\n${escapeHtml(tgstorexService.sanitizeTgstorexPublicError(res.message, "Unable to complete request right now. Please try again later."))}\n♻️ <b>Full amount has been automatically refunded to your balance.</b>`
+              : `❌ <b>تعذر تفعيل الاشتراك حالياً</b>\n${escapeHtml(tgstorexService.sanitizeTgstorexPublicError(res.message))}\n♻️ <b>تم إعادة كامل المبلغ إلى رصيدك تلقائياً.</b>`,
+            { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: lang === "en" ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] } }
           );
           return;
         }
@@ -1201,16 +1223,26 @@ async function handleProAccountsCallback(bot, query, appStore) {
         }).catch(() => {});
         const after = appStore.findUserById(user.userId);
         await bot.editMessageText(
-          [
-            "✅ <b>تم تنفيذ طلب تيليجرام بريميوم بنجاح!</b>",
-            FRAME,
-            `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(formatBoostOrderDisplayId(tx?.id || res.orderId))}</code>`,
-            `💎 <b>المدة:</b> ${months} أشهر`,
-            `👤 <b>الحساب:</b> <code>@${escapeHtml(username)}</code>`,
-            `💰 <b>المبلغ المخصوم:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, getUserDisplayCurrency(after || user), pricing.rubPerUsd))}</code>`,
-            `💳 <b>الرصيد المتبقي:</b> <code>${escapeHtml(formatUserBalance(after || user))}</code>`,
-          ].join("\n"),
-          { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }]] } }
+          lang === "en"
+            ? [
+                "✅ <b>Telegram Premium Order Completed!</b>",
+                FRAME,
+                `🆔 <b>Order ID:</b> <code>${escapeHtml(formatBoostOrderDisplayId(tx?.id || res.orderId))}</code>`,
+                `💎 <b>Duration:</b> ${months} Months`,
+                `👤 <b>Account:</b> <code>@${escapeHtml(username)}</code>`,
+                `💰 <b>Amount Deducted:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, "USD", pricing.rubPerUsd))}</code>`,
+                `💳 <b>Remaining Balance:</b> <code>${escapeHtml(formatUserBalance(after || user))}</code>`,
+              ].join("\n")
+            : [
+                "✅ <b>تم تنفيذ طلب تيليجرام بريميوم بنجاح!</b>",
+                FRAME,
+                `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(formatBoostOrderDisplayId(tx?.id || res.orderId))}</code>`,
+                `💎 <b>المدة:</b> ${months} أشهر`,
+                `👤 <b>الحساب:</b> <code>@${escapeHtml(username)}</code>`,
+                `💰 <b>المبلغ المخصوم:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, "USD", pricing.rubPerUsd))}</code>`,
+                `💳 <b>الرصيد المتبقي:</b> <code>${escapeHtml(formatUserBalance(after || user))}</code>`,
+              ].join("\n"),
+          { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: lang === "en" ? "🔙 Back to Digital Hub" : "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }]] } }
         );
       });
       return true;
@@ -1338,7 +1370,13 @@ async function handleProAccountsTextInput(bot, msg, appStore) {
     if (state.name === "PRO_AWAIT_TGPREM_USER") {
       const cleanUser = value.replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, "").replace(/^@+/, "").replace(/[/?#].*$/, "").trim();
       if (!/^[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(cleanUser)) {
-        await bot.sendMessage(msg.chat.id, "⚠️ يرجى إرسال يوزرنيم تيليجرام صحيح (مثال: <code>@username</code>).", { parse_mode: "HTML" });
+        await bot.sendMessage(
+          msg.chat.id,
+          lang === "en"
+            ? "⚠️ Please send a valid Telegram username (example: <code>@username</code>)."
+            : "⚠️ يرجى إرسال يوزرنيم تيليجرام صحيح (مثال: <code>@username</code>).",
+          { parse_mode: "HTML" }
+        );
         return true;
       }
       const months = Number(state.months || state.data?.months || 3);
@@ -1347,19 +1385,27 @@ async function handleProAccountsTextInput(bot, msg, appStore) {
       setUserState(user.userId, "PRO_TGPREM_CONFIRM", { months, username: cleanUser, totalRub, idempotencyKey });
       await bot.sendMessage(
         msg.chat.id,
-        [
-          "🧾 <b>تأكيد طلب تيليجرام بريميوم</b>",
-          FRAME,
-          `💎 <b>المدة:</b> ${months} أشهر`,
-          `👤 <b>الحساب:</b> <code>@${escapeHtml(cleanUser)}</code>`,
-          `💰 <b>الإجمالي:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, getUserDisplayCurrency(user), getTgPremiumPricing(appStore).rubPerUsd))}</code>`,
-        ].join("\n"),
+        lang === "en"
+          ? [
+              "🧾 <b>Confirm Telegram Premium Order</b>",
+              FRAME,
+              `💎 <b>Duration:</b> ${months} Months`,
+              `👤 <b>Account:</b> <code>@${escapeHtml(cleanUser)}</code>`,
+              `💰 <b>Total:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, "USD", getTgPremiumPricing(appStore).rubPerUsd))}</code>`,
+            ].join("\n")
+          : [
+              "🧾 <b>تأكيد طلب تيليجرام بريميوم</b>",
+              FRAME,
+              `💎 <b>المدة:</b> ${months} أشهر`,
+              `👤 <b>الحساب:</b> <code>@${escapeHtml(cleanUser)}</code>`,
+              `💰 <b>الإجمالي:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, "USD", getTgPremiumPricing(appStore).rubPerUsd))}</code>`,
+            ].join("\n"),
         {
           parse_mode: "HTML",
           reply_markup: {
             inline_keyboard: [
-              [{ text: "✅ تأكيد ودفع الآن", callback_data: "pro:tgprem:confirm", style: "success" }],
-              [{ text: "❌ إلغاء", callback_data: "pro:tgprem", style: "danger" }],
+              [{ text: lang === "en" ? "✅ Confirm & Pay" : "✅ تأكيد ودفع الآن", callback_data: "pro:tgprem:confirm", style: "success" }],
+              [{ text: lang === "en" ? "❌ Cancel" : "❌ إلغاء", callback_data: "pro:tgprem", style: "danger" }],
             ],
           },
         }
@@ -1414,6 +1460,7 @@ async function handleProAccountsTextInput(bot, msg, appStore) {
 }
 
 module.exports = {
+  PRO_CATALOG,
   getTgPremiumPricing,
   sendProAccountsHome,
   handleProAccountsCallback,

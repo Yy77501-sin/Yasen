@@ -43,9 +43,11 @@ const http = require("http");
 const TelegramBot = require("node-telegram-bot-api");
 const {
   ADMIN_ID,
+  ADMIN_IDS,
   isAdminUser,
   BOT_TOKEN,
   ADMIN_CHANNEL_ID,
+  PRO_ACCOUNTS_CHANNEL_ID,
   PUBLIC_BASE_URL,
   getRuntimePublicBaseUrl,
   TELEGRAM_WEBAPP_URL,
@@ -57,6 +59,7 @@ const { isNetworkPermissionError } = require("./utils/network");
 const {
   requestNumber,
   getSmsStatus,
+  setSmsStatus,
   cancelNumber,
   getGrizzlyVirtualNumberCatalog,
   getServicePrices,
@@ -141,19 +144,32 @@ const { withUserLock } = require("./services/userLock");
 const { checkRateLimit } = require("./services/securityGuard");
 const { peekRefundable, claimRefund, ownsActivation, providerCancelAccepted, REFUND_DENIED_AR } = require("./services/refundGuard");
 const { verifyNumberPrice } = require("./services/priceGuard");
-const { getUserUsdBalance, RUB_PER_USD } = require("./utils/formatters");
+const {
+  getUserUsdBalance,
+  RUB_PER_USD,
+  escapeHtml,
+  formatRubInCurrency,
+  formatUsdPrice,
+  formatUserBalance,
+} = require("./utils/formatters");
 const {
   renderVaultXWebAppPage,
   getWebAppProfile,
   getWebAppTransactions,
 } = require("./services/webAppUiService");
 const {
+  READY_SERVICES,
   getReadyProvidersMeta,
   resolvePublicServerKey,
   getReadyCountries,
+  getReadyServiceConfig,
+  getReadyProviderCandidates,
   setSelectedReadyServer,
   executeReadyBuy,
+  startSmsPoller,
 } = require("./services/telegramReadyService");
+const tgstorexService = require("./services/tgstorexService");
+const stormService = require("./services/stormService");
 
 if (!BOT_TOKEN) {
   throw new Error("BOT_TOKEN is missing. Add it to your environment before starting the bot.");
@@ -301,12 +317,13 @@ async function handleCryptoWebhookEvent(event) {
   }
 
   const lang = getUserLang(updatedUser || appStore.findUserById(userId) || { language: "ar" });
+  const creditedUsdLabel = formatRubInCurrency(creditedRub, "USD", RUB_PER_USD, { precise: true });
   await safeTelegramCall("cryptoWebhook.notifyUser", () =>
     bot.sendMessage(
       userId,
       lang === "ar"
-        ? `✅ تم شحن رصيدك بنجاح عبر Crypto Pay\n💰 المبلغ: ${creditedRub} RUB`
-        : `✅ Your balance has been topped up via Crypto Pay\n💰 Amount: ${creditedRub} RUB`
+        ? `✅ تم شحن رصيدك بنجاح عبر Crypto Pay\n💰 المبلغ: ${creditedUsdLabel} USD`
+        : `✅ Your balance has been topped up via Crypto Pay\n💰 Amount: ${creditedUsdLabel} USD`
     )
   );
 
@@ -431,12 +448,15 @@ async function handleCryptomusWebhookEvent(rawBody, parsedPayload) {
   }
 
   const lang = getUserLang(updatedUser || appStore.findUserById(userId) || { language: "ar" });
+  const creditedUsdLabel = amountUsd > 0
+    ? formatUsdPrice(amountUsd)
+    : formatRubInCurrency(amountRub, "USD", RUB_PER_USD, { precise: true });
   await safeTelegramCall("cryptomusWebhook.notifyUser", () =>
     bot.sendMessage(
       userId,
       lang === "ar"
-        ? `✅ تم شحن رصيدك بنجاح عبر Cryptomus\n💰 المبلغ: ${amountRub} RUB`
-        : `✅ Your balance has been topped up via Cryptomus\n💰 Amount: ${amountRub} RUB`
+        ? `✅ تم شحن رصيدك بنجاح عبر Cryptomus\n💰 المبلغ: ${creditedUsdLabel} USD`
+        : `✅ Your balance has been topped up via Cryptomus\n💰 Amount: ${creditedUsdLabel} USD`
     )
   );
 
@@ -524,15 +544,19 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
     const n = Number(value);
     return Number.isFinite(n) && n >= 0.01 && Math.abs(n * 100 - Math.round(n * 100)) < 1e-6 ? n : 0;
   };
-  // يخصم قيمة بالدولار من محفظة الدولار أولاً ثم الباقي من محفظة الروبل
+  // يخصم قيمة بالدولار من رصيد العميل الموحد بالدولار (usdBalance أولاً ثم المكافئ من balance)
   const spendUsd = (userId, amountUsd) => {
     const user = appStore.findUserById(userId);
-    if (!user || getUserUsdBalance(user) < amountUsd) return false;
-    const fromUsd = Math.min(Number(user.usdBalance || 0), amountUsd);
-    const fromRub = Number(((amountUsd - fromUsd) * RUB_PER_USD).toFixed(2));
-    if (fromRub > Number(user.balance || 0) + 0.01) return false;
+    const needUsd = Number(amountUsd || 0);
+    if (!user || !Number.isFinite(needUsd) || needUsd <= 0 || getUserUsdBalance(user) + 0.0001 < needUsd) return false;
+    if (typeof appStore.spendUsdEquivalent === "function") {
+      return appStore.spendUsdEquivalent(userId, needUsd, Math.max(1, RUB_PER_USD));
+    }
+    const fromUsd = Math.min(Number(user.usdBalance || 0), needUsd);
+    const fromRub = Number(((needUsd - fromUsd) * RUB_PER_USD).toFixed(2));
+    if (fromRub > Number(user.balance || 0) + 0.05) return false;
     if (fromUsd > 0) appStore.deductUsdBalance(userId, fromUsd);
-    if (fromRub > 0) appStore.deductBalance(userId, fromRub);
+    if (fromRub > 0) appStore.deductBalance(userId, Math.min(Number(user.balance || 0), fromRub));
     return true;
   };
 
@@ -980,44 +1004,44 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           }
           await withUserLock(userId, async () => {
           const targetId = Number(payload?.target_id || 0);
-          const currency = String(payload?.currency || "RUB").toUpperCase();
           const amount = parseMoney(payload?.amount);
           const sender = appStore.findUserById(userId);
           const receiver = appStore.findUserById(targetId);
-          if (!sender || !receiver || !amount || targetId === userId || !["USD", "RUB"].includes(currency)) {
+          const senderLang = getUserLang(sender || {});
+          const receiverLang = getUserLang(receiver || {});
+          if (!sender || !receiver || !amount || amount < 0.5 || targetId === userId) {
             res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "invalid_transfer_data" }));
+            res.end(JSON.stringify({
+              ok: false,
+              error: "invalid_transfer_data",
+              message: senderLang === "en" ? "Minimum transfer is $0.50 USD to a valid user ID." : "الحد الأدنى للتحويل $0.50 USD إلى رقم حساب صحيح.",
+            }));
             return;
           }
           if (sender.isBanned) {
             res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
+            res.end(JSON.stringify({ ok: false, error: "banned", message: senderLang === "en" ? "⛔ Your account has been suspended." : "⛔ تم حظر حسابك من استخدام البوت." }));
             return;
           }
 
-          if (currency === "USD") {
-            if (!spendUsd(sender.userId, amount)) {
-              res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-              res.end(JSON.stringify({ ok: false, error: "insufficient_balance" }));
-              return;
-            }
-            appStore.addUsdBalance(receiver.userId, amount);
-          } else {
-            if (Number(sender.balance || 0) < amount) {
-              res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-              res.end(JSON.stringify({ ok: false, error: "insufficient_balance" }));
-              return;
-            }
-            appStore.deductBalance(sender.userId, amount);
-            appStore.addBalance(receiver.userId, amount);
+          if (!spendUsd(sender.userId, amount)) {
+            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({
+              ok: false,
+              error: "insufficient_balance",
+              message: senderLang === "en" ? "Insufficient USD balance." : "رصيدك غير كافٍ لإتمام التحويل.",
+            }));
+            return;
           }
+          appStore.addUsdBalance(receiver.userId, amount);
 
           appStore.addTransaction({
             type: "transfer_out",
             userId: sender.userId,
             targetUserId: receiver.userId,
             amount,
-            currency,
+            amountUsd: amount,
+            currency: "USD",
             status: "completed",
           });
           appStore.addTransaction({
@@ -1025,22 +1049,22 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             userId: receiver.userId,
             sourceUserId: sender.userId,
             amount,
-            currency,
+            amountUsd: amount,
+            currency: "USD",
             status: "completed",
           });
 
           await safeTelegramCall("webapp.transfer.notify.receiver", () =>
             bot.sendMessage(
               receiver.userId,
-              currency === "USD"
-                ? `💸 You received ${amount} USD from user ${sender.userId}`
-                : `💸 You received ${amount} RUB from user ${sender.userId}`
+              receiverLang === "en"
+                ? `💸 You received $${amount.toFixed(2)} USD from user ${sender.userId}`
+                : `💸 استلمت تحويلاً بقيمة $${amount.toFixed(2)} USD من العميل ${sender.userId}`
             )
           );
 
           try {
             const { publishPaymentEvent } = require("./services/channelService");
-            const { RUB_PER_USD } = require("./utils/formatters");
             const senderAfter = appStore.findUserById(sender.userId);
             const receiverAfter = appStore.findUserById(receiver.userId);
             await publishPaymentEvent(bot, {
@@ -1051,21 +1075,18 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               receiverId: receiver.userId,
               receiverName: receiver.firstName || receiver.username || "",
               amount,
-              amountUsd: currency === "USD" ? amount : Number((amount / Math.max(1, RUB_PER_USD)).toFixed(2)),
-              amountRub: currency === "RUB" ? amount : Number((amount * Math.max(1, RUB_PER_USD)).toFixed(2)),
-              currency,
-              senderBalanceAfter: currency === "USD"
-                ? `$${Number(senderAfter?.usdBalance || 0).toFixed(2)}`
-                : `${Number(senderAfter?.balance || 0).toFixed(2)} ₽`,
-              receiverBalanceAfter: currency === "USD"
-                ? `$${Number(receiverAfter?.usdBalance || 0).toFixed(2)}`
-                : `${Number(receiverAfter?.balance || 0).toFixed(2)} ₽`,
+              amountUsd: amount,
+              amountRub: Number((amount * Math.max(1, RUB_PER_USD)).toFixed(2)),
+              currency: "USD",
+              senderBalanceAfter: formatUserBalance(senderAfter),
+              receiverBalanceAfter: formatUserBalance(receiverAfter),
               source: "التطبيق المصغر",
             });
           } catch (_) {}
 
+          const senderUpdated = appStore.findUserById(sender.userId);
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ ok: true }));
+          res.end(JSON.stringify({ ok: true, balanceDisplay: formatUserBalance(senderUpdated) }));
           });
         } catch (error) {
           logBotError("http.webapp.transfer", error);
@@ -1075,45 +1096,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         return;
       }
       if (req.method === "POST" && requestUrl.pathname === "/webapp/convert") {
-        try {
-          const payload = await readJsonBody(req);
-          const userId = requireWebAppUser(req, res, payload);
-          if (!userId) return;
-          if (isBlockedByMaintenance(userId, appStore)) {
-            sendJson(res, 503, { ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() });
-            return;
-          }
-          await withUserLock(userId, async () => {
-            const from = String(payload?.from || "RUB").toUpperCase();
-            const to = String(payload?.to || "USD").toUpperCase();
-            const amount = parseMoney(payload?.amount);
-            const user = appStore.findUserById(userId);
-            if (!user || !amount || from === to) return sendJson(res, 400, { ok: false, error: "invalid_convert_data" });
-            if (user.isBanned) return sendJson(res, 403, { ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." });
-
-            let convertedAmount = 0;
-            if (from === "RUB" && to === "USD") {
-              convertedAmount = Number((Math.floor((amount / RUB_PER_USD) * 100) / 100).toFixed(2));
-              if (Number(user.balance || 0) < amount || convertedAmount <= 0) return sendJson(res, 400, { ok: false, error: "insufficient_balance" });
-              appStore.deductBalance(userId, amount);
-              appStore.addUsdBalance(userId, convertedAmount);
-            } else if (from === "USD" && to === "RUB") {
-              // تحويل محفظة الدولار الفعلية فقط؛ رصيد الروبل لا يُحتسب مرتين
-              if (Number(user.usdBalance || 0) < amount) return sendJson(res, 400, { ok: false, error: "insufficient_balance" });
-              convertedAmount = Number((amount * RUB_PER_USD).toFixed(2));
-              appStore.deductUsdBalance(userId, amount);
-              appStore.addBalance(userId, convertedAmount);
-            } else {
-              return sendJson(res, 400, { ok: false, error: "unsupported_convert_pair" });
-            }
-            appStore.addTransaction({ type: "wallet_convert", userId, from, to, amount, convertedAmount, status: "completed" });
-            return sendJson(res, 200, { ok: true });
-          });
-        } catch (error) {
-          logBotError("http.webapp.convert", error);
-          res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ ok: false, error: "convert_failed" }));
-        }
+        sendJson(res, 410, {
+          ok: false,
+          error: "usd_only",
+          message: "Wallet is unified in USD ($).",
+        });
         return;
       }
       if (req.method === "GET" && requestUrl.pathname === "/webapp/virtual-numbers/apps") {
@@ -1206,9 +1193,10 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           }
           await withUserLock(verifiedUserId, async () => {
             const verifiedUser = appStore.getOrCreateUser(initCheck.user);
+            const userLang = getUserLang(verifiedUser);
             if (verifiedUser?.isBanned) {
               res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-              res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
+              res.end(JSON.stringify({ ok: false, error: "banned", message: userLang === "en" ? "⛔ Your account has been suspended." : "⛔ تم حظر حسابك من استخدام البوت." }));
               return;
             }
             const service = String(payload?.service || "tg").toLowerCase() === "wa" ? "wa" : "tg";
@@ -1217,7 +1205,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const countryId = String(payload?.country_id || "").trim();
             if (!countryId) {
               res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-              res.end(JSON.stringify({ ok: false, error: "invalid_country", message: "يرجى اختيار الدولة." }));
+              res.end(JSON.stringify({ ok: false, error: "invalid_country", message: userLang === "en" ? "Please select a country." : "يرجى اختيار الدولة." }));
               return;
             }
             setSelectedReadyServer(verifiedUser.userId, service, resolvedServer);
@@ -1226,14 +1214,14 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             res.end(JSON.stringify({
               ok: Boolean(ok),
               message: ok
-                ? "✅ تم إرسال تفاصيل الرقم إلى محادثة البوت ويصلك الكود تلقائياً!"
-                : "تعذر إتمام الطلب، راجع رسالة البوت لمزيد من التفاصيل.",
+                ? (userLang === "en" ? "✅ Number details sent to bot chat — code arrives automatically!" : "✅ تم إرسال تفاصيل الرقم إلى محادثة البوت ويصلك الكود تلقائياً!")
+                : (userLang === "en" ? "Unable to complete purchase. Check bot chat for details." : "تعذر إتمام الطلب، راجع رسالة البوت لمزيد من التفاصيل."),
             }));
           });
         } catch (error) {
           logBotError("http.webapp.ready.buy", error);
           res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ ok: false, error: "ready_buy_failed", message: "حدث خطأ أثناء تنفيذ الطلب." }));
+          res.end(JSON.stringify({ ok: false, error: "ready_buy_failed", message: "Request failed." }));
         }
         return;
       }
@@ -1276,7 +1264,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 options: [],
                 availableCount: 0,
               };
-              previous.options.push({ providerKey, sellPrice, availableCount });
+              const vnSellUsd = Math.ceil((sellPrice / Math.max(1, RUB_PER_USD)) * 100) / 100;
+              previous.options.push({ providerKey, sellPrice, sellPriceUsd: vnSellUsd, availableCount });
               previous.availableCount += Math.max(0, Math.floor(availableCount));
               map.set(String(countryId), previous);
             });
@@ -1287,6 +1276,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             ...c,
             options: c.options.sort((a, b) => Number(a.sellPrice) - Number(b.sellPrice)),
             minSellPrice: c.options.length ? Number(c.options[0].sellPrice) : 0,
+            minSellPriceUsd: c.options.length ? Number(c.options[0].sellPriceUsd) : 0,
           })).sort((a, b) => Number(a.minSellPrice) - Number(b.minSellPrice));
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
           if (countries.length && countriesCache.size < 200) countriesCache.set(serviceCode, { at: Date.now(), countries });
@@ -1351,9 +1341,10 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             res.end(JSON.stringify({ ok: false, error: "user_not_found" }));
             return;
           }
+          const reqLang = getUserLang(user);
           if (user.isBanned) {
             res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
+            res.end(JSON.stringify({ ok: false, error: "banned", message: reqLang === "en" ? "⛔ Your account has been suspended." : "⛔ تم حظر حسابك من استخدام البوت." }));
             return;
           }
 
@@ -1381,15 +1372,23 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
           const chosen = options[0];
           const price = Number(chosen.sellPrice || 0);
-          if (!Number.isFinite(price) || price <= 0 || Number(user.balance || 0) < price) {
+          const priceUsd = Math.max(0.01, Math.ceil((price / Math.max(1, RUB_PER_USD)) * 100) / 100);
+          if (!Number.isFinite(price) || price <= 0 || getUserUsdBalance(user) + 0.0001 < priceUsd) {
             res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "insufficient_balance", need: price, balance: Number(user.balance || 0) }));
+            res.end(JSON.stringify({
+              ok: false,
+              error: "insufficient_balance",
+              need_usd: priceUsd,
+              balance_usd: getUserUsdBalance(user),
+              message: reqLang === "en" ? "Insufficient USD balance." : "رصيدك بالدولار غير كافٍ.",
+            }));
             return;
           }
 
           let acquired = null;
           for (const option of options) {
-            if (!(Number(option.sellPrice) > 0) || Number(option.sellPrice) > Number(user.balance || 0)) continue;
+            const optUsd = Math.max(0.01, Math.ceil((Number(option.sellPrice || 0) / Math.max(1, RUB_PER_USD)) * 100) / 100);
+            if (!(Number(option.sellPrice) > 0) || optUsd > getUserUsdBalance(user) + 0.0001) continue;
             const response = await requestNumber(serviceCode, countryId, option.providerKey || "server2");
             const text = String(response || "").trim();
             if (text && text.includes("ACCESS_NUMBER")) {
@@ -1399,7 +1398,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 number: String(number || ""),
                 providerKey: option.providerKey || "server2",
                 price: Number(option.sellPrice || 0),
-                countryName: option.name_ar || option.name_en || chosen.name_ar || "",
+                priceUsd: optUsd,
+                countryName: reqLang === "en" ? (option.name_en || option.name_ar || chosen.name_en || "") : (option.name_ar || option.name_en || chosen.name_ar || ""),
                 flag: option.flag || chosen.flag || "🌍",
               };
               break;
@@ -1412,7 +1412,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
 
-          appStore.deductBalance(user.userId, acquired.price);
+          spendUsd(user.userId, acquired.priceUsd);
           appStore.incrementTransactions(user.userId);
           const vnProfitRub = Math.max(0, Number((acquired.price - acquired.price / 1.2).toFixed(2)));
           const vnSupplierCostUsd = Number(((acquired.price - vnProfitRub) / Math.max(1, RUB_PER_USD)).toFixed(4));
@@ -1427,6 +1427,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             activationId: acquired.activationId,
             number: acquired.number,
             amount: acquired.price,
+            amountUsd: acquired.priceUsd,
             profitRub: vnProfitRub,
             supplierCostUsd: vnSupplierCostUsd,
             status: "pending",
@@ -1443,7 +1444,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               provider_key: acquired.providerKey,
               activation_id: acquired.activationId,
               number: acquired.number,
-              price_rub: acquired.price,
+              price_usd: acquired.priceUsd,
             },
           }));
           });
@@ -1594,25 +1595,39 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               res.end(JSON.stringify({ ok: false, error: "invalid_quantity", min, max }));
               return;
             }
+            const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : null;
+            const smmMargin = Math.max(0, Number(smmCfg?.profitMarginPercent ?? 30));
+            const rubRateSmm = Math.max(1, Number(cached.rubPerUsd || smmCfg?.exchangeRateRubPerUsd || process.env.SMM_RUB_PER_USD || process.env.RUB_PER_USD || 85));
             const per1kRub = Number(cached.pricePer1000Rub || (Number(cached.pricePerUnitRub || 0) * 1000));
             const total = Math.max(0.01, Number(((per1kRub / 1000) * quantity).toFixed(2)));
-            if (Number(user.balance || 0) < total) {
+            const amountUsd = Math.max(0.01, Number((total / rubRateSmm).toFixed(2)));
+            const reqLang = String(payload?.lang || getUserLang(user) || "ar").toLowerCase() === "en" ? "en" : "ar";
+            if (getUserUsdBalance(user) + 0.0001 < amountUsd) {
               res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-              res.end(JSON.stringify({ ok: false, error: "insufficient_balance", need: total, balance: Number(user.balance || 0) }));
+              res.end(JSON.stringify({
+                ok: false,
+                error: "insufficient_balance",
+                need_usd: amountUsd,
+                balance_usd: getUserUsdBalance(user),
+                message: reqLang === "en" ? "Insufficient balance." : "رصيدك غير كافٍ.",
+              }));
               return;
             }
             const serverKey = requestedSrv || cached.serverKey || "s2";
             const order = await createSmmOrder({ serviceId, link, quantity, appStore, serverKey });
             if (!order?.success) {
               res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
-              res.end(JSON.stringify({ ok: false, error: "order_unavailable", message: "تعذر تنفيذ الطلب حالياً، يرجى المحاولة لاحقاً أو اختيار السيرفر الآخر." }));
+              res.end(JSON.stringify({
+                ok: false,
+                error: "order_unavailable",
+                message: reqLang === "en"
+                  ? "Order could not be processed right now. Try again or pick the other server."
+                  : "تعذر تنفيذ الطلب حالياً، يرجى المحاولة لاحقاً أو اختيار السيرفر الآخر.",
+              }));
               return;
             }
-            appStore.deductBalance(userId, total);
+            spendUsd(userId, amountUsd);
             appStore.incrementTransactions(userId);
-            const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : null;
-            const smmMargin = Math.max(0, Number(smmCfg?.profitMarginPercent ?? 30));
-            const rubRateSmm = Math.max(1, Number(smmCfg?.exchangeRateRubPerUsd || process.env.SMM_RUB_PER_USD || process.env.RUB_PER_USD || 85));
             const costUsdPer1k = Number(cached.costUsdPer1000 || 0);
             const supplierCostUsd = costUsdPer1k > 0
               ? Number(((costUsdPer1k / 1000) * quantity).toFixed(4))
@@ -1623,6 +1638,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
             const finalServerKey = order.serverKey || serverKey;
             const finalServerLabelAr = getSmmServerLabel(finalServerKey, "ar");
+            const finalServerLabelDisplay = getSmmServerLabel(finalServerKey, reqLang);
             const safeServiceName = sanitizePublicSmmText(cached.publicNameAr || cached.nameAr || cached.name, "خدمة رشق");
             const liveEtaAr = await fetchLiveEstimatedTimeForService(
               { ...cached, serverKey: finalServerKey },
@@ -1630,7 +1646,6 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               "ar"
             );
             const estimatedTime = liveEtaAr.text;
-            const amountUsd = Math.max(0.01, Number((total / rubRateSmm).toFixed(2)));
             const nowDate = new Date();
 
             appStore.addProfit(profitRub);
@@ -1673,7 +1688,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               quantity,
               amountRub: total,
               amountUsd,
-              amountLabel: `${total.toFixed(2)} ₽`,
+              amountLabel: `$${amountUsd.toFixed(2)} USD`,
               estimatedTime,
               estimatedTimeFromProvider: liveEtaAr.fromProvider,
               userId,
@@ -1694,7 +1709,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                       `📦 الخدمة: <b>${safeServiceName}</b>`,
                       `🔢 الكمية: <b>${quantity}</b>`,
                       `🔗 الرابط: <code>${link}</code>`,
-                      `💰 المدفوع: <b>${total} RUB</b>`,
+                      `💰 المدفوع: <b>$${amountUsd.toFixed(2)} USD</b>`,
                       `🆔 العملية: <code>${internalOrderId}</code>`,
                     ].join("\n"),
                     {
@@ -1722,11 +1737,12 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 display_order_id: displayOrderId,
                 tx_id: String(tx.id || ""),
                 server_key: finalServerKey,
-                server_label: finalServerLabelAr,
-                estimated_time: estimatedTime,
-                remaining_balance: Number(updatedUser?.balance ?? 0),
+                server_label: finalServerLabelDisplay,
+                estimated_time: reqLang === "en" ? formatEstimatedTime(liveEtaAr.raw || cached.averageTime || "", "en").text : estimatedTime,
+                remaining_balance_usd: getUserUsdBalance(updatedUser),
+                balanceDisplay: formatUserBalance(updatedUser),
                 manual: Boolean(order.manual),
-                charged_rub: total,
+                charged_usd: amountUsd,
                 amount_usd: amountUsd,
               })
             );
@@ -1771,13 +1787,13 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         const packages = (game.packages || []).map((p, i) => ({
           index: i,
           label: lang === "ar" ? p.units_ar : p.units_en,
-          priceRub: Number((Number(p.priceRub || 0) * USD_TO_RUB_RATE).toFixed(2)),
+          priceUsd: Number(Number(p.priceRub || 0).toFixed(2)),
         }));
         const custom = game.custom ? {
           min: Number(game.custom.min || 0),
           max: Number(game.custom.max || 0),
           unitLabel: lang === "ar" ? game.custom.unitLabelAr : game.custom.unitLabelEn,
-          unitPriceRub: Number((Number(game.custom.unitPriceRub || 0) * USD_TO_RUB_RATE).toFixed(4)),
+          unitPriceUsd: Number(Number(game.custom.unitPriceRub || 0).toFixed(5)),
         } : null;
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: true, game: { key: game.key, name: lang === "ar" ? game.name_ar : game.name_en, emoji: game.emoji }, packages, custom }));
@@ -1798,6 +1814,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           const gameKey = String(payload?.game_key || "");
           const playerId = String(payload?.player_id || "").trim();
           const user = appStore.findUserById(userId);
+          const reqLang = getUserLang(user || {});
           const catalog = await getGameTopupCatalog();
           const game = getGameByKey(catalog, gameKey);
           if (!user || !game || !playerId) {
@@ -1807,11 +1824,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           }
           if (user.isBanned) {
             res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "banned", message: "⛔ تم حظر حسابك من استخدام البوت." }));
+            res.end(JSON.stringify({ ok: false, error: "banned", message: reqLang === "en" ? "⛔ Your account has been suspended." : "⛔ تم حظر حسابك من استخدام البوت." }));
             return;
           }
 
-          let totalRub = 0;
+          let priceUsd = 0;
           let packageItem = null;
           let quantity = null;
           let packageLabel = "";
@@ -1822,8 +1839,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               res.end(JSON.stringify({ ok: false, error: "invalid_package" }));
               return;
             }
-            totalRub = Number((Number(packageItem.priceRub || 0) * USD_TO_RUB_RATE).toFixed(2));
-            packageLabel = packageItem.units_ar || packageItem.units_en || "Package";
+            priceUsd = Number(Number(packageItem.priceRub || 0).toFixed(2));
+            packageLabel = reqLang === "en" ? (packageItem.units_en || packageItem.units_ar || "Package") : (packageItem.units_ar || packageItem.units_en || "Package");
           } else {
             const customQuantity = Number(payload?.custom_quantity || 0);
             if (!game.custom || !Number.isFinite(customQuantity) || customQuantity <= 0) {
@@ -1839,13 +1856,13 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               return;
             }
             quantity = customQuantity;
-            totalRub = Number((Number(game.custom.unitPriceRub || 0) * customQuantity * USD_TO_RUB_RATE).toFixed(2));
-            packageLabel = `${customQuantity} ${game.custom.unitLabelAr || game.custom.unitLabelEn || "Units"}`;
+            priceUsd = Math.max(0.01, Number((Number(game.custom.unitPriceRub || 0) * customQuantity).toFixed(2)));
+            packageLabel = `${customQuantity} ${reqLang === "en" ? (game.custom.unitLabelEn || game.custom.unitLabelAr || "Units") : (game.custom.unitLabelAr || game.custom.unitLabelEn || "Units")}`;
           }
 
-          if (Number(user.balance || 0) < totalRub) {
+          if (!(priceUsd > 0) || getUserUsdBalance(user) + 0.0001 < priceUsd) {
             res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ ok: false, error: "insufficient_balance", need: totalRub, balance: Number(user.balance || 0) }));
+            res.end(JSON.stringify({ ok: false, error: "insufficient_balance", need_usd: priceUsd, balance_usd: getUserUsdBalance(user) }));
             return;
           }
 
@@ -1856,14 +1873,15 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
 
-          appStore.deductBalance(userId, totalRub);
+          spendUsd(userId, priceUsd);
           appStore.incrementTransactions(userId);
           const gameCfg = appStore.getServiceSetting ? appStore.getServiceSetting("game_topup") : null;
           const gameMargin = Math.max(0, Number(gameCfg?.profitMarginPercent ?? 20));
+          const rubRateGame = Math.max(1, Number(gameCfg?.exchangeRateRubPerUsd || RUB_PER_USD || 85));
+          const totalRub = Number((priceUsd * rubRateGame).toFixed(2));
           const gameProfitRub = gameMargin > 0
             ? Math.max(0, Number((totalRub - totalRub / (1 + gameMargin / 100)).toFixed(2)))
             : 0;
-          const rubRateGame = Math.max(1, Number(process.env.RUB_PER_USD || 85));
           const gameSupplierUsd = Number(((totalRub - gameProfitRub) / rubRateGame).toFixed(4));
           appStore.addProfit(gameProfitRub);
           appStore.addTransaction({
@@ -1871,6 +1889,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             serviceKey: "game_topup",
             userId,
             amount: totalRub,
+            amountUsd: priceUsd,
             profitRub: gameProfitRub,
             supplierCostUsd: gameSupplierUsd,
             gameKey: game.key,
@@ -1883,8 +1902,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             provider: order.provider,
             providerStatus: order.status,
           });
+          const after = appStore.findUserById(userId);
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ ok: true, order_id: String(order.orderId || ""), charged_rub: totalRub, package_label: packageLabel }));
+          res.end(JSON.stringify({ ok: true, order_id: String(order.orderId || ""), charged_usd: priceUsd, package_label: packageLabel, balanceDisplay: formatUserBalance(after) }));
           });
         } catch (error) {
           logBotError("http.webapp.game.order", error);
@@ -1982,13 +2002,10 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
       if (req.method === "GET" && requestUrl.pathname === "/webapp/services/catalog") {
         try {
-          const {
-            getCurrencyMeta,
-            getUserDisplayCurrency,
-            formatUserBalance,
-          } = require("./utils/formatters");
           const { getStarsPricing, STAR_PRESETS } = require("./services/tgStarsFlowService");
-          const { getTgPremiumPricing } = require("./services/proAccountsFlowService");
+          const { getTgPremiumPricing, PRO_CATALOG } = require("./services/proAccountsFlowService");
+          const { DIGITAL_CATALOG } = require("./services/digitalServicesFlowService");
+          const { TEMP_EMAIL_GROUPS } = require("./constants/tempEmailCatalog");
           const tgstorexMod = require("./services/tgstorexService");
 
           const initData = String(req.headers?.["x-telegram-init-data"] || "").trim();
@@ -2000,8 +2017,12 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             }
           }
 
-          const displayCode = getUserDisplayCurrency(user);
-          const currencyMeta = getCurrencyMeta(displayCode);
+          const queryLang = String(req.query?.lang || "").trim().toLowerCase();
+          const lang = queryLang === "en" || queryLang === "ar"
+            ? queryLang
+            : (user ? getUserLang(user) : "ar");
+          const isEn = lang === "en";
+          const balanceUsd = user ? getUserUsdBalance(user) : 0;
           const balanceDisplay = user ? formatUserBalance(user) : "$0.00";
 
           if (tgstorexMod.isTgstorexConfigured()) {
@@ -2010,20 +2031,23 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
           const starsPricing = getStarsPricing(appStore);
           const premPricing = getTgPremiumPricing(appStore);
+          const unitStarsUsd = Number((starsPricing.unitCostUsd * (1 + starsPricing.marginPercent / 100)).toFixed(5));
 
           const starsItems = STAR_PRESETS.map((qty) => {
             const rub = starsPricing.calcPackRub(qty);
             const usd = Number((rub / starsPricing.rubPerUsd).toFixed(2));
             return {
               kind: "stars",
-              title: `${qty.toLocaleString("en-US")} نجمة تيليجرام`,
-              subtitle: "تسليم تلقائي عبر اليوزرنيم",
+              title: isEn ? `${qty.toLocaleString("en-US")} Telegram Stars` : `${qty.toLocaleString("en-US")} نجمة تيليجرام`,
+              titleEn: `${qty.toLocaleString("en-US")} Telegram Stars`,
+              subtitle: isEn ? "Automatic instant delivery via @username" : "تسليم تلقائي عبر اليوزرنيم",
               emoji: "⭐",
               quantity: qty,
-              unitUsd: Number(((starsPricing.unitCostUsd * (1 + starsPricing.marginPercent / 100))).toFixed(5)),
+              unitUsd: unitStarsUsd,
+              minQty: 50,
+              maxQty: 100000,
               priceUsd: usd,
-              badge: "تلقائي",
-              badgeTone: "green",
+              badge: isEn ? "Auto" : "تلقائي",
             };
           });
 
@@ -2032,36 +2056,45 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const usd = Number((rub / premPricing.rubPerUsd).toFixed(2));
             return {
               kind: "premium",
-              title: `تيليجرام بريميوم — ${months} أشهر`,
-              subtitle: "تفعيل مباشر عبر اليوزرنيم بدون كلمة مرور",
+              title: isEn ? `Telegram Premium — ${months} Months` : `تيليجرام بريميوم — ${months} أشهر`,
+              titleEn: `Telegram Premium — ${months} Months`,
+              subtitle: isEn ? "Direct activation by username, no password needed" : "تفعيل مباشر عبر اليوزرنيم بدون كلمة مرور",
               emoji: "💎",
               months,
               priceUsd: usd,
-              badge: "رسمي",
-              badgeTone: "green",
+              badge: isEn ? "Official" : "رسمي",
             };
           });
 
           const gtCatalog = await getGameTopupCatalog();
           const mapGameCard = (g) => {
             const pkgs = Array.isArray(g.packages)
-              ? g.packages.map((p) => ({
-                  label: p.units_ar || p.units_en,
-                  priceUsd: Number(p.priceRub || 0),
+              ? g.packages.map((p, idx) => ({
+                  index: idx,
+                  label: isEn ? (p.units_en || p.units_ar) : (p.units_ar || p.units_en),
+                  priceUsd: Number(Number(p.priceRub || 0).toFixed(2)),
                 }))
               : [];
             const minUsd = pkgs.length ? Math.min(...pkgs.map((p) => p.priceUsd).filter((n) => n > 0)) : 0;
+            const customCfg = g.custom
+              ? {
+                  min: Number(g.custom.min || 1),
+                  max: Number(g.custom.max || 100000),
+                  unitLabel: isEn ? (g.custom.unitLabelEn || g.custom.unitLabelAr || "Units") : (g.custom.unitLabelAr || g.custom.unitLabelEn || "وحدة"),
+                  unitPriceUsd: Number(g.custom.unitPriceRub || 0),
+                }
+              : null;
             return {
               kind: "game_topup",
               gameKey: g.key,
-              title: g.name_ar || g.name_en,
+              title: isEn ? (g.name_en || g.name_ar) : (g.name_ar || g.name_en),
               titleEn: g.name_en || "",
-              subtitle: `${pkgs.length} باقات متاحة`,
+              subtitle: isEn ? `${pkgs.length} packages available` : `${pkgs.length} باقات متاحة`,
               emoji: g.emoji || "🎮",
-              priceUsd: Number.isFinite(minUsd) ? minUsd : 0,
+              priceUsd: Number.isFinite(minUsd) ? minUsd : (customCfg ? Number((customCfg.min * customCfg.unitPriceUsd).toFixed(2)) : 0),
               packages: pkgs,
-              badge: "شحن فوري",
-              badgeTone: "green",
+              custom: customCfg,
+              badge: isEn ? "Instant" : "شحن فوري",
             };
           };
 
@@ -2069,75 +2102,273 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             .filter((g) => g.categoryKey === "social_live")
             .map(mapGameCard);
           const gamesItems = (gtCatalog.games || [])
-            .filter((g) => g.categoryKey !== "social_live")
+            .filter((g) => g.categoryKey !== "social_live" && g.categoryKey !== "platform_anime")
+            .map(mapGameCard);
+          const storeCardGames = (gtCatalog.games || [])
+            .filter((g) => g.categoryKey === "platform_anime")
             .map(mapGameCard);
 
-          let tgReadyItems = [];
-          let tgReadyStatus = "";
-          try {
-            const readyMeta = await getReadyCountries("tg", appStore, { withMeta: true });
-            if (readyMeta && Array.isArray(readyMeta.countries) && readyMeta.countries.length > 0) {
-              tgReadyItems = readyMeta.countries.slice(0, 60).map((c) => ({
-                kind: "tg_ready",
-                countryId: String(c.id),
-                title: c.name_ar || c.name_en || `دولة ${c.id}`,
-                titleEn: c.name_en || "",
-                subtitle: `المتوفر: ${c.stock} رقم`,
-                flag: c.flag || "🌍",
-                available: Number(c.stock || 0),
-                priceUsd: Number(c.priceUsd || 0),
-                badge: "جاهز",
-                badgeTone: "green",
-              }));
-            } else {
-              tgReadyStatus = readyMeta?.configuredProvidersCount === 0
-                ? "لم يتم ربط مفتاح خدمة الأرقام الجاهزة بعد في إعدادات الخادم."
-                : (tgstorexMod.getLastTgstorexError() || "لا توجد أرقام متوفرة لحظياً، حاول التحديث لاحقاً.");
+          const loadReadyBlock = async (svcCode, serverParam) => {
+            const servers = getReadyProvidersMeta(svcCode, appStore).map((s, idx) => ({
+              id: s.publicId,
+              name: isEn ? `Server ${idx + 1}` : `سيرفر ${idx + 1}`,
+            }));
+            const reqSrv = String(serverParam || "all").trim() || "all";
+            const resolvedProv = resolvePublicServerKey(svcCode, appStore, reqSrv);
+            let items = [];
+            let statusText = "";
+            try {
+              const readyMeta = await getReadyCountries(svcCode, appStore, {
+                providerKey: resolvedProv && resolvedProv !== "all" ? resolvedProv : undefined,
+                withMeta: true,
+              });
+              if (readyMeta && Array.isArray(readyMeta.countries) && readyMeta.countries.length > 0) {
+                items = readyMeta.countries.slice(0, 80).map((c) => ({
+                  kind: svcCode === "wa" ? "wa_ready" : "tg_ready",
+                  service: svcCode,
+                  server: reqSrv,
+                  countryId: String(c.id),
+                  title: isEn ? (c.name_en || c.name_ar || `Country ${c.id}`) : (c.name_ar || c.name_en || `دولة ${c.id}`),
+                  titleEn: c.name_en || "",
+                  subtitle: isEn
+                    ? `Available: ${c.stock} pcs${c.dialCode ? " • +" + c.dialCode : ""}`
+                    : `المتوفر: ${c.stock} رقم${c.dialCode ? " • +" + c.dialCode : ""}`,
+                  flag: c.flag || "🌍",
+                  dialCode: c.dialCode || "",
+                  available: Number(c.stock || 0),
+                  priceUsd: Number(c.priceUsd || 0),
+                  badge: isEn ? "Ready" : "جاهز",
+                }));
+              } else {
+                statusText = readyMeta?.configuredProvidersCount === 0
+                  ? (isEn ? "Ready numbers server is not configured yet." : "لم يتم ربط خادم الأرقام الجاهزة بعد.")
+                  : (isEn ? "No numbers currently available, tap Refresh shortly." : "لا توجد أرقام متوفرة لحظياً، حاول التحديث لاحقاً.");
+              }
+            } catch (_) {
+              statusText = isEn ? "Unable to fetch available numbers right now." : "تعذر جلب الأرقام المتاحة حالياً.";
             }
-          } catch (_) {
-            tgReadyStatus = "تعذر جلب الأرقام المتاحة حالياً.";
-          }
+            return { servers, items, status: statusText };
+          };
 
+          const [tgReadyBlock, waReadyBlock] = await Promise.all([
+            loadReadyBlock("tg", req.query?.tg_server || "all"),
+            loadReadyBlock("wa", req.query?.wa_server || "all"),
+          ]);
+
+          const visaPlans = [
+            { visaKey: "temp_visa", titleAr: "فيزا افتراضية مؤقتة", titleEn: "Temporary Virtual Visa", descAr: "للتفعيل والاشتراكات والتجارب الآمنة", descEn: "For verifications, trials & safe checkouts", priceUsd: 6, emoji: "💳" },
+            { visaKey: "shopping_visa", titleAr: "فيزا تسوّق دولية", titleEn: "Global Shopping Visa", descAr: "صالحة للمتاجر العالمية والدفع الإلكتروني", descEn: "Works across global online stores", priceUsd: 10, emoji: "🛍️" },
+            { visaKey: "reloadable_visa", titleAr: "فيزا قابلة لإعادة الشحن", titleEn: "Rechargeable Virtual Visa", descAr: "مخصصة للمدفوعات المتكررة والإعلانات", descEn: "Built for recurring billing & ad accounts", priceUsd: 12, emoji: "♻️" },
+            { visaKey: "us_visa", titleAr: "فيزا أمريكية (US BIN)", titleEn: "US Virtual Visa (US BIN)", descAr: "مقبولة في الخدمات والمنصات الأمريكية", descEn: "Accepted on US platforms & subscriptions", priceUsd: 15, emoji: "🇺🇸" },
+            { visaKey: "eu_visa", titleAr: "فيزا أوروبية (EU BIN)", titleEn: "European Virtual Visa (EU BIN)", descAr: "مخصصة للخدمات والمتاجر الأوروبية", descEn: "Tailored for European stores & billing", priceUsd: 15, emoji: "🇪🇺" },
+          ];
           const cardsItems = [
-            { kind: "bot_redirect", title: "بطاقات فيزا وماستركارد افتراضية", subtitle: "إصدار فوري للدفع عبر الإنترنت", emoji: "💳", priceUsd: 0, badge: "عبر البوت", description: "افتح قسم شراء البطاقات داخل البوت لاختيار الفئة وتأكيد الإصدار." },
-            { kind: "bot_redirect", title: "بطاقات المنصات والهدايا", subtitle: "Apple • Google Play • PlayStation • Steam", emoji: "🎁", priceUsd: 0, badge: "عبر البوت", description: "افتح قسم شحن الألعاب ← بطاقات المنصات داخل البوت لاختيار الفئة المطلوبة." },
+            ...visaPlans.map((v) => ({
+              kind: "virtual_visa",
+              visaKey: v.visaKey,
+              title: isEn ? v.titleEn : v.titleAr,
+              titleEn: v.titleEn,
+              subtitle: isEn ? v.descEn : v.descAr,
+              emoji: v.emoji,
+              priceUsd: v.priceUsd,
+              badge: isEn ? "Visa Card" : "بطاقة فيزا",
+            })),
+            ...storeCardGames,
           ];
-          const softwareItems = [
-            { kind: "bot_redirect", title: "أدوات الذكاء الاصطناعي (AI)", subtitle: "اشتراكات رسمية ومضمونة", emoji: "🤖", priceUsd: 0, badge: "عبر البوت", description: "افتح قسم اشتراكات البرامج داخل البوت لاختيار التطبيق والخطة والمدة." },
-            { kind: "bot_redirect", title: "برامج التصميم والإنتاجية", subtitle: "حسابات مفعّلة بضمان كامل", emoji: "💻", priceUsd: 0, badge: "عبر البوت", description: "افتح قسم اشتراكات البرامج داخل البوت لاختيار الخطة المناسبة." },
-            { kind: "bot_redirect", title: "منصات الترفيه والبث", subtitle: "تفعيل رسمي وسريع", emoji: "🎬", priceUsd: 0, badge: "عبر البوت", description: "افتح قسم اشتراكات البرامج داخل البوت لعرض جميع الباقات." },
+
+          const softwareItems = (Array.isArray(PRO_CATALOG) ? PRO_CATALOG : []).flatMap((cat) =>
+            (cat.apps || []).map((app) => {
+              const allPrices = (app.plans || []).flatMap((p) => (p.durations || []).map((d) => Number(d.price || 0))).filter((n) => n > 0);
+              const minUsd = allPrices.length ? Math.min(...allPrices) : 0;
+              return {
+                kind: "software_pro",
+                categoryKey: cat.key,
+                categoryName: isEn ? cat.name_en : cat.name_ar,
+                appKey: app.key,
+                inputMode: cat.inputMode || "credentials",
+                title: isEn ? app.name_en : app.name_ar,
+                titleEn: app.name_en,
+                subtitle: isEn ? `${cat.name_en} • ${(app.plans || []).length} plans` : `${cat.name_ar} • ${(app.plans || []).length} خطط`,
+                emoji: "💻",
+                priceUsd: minUsd,
+                plans: (app.plans || []).map((p) => ({
+                  key: p.key,
+                  name: isEn ? p.name_en : p.name_ar,
+                  durations: (p.durations || []).map((d) => ({
+                    key: d.key,
+                    label: isEn ? d.label_en : d.label_ar,
+                    priceUsd: Number(d.price || 0),
+                  })),
+                })),
+                badge: isEn ? "Guaranteed" : "ضمان كامل",
+              };
+            })
+          );
+
+          const cloudItems = [
+            {
+              kind: "cloud_service",
+              cloudType: "vps",
+              title: isEn ? "Cloud VPS Servers" : "خوادم VPS سحابية",
+              titleEn: "Cloud VPS Servers",
+              subtitle: isEn ? "Linux / Windows • DE, US, SG, UK • Full Root" : "Linux / Windows • ألمانيا، أمريكا، سنغافورة، بريطانيا",
+              emoji: "🖥️",
+              priceUsd: 5,
+              osOptions: [
+                { key: "linux", label: "🐧 Linux (Ubuntu / CentOS)" },
+                { key: "windows", label: "🪟 Windows Server" },
+              ],
+              locationOptions: [
+                { key: "de", label: isEn ? "🇩🇪 Germany (Europe)" : "🇩🇪 ألمانيا (أوروبا)" },
+                { key: "us", label: isEn ? "🇺🇸 USA (New York)" : "🇺🇸 أمريكا (نيويورك)" },
+                { key: "sg", label: isEn ? "🇸🇬 Singapore (Asia)" : "🇸🇬 سنغافورة (آسيا)" },
+                { key: "uk", label: isEn ? "🇬🇧 UK (London)" : "🇬🇧 بريطانيا (لندن)" },
+              ],
+              plans: [
+                { key: "starter", label: isEn ? "Starter: 1GB RAM | 1 vCPU (1 Month)" : "البداية: 1GB RAM | 1 vCPU (شهر)", priceUsd: 5 },
+                { key: "business", label: isEn ? "Business: 2GB RAM | 2 vCPU (1 Month)" : "الأعمال: 2GB RAM | 2 vCPU (شهر)", priceUsd: 10 },
+                { key: "advanced", label: isEn ? "Advanced: 4GB RAM | 2 vCPU (1 Month)" : "المتقدمة: 4GB RAM | 2 vCPU (شهر)", priceUsd: 20 },
+              ],
+              badge: isEn ? "DDoS Shield" : "حماية DDoS",
+            },
+            {
+              kind: "cloud_service",
+              cloudType: "domain",
+              title: isEn ? "Domain Registration" : "حجز نطاقات (Domains)",
+              titleEn: "Domain Registration",
+              subtitle: isEn ? "Official control panel (.com, .net, .org...)" : "ملكية كاملة ولوحة تحكم للنطاق",
+              emoji: "🌐",
+              priceUsd: 12,
+              plans: [
+                { key: "y1", label: isEn ? "1 Year Registration" : "سنة واحدة", priceUsd: 12 },
+                { key: "y2", label: isEn ? "2 Years (10% Off)" : "سنتين (خصم 10%)", priceUsd: 21 },
+              ],
+              badge: isEn ? "Full Control" : "لوحة تحكم",
+            },
+            {
+              kind: "cloud_service",
+              cloudType: "hosting",
+              title: isEn ? "Web & WordPress Hosting" : "استضافة المواقع والووردبريس",
+              titleEn: "Web Hosting",
+              subtitle: isEn ? "cPanel • Fast SSD • Auto Backups" : "لوحة cPanel • نسخ احتياطي تلقائي",
+              emoji: "☁️",
+              priceUsd: 2,
+              plans: [
+                { key: "shared:start", label: isEn ? "Shared Starter: 5GB | 1 Site (1M)" : "مشتركة بداية: 5GB | موقع 1 (شهر)", priceUsd: 2 },
+                { key: "shared:growth", label: isEn ? "Shared Business: 20GB | 3 Sites (1M)" : "مشتركة أعمال: 20GB | 3 مواقع (شهر)", priceUsd: 5 },
+                { key: "wordpress:start", label: isEn ? "WordPress Start: 10GB | 1 Site (1M)" : "ووردبريس انطلاق: 10GB | موقع 1 (شهر)", priceUsd: 3 },
+                { key: "wordpress:growth", label: isEn ? "WordPress Growth: 50GB | 5 Sites (1M)" : "ووردبريس نمو: 50GB | 5 مواقع (شهر)", priceUsd: 7 },
+              ],
+              badge: "cPanel",
+            },
+            {
+              kind: "cloud_service",
+              cloudType: "vpn",
+              title: isEn ? "Private Dedicated VPN" : "خدمات VPN الخاصة",
+              titleEn: "Private VPN",
+              subtitle: isEn ? "WireGuard & Outline • Private dedicated key" : "WireGuard و Outline • مفتاح خاص بك",
+              emoji: "🛡️",
+              priceUsd: 3,
+              protocols: [
+                { key: "wg", label: isEn ? "🛡️ WireGuard (Fast & Gaming)" : "🛡️ WireGuard (سريع للألعاب)" },
+                { key: "outline", label: isEn ? "👻 Outline (Strong Bypass)" : "👻 Outline (تجاوز الحجب)" },
+              ],
+              plans: [
+                { key: "m1", label: isEn ? "1 Month" : "شهر واحد", priceUsd: 3 },
+                { key: "m3", label: isEn ? "3 Months" : "3 أشهر", priceUsd: 8 },
+                { key: "y1", label: isEn ? "1 Year" : "سنة واحدة", priceUsd: 25 },
+              ],
+              badge: isEn ? "Private Key" : "اتصال مشفّر",
+            },
           ];
-          const socialBoostItems = [
-            { kind: "bot_redirect", title: "رشق تيليجرام", subtitle: "أعضاء • مشاهدات • تفاعلات • تصويت", emoji: "✈️", priceUsd: 0, badge: "سيرفر 1 / 2", description: "افتح قسم رشق الحسابات والتطبيقات داخل البوت لاختيار السيرفر والخدمة بدقة." },
-            { kind: "bot_redirect", title: "رشق إنستجرام وتيك توك", subtitle: "متابعين • لايكات • مشاهدات • تعليقات", emoji: "📸", priceUsd: 0, badge: "سيرفر 1 / 2", description: "افتح قسم رشق الحسابات داخل البوت لعرض أحدث الخدمات والأسعار." },
-            { kind: "bot_redirect", title: "رشق يوتيوب وفيسبوك وإكس", subtitle: "خدمات متكاملة بأسعار الجملة", emoji: "🚀", priceUsd: 0, badge: "سيرفر 1 / 2", description: "افتح قسم رشق الحسابات داخل البوت لإتمام الطلب مع التتبع التلقائي." },
+
+          const emailItems = [
+            {
+              kind: "temp_email_free",
+              title: isEn ? "Free Disposable Temp Inbox" : "إيميل مؤقت مجاني للاستقبال",
+              titleEn: "Free Temporary Email",
+              subtitle: isEn ? "Generate an instant mailbox & read codes" : "توليد بريد مؤقت مجاني لاستقبال رسائل التفعيل",
+              emoji: "⏱️",
+              priceUsd: 0,
+              isFree: true,
+              badge: isEn ? "Free" : "مجاني",
+            },
           ];
+          Object.values(TEMP_EMAIL_GROUPS).forEach((grp) => {
+            (grp.options || []).forEach((opt) => {
+              const stockCount = opt.custom
+                ? null
+                : (appStore.getTemporaryEmailAccounts(opt.sku) || []).length;
+              emailItems.push({
+                kind: "temp_email_buy",
+                sku: opt.sku,
+                custom: Boolean(opt.custom),
+                stockCount,
+                title: isEn ? `${opt.enName} (${grp.enName})` : `${opt.arName} (${grp.arName})`,
+                titleEn: opt.enName,
+                subtitle: opt.custom
+                  ? (isEn ? "Create @vaultx.net permanent email with your name" : "إنشاء إيميل دائم @vaultx.net بالاسم الذي تختاره")
+                  : (isEn ? `Instant credentials • In stock: ${stockCount}` : `تسليم فوري • المتوفر: ${stockCount}`),
+                emoji: opt.custom ? "✨" : "📧",
+                priceUsd: Number(opt.price || 0),
+                badge: opt.custom ? "@vaultx.net" : (stockCount > 0 ? (isEn ? "In Stock" : "متوفر") : (isEn ? "Out of Stock" : "نفد")),
+              });
+            });
+          });
+
+          const customDigitalItems = Object.entries(DIGITAL_CATALOG || {}).map(([key, cat]) => ({
+            kind: "custom_digital",
+            categoryKey: key,
+            title: isEn ? cat.name_en : cat.name_ar,
+            titleEn: cat.name_en,
+            subtitle: isEn
+              ? (cat.subcategories || []).map((s) => s.en).join(" • ")
+              : (cat.subcategories || []).map((s) => s.ar).join(" • "),
+            emoji: "🧩",
+            priceUsd: 0,
+            isQuote: true,
+            subcategories: (cat.subcategories || []).map((s) => ({
+              key: s.key,
+              label: isEn ? s.en : s.ar,
+            })),
+            badge: isEn ? "Custom Quote" : "عرض سعر",
+          }));
+
+          const smmServers = getSmmServersCatalog(appStore, lang);
+          const smmPlatforms = getSmmPlatformsCatalog(appStore, lang, null);
 
           sendJson(res, 200, {
             ok: true,
-            currency: {
-              code: currencyMeta.code,
-              symbol: currencyMeta.symbol,
-              prefix: currencyMeta.prefix,
-              decimals: currencyMeta.decimals,
-              perUsd: currencyMeta.perUsd,
-            },
+            lang,
+            currency: { code: "USD", symbol: "$", prefix: true, decimals: 2, perUsd: 1 },
+            balanceUsd,
             balanceDisplay,
-            tgReadyStatus,
+            tgReadyStatus: tgReadyBlock.status,
+            tgReadyServers: tgReadyBlock.servers,
+            waReadyStatus: waReadyBlock.status,
+            waReadyServers: waReadyBlock.servers,
+            socialBoostMeta: {
+              servers: smmServers,
+              platforms: smmPlatforms,
+            },
             catalog: {
-              tg_ready: tgReadyItems,
+              tg_ready: tgReadyBlock.items,
+              wa_ready: waReadyBlock.items,
+              social_boost: [],
               stars: starsItems,
               premium: premiumItems,
-              apps: appsItems,
               games: gamesItems,
+              apps: appsItems,
               cards: cardsItems,
               software: softwareItems,
-              social_boost: socialBoostItems,
+              cloud: cloudItems,
+              temp_email: emailItems,
+              custom_digital: customDigitalItems,
             },
           });
         } catch (err) {
           logBotError("http.webapp.services.catalog", err);
-          sendJson(res, 500, { ok: false, message: "تعذر تحميل قائمة الخدمات حالياً." });
+          sendJson(res, 500, { ok: false, message: "Unable to load services catalog." });
         }
         return;
       }
@@ -2147,7 +2378,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         try {
           payload = await readJsonBody(req);
         } catch (_) {
-          sendJson(res, 400, { ok: false, message: "بيانات الطلب غير صالحة." });
+          sendJson(res, 400, { ok: false, message: "Invalid request payload." });
           return;
         }
         const verifiedUserId = requireWebAppUser(req, res, payload);
@@ -2156,26 +2387,39 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         const kind = String(payload.kind || "").trim();
         const idemKey = String(payload.idempotencyKey || "").trim().slice(0, 80);
         if (!kind || !idemKey) {
-          sendJson(res, 400, { ok: false, message: "معلومات الطلب غير مكتملة." });
+          sendJson(res, 400, { ok: false, message: "Missing order parameters." });
           return;
         }
 
-        const { formatUserBalance } = require("./utils/formatters");
         const { getStarsPricing, normalizeTelegramUsername } = require("./services/tgStarsFlowService");
-        const { getTgPremiumPricing } = require("./services/proAccountsFlowService");
+        const { getTgPremiumPricing, PRO_CATALOG } = require("./services/proAccountsFlowService");
+        const { DIGITAL_CATALOG } = require("./services/digitalServicesFlowService");
+        const { getTempEmailOptionBySku } = require("./constants/tempEmailCatalog");
         const { executeGameTopupOrder } = require("./services/gameTopupProviderService");
         const { publishDigitalOrderSuccess, formatBoostOrderDisplayId } = require("./services/channelService");
         const tgstorexMod = require("./services/tgstorexService");
 
         await withUserLock(verifiedUserId, async () => {
-          if (appStore.hasIdempotencyKey && appStore.hasIdempotencyKey(idemKey)) {
-            sendJson(res, 409, { ok: false, message: "تم إرسال هذا الطلب مسبقاً." });
-            return;
-          }
-
           const user = appStore.findUserById(verifiedUserId);
           if (!user) {
-            sendJson(res, 404, { ok: false, message: "لم يتم العثور على حسابك داخل البوت." });
+            sendJson(res, 404, { ok: false, message: "Bot user account not found." });
+            return;
+          }
+          const reqLang = String(payload.lang || getUserLang(user) || "ar").toLowerCase() === "en" ? "en" : "ar";
+          const isEn = reqLang === "en";
+
+          if (appStore.hasIdempotencyKey && appStore.hasIdempotencyKey(idemKey)) {
+            sendJson(res, 409, {
+              ok: false,
+              message: isEn ? "This order has already been submitted." : "تم إرسال هذا الطلب مسبقاً.",
+            });
+            return;
+          }
+          if (user.isBanned) {
+            sendJson(res, 403, {
+              ok: false,
+              message: isEn ? "⛔ Your account has been suspended." : "⛔ تم حظر حسابك من استخدام البوت.",
+            });
             return;
           }
 
@@ -2183,28 +2427,42 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const username = normalizeTelegramUsername(payload.username);
             const qty = Math.floor(Number(payload.quantity || 0));
             if (!username || !Number.isFinite(qty) || qty < 50 || qty > 100000) {
-              sendJson(res, 400, { ok: false, message: "يرجى إدخال يوزرنيم صحيح وكمية بين 50 و 100,000 نجمة." });
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? "Please enter a valid @username and quantity between 50 and 100,000 Stars." : "يرجى إدخال يوزرنيم صحيح وكمية بين 50 و 100,000 نجمة.",
+              });
               return;
             }
             if (!tgstorexMod.isTgstorexConfigured()) {
-              sendJson(res, 503, { ok: false, message: "خدمة النجوم غير متاحة مؤقتاً. لم يتم خصم أي مبلغ." });
+              sendJson(res, 503, {
+                ok: false,
+                message: isEn ? "Stars service is temporarily unavailable. No funds were deducted." : "خدمة النجوم غير متاحة مؤقتاً. لم يتم خصم أي مبلغ.",
+              });
               return;
             }
             const pricing = getStarsPricing(appStore);
             const totalRub = pricing.calcPackRub(qty);
-            if (Number(user.balance || 0) < totalRub) {
-              sendJson(res, 400, { ok: false, message: "رصيدك غير كافٍ لإتمام هذه العملية." });
+            const amountUsd = Math.max(0.01, Number((totalRub / pricing.rubPerUsd).toFixed(2)));
+            if (getUserUsdBalance(user) + 0.0001 < amountUsd) {
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? `Insufficient USD balance (Required: $${amountUsd.toFixed(2)}).` : `رصيدك غير كافٍ (المطلوب: $${amountUsd.toFixed(2)} USD).`,
+              });
               return;
             }
-            appStore.deductBalance(verifiedUserId, totalRub);
+            spendUsd(verifiedUserId, amountUsd);
             if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: "wa_stars" });
             const orderRes = await tgstorexMod.buyStarsOrder({ username, quantity: qty, idempotencyKey: idemKey });
             if (!orderRes.ok) {
-              appStore.addBalance(verifiedUserId, totalRub);
-              sendJson(res, 502, { ok: false, message: tgstorexMod.sanitizeTgstorexPublicError(orderRes.message) + " تم استرجاع رصيدك تلقائياً." });
+              appStore.addUsdBalance(verifiedUserId, amountUsd);
+              sendJson(res, 502, {
+                ok: false,
+                message: isEn
+                  ? "Stars order failed right now. Your USD balance has been refunded automatically."
+                  : (tgstorexMod.sanitizeTgstorexPublicError(orderRes.message) + " تم استرجاع رصيدك تلقائياً."),
+              });
               return;
             }
-            const amountUsd = Number((totalRub / pricing.rubPerUsd).toFixed(2));
             appStore.incrementTransactions(verifiedUserId);
             const tx = appStore.addTransaction({
               type: "tg_stars_order",
@@ -2236,7 +2494,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               ok: true,
               orderId: formatBoostOrderDisplayId(tx?.id || orderRes.orderId),
               balanceDisplay: formatUserBalance(after),
-              message: `✅ تم تنفيذ طلب ${qty} نجمة إلى @${username} بنجاح.`,
+              message: isEn
+                ? `✅ Sent ${qty.toLocaleString("en-US")} Stars to @${username} successfully!`
+                : `✅ تم تنفيذ طلب ${qty.toLocaleString("en-US")} نجمة إلى @${username} بنجاح.`,
             });
             return;
           }
@@ -2245,28 +2505,42 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const username = normalizeTelegramUsername(payload.username);
             const months = Number(payload.months || 0);
             if (!username || ![3, 6, 12].includes(months)) {
-              sendJson(res, 400, { ok: false, message: "يرجى إدخال يوزرنيم ومدة صالحة (3 أو 6 أو 12 شهر)." });
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? "Enter a valid @username and choose 3, 6, or 12 months." : "يرجى إدخال يوزرنيم ومدة صالحة (3 أو 6 أو 12 شهر).",
+              });
               return;
             }
             if (!tgstorexMod.isTgstorexConfigured()) {
-              sendJson(res, 503, { ok: false, message: "خدمة بريميوم غير متاحة مؤقتاً. لم يتم خصم أي مبلغ." });
+              sendJson(res, 503, {
+                ok: false,
+                message: isEn ? "Premium service is temporarily unavailable." : "خدمة بريميوم غير متاحة مؤقتاً. لم يتم خصم أي مبلغ.",
+              });
               return;
             }
             const pricing = getTgPremiumPricing(appStore);
             const totalRub = pricing.getPriceRub(months);
-            if (Number(user.balance || 0) < totalRub) {
-              sendJson(res, 400, { ok: false, message: "رصيدك غير كافٍ لإتمام هذه العملية." });
+            const amountUsd = Math.max(0.01, Number((totalRub / pricing.rubPerUsd).toFixed(2)));
+            if (getUserUsdBalance(user) + 0.0001 < amountUsd) {
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? `Insufficient USD balance (Required: $${amountUsd.toFixed(2)}).` : `رصيدك غير كافٍ (المطلوب: $${amountUsd.toFixed(2)} USD).`,
+              });
               return;
             }
-            appStore.deductBalance(verifiedUserId, totalRub);
+            spendUsd(verifiedUserId, amountUsd);
             if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: "wa_premium" });
             const orderRes = await tgstorexMod.buyPremiumOrder({ username, months, idempotencyKey: idemKey });
             if (!orderRes.ok) {
-              appStore.addBalance(verifiedUserId, totalRub);
-              sendJson(res, 502, { ok: false, message: tgstorexMod.sanitizeTgstorexPublicError(orderRes.message) + " تم استرجاع رصيدك تلقائياً." });
+              appStore.addUsdBalance(verifiedUserId, amountUsd);
+              sendJson(res, 502, {
+                ok: false,
+                message: isEn
+                  ? "Premium activation failed right now. Your USD balance has been refunded."
+                  : (tgstorexMod.sanitizeTgstorexPublicError(orderRes.message) + " تم استرجاع رصيدك تلقائياً."),
+              });
               return;
             }
-            const amountUsd = Number((totalRub / pricing.rubPerUsd).toFixed(2));
             appStore.incrementTransactions(verifiedUserId);
             const tx = appStore.addTransaction({
               type: "tg_premium_order",
@@ -2298,41 +2572,82 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               ok: true,
               orderId: formatBoostOrderDisplayId(tx?.id || orderRes.orderId),
               balanceDisplay: formatUserBalance(after),
-              message: `✅ تم تفعيل تيليجرام بريميوم (${months} أشهر) للحساب @${username}.`,
+              message: isEn
+                ? `✅ Telegram Premium (${months} Months) activated for @${username}!`
+                : `✅ تم تفعيل تيليجرام بريميوم (${months} أشهر) للحساب @${username}.`,
             });
             return;
           }
 
           if (kind === "game_topup") {
             const gameKey = String(payload.gameKey || "").trim();
-            const pkgIndex = Math.floor(Number(payload.packageIndex || 0));
             const playerId = String(payload.playerId || "").trim().slice(0, 64);
+            const zoneId = String(payload.zoneId || "").trim().slice(0, 32);
+            const customQty = Number(payload.customQuantity || 0);
             const catalog = await getGameTopupCatalog();
             const game = getGameByKey(catalog, gameKey);
-            const pkg = game && Array.isArray(game.packages) ? game.packages[pkgIndex] : null;
-            if (!game || !pkg || !playerId) {
-              sendJson(res, 400, { ok: false, message: "بيانات اللعبة أو الباقة أو المعرف غير صالحة." });
+            if (!game || !playerId) {
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? "Please select a game/app and enter Player/Account ID." : "بيانات اللعبة أو الباقة أو المعرف غير صالحة.",
+              });
               return;
             }
-            const priceUsd = Number(pkg.priceRub || 0);
+            let packageItem = null;
+            let quantity = null;
+            let priceUsd = 0;
+            let pkgLabel = "";
+            if (Number.isFinite(customQty) && customQty > 0 && game.custom) {
+              const min = Number(game.custom.min || 1);
+              const max = Number(game.custom.max || 100000);
+              if (customQty < min || customQty > max) {
+                sendJson(res, 400, {
+                  ok: false,
+                  message: isEn ? `Quantity must be between ${min} and ${max}.` : `الكمية يجب أن تكون بين ${min} و ${max}.`,
+                });
+                return;
+              }
+              quantity = Math.floor(customQty);
+              priceUsd = Math.max(0.01, Number((Number(game.custom.unitPriceRub || 0) * quantity).toFixed(2)));
+              pkgLabel = `${quantity} ${isEn ? (game.custom.unitLabelEn || game.custom.unitLabelAr || "Units") : (game.custom.unitLabelAr || game.custom.unitLabelEn || "وحدة")}`;
+            } else {
+              const pkgIndex = Math.floor(Number(payload.packageIndex || 0));
+              packageItem = Array.isArray(game.packages) ? game.packages[pkgIndex] : null;
+              if (!packageItem) {
+                sendJson(res, 400, {
+                  ok: false,
+                  message: isEn ? "Selected package is invalid." : "الباقة المحددة غير صالحة.",
+                });
+                return;
+              }
+              priceUsd = Number(Number(packageItem.priceRub || 0).toFixed(2));
+              pkgLabel = isEn ? (packageItem.units_en || packageItem.units_ar) : (packageItem.units_ar || packageItem.units_en);
+            }
             const rubRate = Math.max(1, Number(appStore.getServiceSetting?.("game_topup")?.exchangeRateRubPerUsd || RUB_PER_USD || 85));
             const totalRub = Number((priceUsd * rubRate).toFixed(2));
-            if (!(totalRub > 0) || Number(user.balance || 0) < totalRub) {
-              sendJson(res, 400, { ok: false, message: "رصيدك غير كافٍ لإتمام عملية الشحن." });
+            if (!(priceUsd > 0) || getUserUsdBalance(user) + 0.0001 < priceUsd) {
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? `Insufficient USD balance (Required: $${priceUsd.toFixed(2)}).` : `رصيدك غير كافٍ (المطلوب: $${priceUsd.toFixed(2)} USD).`,
+              });
               return;
             }
-            appStore.deductBalance(verifiedUserId, totalRub);
+            spendUsd(verifiedUserId, priceUsd);
             if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: "wa_game_topup" });
             const orderRes = await executeGameTopupOrder({
               game,
               playerId,
-              packageItem: pkg,
-              quantity: 1,
+              zoneId,
+              packageItem,
+              quantity,
               idempotencyKey: idemKey,
             });
             if (!orderRes.success) {
-              appStore.addBalance(verifiedUserId, totalRub);
-              sendJson(res, 502, { ok: false, message: "تعذر تنفيذ الشحن حالياً، تم إعادة المبلغ إلى رصيدك تلقائياً." });
+              appStore.addUsdBalance(verifiedUserId, priceUsd);
+              sendJson(res, 502, {
+                ok: false,
+                message: isEn ? "Top-up failed right now. Your USD balance was refunded." : "تعذر تنفيذ الشحن حالياً، تم إعادة المبلغ إلى رصيدك تلقائياً.",
+              });
               return;
             }
             appStore.incrementTransactions(verifiedUserId);
@@ -2344,7 +2659,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               amountUsd: priceUsd,
               gameKey: game.key,
               playerId,
-              packageLabel: pkg.units_ar || pkg.units_en,
+              packageLabel: pkgLabel,
               providerOrderId: String(orderRes.orderId || ""),
               idempotencyKey: idemKey,
               status: "completed",
@@ -2354,7 +2669,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               title: "طلب شحن ألعاب وتطبيقات ناجح",
               sectionLabel: "شحن الألعاب والتطبيقات (Mini App)",
               serviceName: game.name_ar || game.name_en || game.key,
-              quantityLabel: pkg.units_ar || pkg.units_en,
+              quantityLabel: pkgLabel,
               amountRub: totalRub,
               amountUsd: priceUsd,
               userId: verifiedUserId,
@@ -2367,38 +2682,780 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               ok: true,
               orderId: formatBoostOrderDisplayId(tx?.id || orderRes.orderId),
               balanceDisplay: formatUserBalance(after),
-              message: `✅ تم تنفيذ شحن ${game.name_ar || game.name_en} (${pkg.units_ar || pkg.units_en}) بنجاح.`,
+              message: isEn
+                ? `✅ Topped up ${game.name_en || game.name_ar} (${pkgLabel}) for ID ${playerId}!`
+                : `✅ تم تنفيذ شحن ${game.name_ar || game.name_en} (${pkgLabel}) بنجاح.`,
             });
             return;
           }
 
-          if (kind === "tg_ready") {
+          if (kind === "tg_ready" || kind === "wa_ready") {
+            const svcCode = kind === "wa_ready" ? "wa" : "tg";
+            const meta = READY_SERVICES[svcCode];
+            const svcConfig = getReadyServiceConfig(svcCode, appStore);
             const countryId = String(payload.countryId || "").trim();
+            const reqServer = String(payload.server || "all").trim() || "all";
             if (!countryId) {
-              sendJson(res, 400, { ok: false, message: "يرجى اختيار دولة صالحة." });
+              sendJson(res, 400, { ok: false, message: isEn ? "Please select a valid country." : "يرجى اختيار دولة صالحة." });
               return;
             }
-            const readyList = await getReadyCountries("tg", appStore, { forceRefresh: false });
-            const chosen = Array.isArray(readyList) ? readyList.find((c) => String(c.id) === countryId) : null;
-            if (!chosen) {
-              sendJson(res, 404, { ok: false, message: "الرقم غير متوفر حالياً، يرجى التحديث والمحاولة مجدداً." });
+            if (svcConfig.enabled === false) {
+              sendJson(res, 503, { ok: false, message: isEn ? "This service is temporarily paused." : "هذه الخدمة متوقفة مؤقتاً للصيانة." });
               return;
             }
-            if (Number(user.balance || 0) < Number(chosen.priceRub || 0)) {
-              sendJson(res, 400, { ok: false, message: "رصيدك غير كافٍ لشراء هذا الرقم." });
+            const resolvedProv = resolvePublicServerKey(svcCode, appStore, reqServer);
+            const providerCandidates = getReadyProviderCandidates(svcCode, appStore);
+            const list = await getReadyCountries(svcCode, appStore, {
+              providerKey: resolvedProv && resolvedProv !== "all" ? resolvedProv : undefined,
+              forceRefresh: true,
+            });
+            const chosen = Array.isArray(list) ? list.find((c) => String(c.id) === countryId) : null;
+            if (!chosen || !chosen.isLive || !(chosen.stock > 0)) {
+              sendJson(res, 404, {
+                ok: false,
+                message: isEn ? "Number out of stock right now. Tap Refresh and try again." : "الرقم غير متوفر حالياً، يرجى التحديث والمحاولة مجدداً.",
+              });
               return;
             }
-            const ok = await executeReadyBuy(bot, user.userId, user, countryId, 0, appStore, "tg", appContext);
+            const priceUsd = Number(chosen.priceUsd || 0);
+            if (!(priceUsd > 0) || getUserUsdBalance(user) + 0.0001 < priceUsd) {
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? `Insufficient USD balance (Required: $${priceUsd.toFixed(2)}).` : `رصيدك غير كافٍ لشراء هذا الرقم ($${priceUsd.toFixed(2)}).`,
+              });
+              return;
+            }
+
+            const orderedProviders = [
+              ...(chosen.bestProviderKey && providerCandidates.includes(chosen.bestProviderKey) ? [chosen.bestProviderKey] : []),
+              ...(resolvedProv && resolvedProv !== "all" ? [] : providerCandidates.filter((k) => k !== chosen.bestProviderKey)),
+            ];
+            let chosenProvider = orderedProviders[0] || "";
+            let activationId = "";
+            let phoneNumber = "";
+            let isStormOrder = false;
+            let isTgstorexOrder = false;
+            let tgstorexItemId = "";
+            let stormOrderStatus = "";
+            let stormTwoFa = null;
+            let stormClientRef = "";
+
+            for (const provKey of orderedProviders) {
+              const provObj = getSmsProvider(provKey) || {};
+              if (tgstorexService.isTgstorexProvider(provObj)) {
+                const ref = `topsim_${svcCode}_${verifiedUserId}_${Date.now()}`;
+                const buyRes = await tgstorexService.buyReadyNumber(svcCode, provObj, {
+                  countryId: chosen.id,
+                  countryIso: chosen.code,
+                  maxPriceUsd: chosen.supplierUsd,
+                  clientRef: ref,
+                  idempotencyKey: idemKey,
+                });
+                if (buyRes.ok && buyRes.orderId) {
+                  chosenProvider = provKey;
+                  activationId = buyRes.orderId;
+                  phoneNumber = buyRes.phoneNumber;
+                  isTgstorexOrder = true;
+                  tgstorexItemId = buyRes.orderItemId || "";
+                  stormOrderStatus = buyRes.status;
+                  stormTwoFa = buyRes.twoFactorPassword || null;
+                  stormClientRef = buyRes.idempotencyKey || ref;
+                  break;
+                }
+                if (["INSUFFICIENT_BALANCE", "PRICE_CHANGED", "RATE_LIMITED", "UNAUTHORIZED", "INVALID_COUNTRY"].includes(buyRes.code)) break;
+                continue;
+              }
+              if (stormService.isStormProvider(provObj)) {
+                const ref = `topsim_${svcCode}_${verifiedUserId}_${Date.now()}`;
+                const buyRes = await stormService.buyNumber(svcCode, provObj, {
+                  countryId: chosen.id,
+                  maxPriceUsd: chosen.supplierUsd,
+                  clientRef: ref,
+                });
+                if (buyRes.ok && buyRes.orderId) {
+                  chosenProvider = provKey;
+                  activationId = buyRes.orderId;
+                  phoneNumber = buyRes.phoneNumber;
+                  isStormOrder = true;
+                  stormOrderStatus = buyRes.status;
+                  stormTwoFa = buyRes.twoFactorPassword || null;
+                  stormClientRef = buyRes.clientRef || ref;
+                  break;
+                }
+                if (["INSUFFICIENT_BALANCE", "PRICE_CHANGED", "SERVICE_DISABLED", "ORDERS_PAUSED", "RATE_LIMITED"].includes(buyRes.code)) break;
+                continue;
+              }
+              try {
+                const resStr = await requestNumber(svcCode, chosen.id, provKey);
+                if (resStr && resStr.includes("ACCESS_NUMBER")) {
+                  const [, actId, rawNum] = resStr.split(":");
+                  activationId = String(actId || "").trim();
+                  phoneNumber = String(rawNum || "").replace(/[^0-9]/g, "");
+                  chosenProvider = provKey;
+                  break;
+                }
+              } catch (_) {}
+            }
+
+            if (!activationId) {
+              sendJson(res, 502, {
+                ok: false,
+                message: isEn ? "Stock temporarily ran out. No funds were deducted." : "عذراً، نفد المخزون المؤقت ولم يتم خصم أي مبلغ.",
+              });
+              return;
+            }
+
+            spendUsd(verifiedUserId, priceUsd);
+            if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: `wa_${kind}` });
+            appStore.incrementTransactions(verifiedUserId);
+            const rateRub = Math.max(1, Number(svcConfig.exchangeRateRubPerUsd || RUB_PER_USD || 85));
+            const priceRub = Math.ceil(priceUsd * rateRub);
+            const actualMargin = Math.max(0, Number(svcConfig.profitMarginPercent ?? 30));
+            const profitRub = actualMargin > 0 ? Math.max(1, Math.round(priceRub - priceRub / (1 + actualMargin / 100))) : 0;
+            appStore.addProfit(profitRub);
+
+            const purchaseTx = appStore.addTransaction({
+              userId: verifiedUserId,
+              type: meta.txType,
+              serviceKey: svcCode === "wa" ? "whatsapp_ready" : "telegram_ready",
+              activationId,
+              number: phoneNumber,
+              amount: priceRub,
+              amountUsd: priceUsd,
+              currency: "USD",
+              status: stormOrderStatus === "review" ? "review" : "pending",
+              details: {
+                activationId,
+                orderItemId: tgstorexItemId || undefined,
+                number: phoneNumber,
+                countryId: chosen.id,
+                countryName: chosen.name_ar,
+                flag: chosen.flag,
+                dialCode: chosen.dialCode,
+                supplierUsd: chosen.supplierUsd,
+                priceUsd,
+                priceRub,
+                profitRub,
+                providerKey: chosenProvider,
+                service: svcCode,
+                isStorm: isStormOrder,
+                isTgstorex: isTgstorexOrder,
+                clientRef: stormClientRef || undefined,
+                twoFactorPassword: stormTwoFa || undefined,
+              },
+            });
+
+            // Send matching bot chat receipt & start poller
+            const appShortLabel = isEn ? meta.appShortEn : meta.appShortAr;
+            const cName = isEn ? (chosen.name_en || chosen.name_ar) : (chosen.name_ar || chosen.name_en);
+            const botMsg = isEn
+              ? [
+                  `💠 <b>${meta.bannerEn}</b> 💠`,
+                  `✅ <b>${meta.itemEn} generated (Mini App)</b>`,
+                  "━━━━━━━━━━━━━━━━━━━━",
+                  `🧾 <b>Order ID:</b> <code>${escapeHtml(activationId)}</code>`,
+                  `🌍 <b>Country:</b> ${chosen.flag} ${cName}`,
+                  `📞 <b>Number:</b> <code>+${phoneNumber}</code>`,
+                  ...(stormTwoFa ? [`🔐 <b>2FA Password:</b> <code>${escapeHtml(stormTwoFa)}</code>`] : []),
+                  `💰 <b>Price:</b> <code>$${priceUsd.toFixed(2)} USD</code>`,
+                  "━━━━━━━━━━━━━━━━━━━━",
+                  `💡 <i>Request your code inside ${appShortLabel} — SMS arrives here automatically!</i>`,
+                ].join("\n")
+              : [
+                  `💠 <b>${meta.bannerAr}</b> 💠`,
+                  `✅ <b>تم استخراج ${meta.itemAr} جاهز (Mini App)</b>`,
+                  "━━━━━━━━━━━━━━━━━━━━",
+                  `🧾 <b>رقم الطلب:</b> <code>${escapeHtml(activationId)}</code>`,
+                  `🌍 <b>الدولة:</b> ${chosen.flag} ${cName}`,
+                  `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
+                  ...(stormTwoFa ? [`🔐 <b>كلمة مرور 2FA:</b> <code>${escapeHtml(stormTwoFa)}</code>`] : []),
+                  `💰 <b>السعر:</b> <code>$${priceUsd.toFixed(2)} USD</code>`,
+                  "━━━━━━━━━━━━━━━━━━━━",
+                  `💡 <i>اطلب الكود من داخل ${appShortLabel} وسيصلك هنا تلقائياً!</i>`,
+                ].join("\n");
+
+            const sentBot = await safeTelegramCall("webapp.ready.sendReceipt", () =>
+              bot.sendMessage(verifiedUserId, botMsg, {
+                parse_mode: "HTML",
+                reply_markup: {
+                  inline_keyboard: [
+                    [
+                      { text: isEn ? "📋 Copy Number" : "📋 نسخ الرقم", callback_data: `${meta.prefix}:copy:${phoneNumber}` },
+                      { text: isEn ? "🔄 Check Code Now" : "🔄 جلب الكود الآن", callback_data: `${meta.prefix}:check:${chosenProvider}:${activationId}:${priceRub}` },
+                    ],
+                    isTgstorexOrder
+                      ? [{ text: isEn ? "🔁 Resend Code" : "🔁 إعادة إرسال الكود", callback_data: `tg_ready:resend:${chosenProvider}:${activationId}` }]
+                      : (isStormOrder && svcCode === "tg"
+                        ? [{ text: isEn ? "🚪 Logout Number Session" : "🚪 إنهاء جلسة الرقم (Logout)", callback_data: `tg_ready:logout:${chosenProvider}:${activationId}` }]
+                        : [{ text: isEn ? "❌ Cancel & Refund" : "❌ إلغاء واسترجاع الرصيد", callback_data: `${meta.prefix}:cancel:${chosenProvider}:${activationId}:${priceRub}` }]),
+                  ],
+                },
+              })
+            );
+            startSmsPoller(
+              bot,
+              verifiedUserId,
+              verifiedUserId,
+              chosenProvider,
+              activationId,
+              phoneNumber,
+              chosen,
+              sentBot?.message_id,
+              appStore,
+              svcCode,
+              purchaseTx?.id,
+              appContext,
+              `$${priceUsd.toFixed(2)}`,
+              isStormOrder,
+              isTgstorexOrder,
+              tgstorexItemId
+            );
+
             const after = appStore.findUserById(verifiedUserId);
-            sendJson(res, ok ? 200 : 400, {
-              ok: Boolean(ok),
+            sendJson(res, 200, {
+              ok: true,
+              orderId: activationId,
+              activationId,
+              number: phoneNumber ? `+${phoneNumber}` : "",
+              twoFactorPassword: stormTwoFa || null,
+              countryName: cName,
+              flag: chosen.flag || "🌍",
+              priceUsd,
+              providerKey: chosenProvider,
+              service: svcCode,
+              status: stormOrderStatus === "review" ? "review" : "waiting",
+              canResend: isTgstorexOrder,
+              canLogout: isStormOrder && svcCode === "tg",
+              canCancel: !isTgstorexOrder && !(isStormOrder && svcCode === "tg"),
               balanceDisplay: formatUserBalance(after),
-              message: ok ? "✅ تم حجز الرقم وإرساله إليك داخل البوت!" : "تم إرسال تفاصيل الحالة إلى محادثة البوت.",
+              message: isEn ? "✅ Number ready! Enter it in the app to receive your code live below." : "✅ الرقم جاهز! أدخله في التطبيق وسيظهر كود التفعيل هنا تلقائياً.",
             });
             return;
           }
 
-          sendJson(res, 400, { ok: false, message: "نوع الخدمة غير مدعوم في الطلب المباشر." });
+          if (kind === "software_pro") {
+            const categoryKey = String(payload.categoryKey || "");
+            const appKey = String(payload.appKey || "");
+            const planKey = String(payload.planKey || "");
+            const durationKey = String(payload.durationKey || "");
+            const method = payload.method === "personal" ? "personal" : "new";
+            const credentials = String(payload.credentials || "").trim().slice(0, 300);
+            const cat = (PRO_CATALOG || []).find((c) => c.key === categoryKey);
+            const app = cat && (cat.apps || []).find((a) => a.key === appKey);
+            const plan = app && (app.plans || []).find((p) => p.key === planKey);
+            const dur = plan && (plan.durations || []).find((d) => d.key === durationKey);
+            if (!cat || !app || !plan || !dur) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Invalid plan or duration selected." : "الخطة أو المدة المختارة غير صالحة." });
+              return;
+            }
+            if (method === "personal" && !credentials) {
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? "Please enter your account email/URL." : "يرجى إدخال بيانات الحساب أو الرابط.",
+              });
+              return;
+            }
+            const priceUsd = Number(dur.price || 0);
+            if (!(priceUsd > 0) || getUserUsdBalance(user) + 0.0001 < priceUsd) {
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? `Insufficient USD balance (Required: $${priceUsd.toFixed(2)}).` : `رصيدك غير كافٍ (المطلوب: $${priceUsd.toFixed(2)}).`,
+              });
+              return;
+            }
+            spendUsd(verifiedUserId, priceUsd);
+            if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: "wa_pro" });
+            appStore.incrementTransactions(verifiedUserId);
+            const chargeRub = Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
+            const tx = appStore.addTransaction({
+              type: "pro_accounts_order",
+              serviceKey: "pro_accounts",
+              userId: verifiedUserId,
+              amount: chargeRub,
+              amountUsd: priceUsd,
+              status: "pending",
+              proOrder: {
+                categoryKey: cat.key,
+                appKey: app.key,
+                planKey: plan.key,
+                durationKey: dur.key,
+                appName: isEn ? app.name_en : app.name_ar,
+                planName: isEn ? plan.name_en : plan.name_ar,
+                durationLabel: isEn ? dur.label_en : dur.label_ar,
+                method,
+                methodLabel: method === "personal" ? (isEn ? "Personal Account" : "على حسابك") : (isEn ? "New Account" : "حساب جديد"),
+                userInput: credentials || "-",
+                price: priceUsd,
+              },
+            });
+            if (PRO_ACCOUNTS_CHANNEL_ID || ADMIN_ID) {
+              const targetCh = PRO_ACCOUNTS_CHANNEL_ID || ADMIN_ID;
+              await safeTelegramCall("webapp.pro.forwardAdmin", () =>
+                bot.sendMessage(
+                  targetCh,
+                  [
+                    "🧾 <b>Pro Accounts Order (Mini App)</b>",
+                    "",
+                    `👤 User: ${escapeHtml(user.firstName || user.username || "User")}`,
+                    `🆔 User ID: <code>${verifiedUserId}</code>`,
+                    `📱 App: ${escapeHtml(app.name_en)}`,
+                    `🏷️ Plan: ${escapeHtml(plan.name_en)}`,
+                    `⏳ Duration: ${escapeHtml(dur.label_en)}`,
+                    `⚙️ Method: ${escapeHtml(method)}`,
+                    `💵 Total: $${priceUsd.toFixed(2)} USD`,
+                    `🔐 Details: <code>${escapeHtml(credentials || "New Account")}</code>`,
+                    `🧷 Order ID: <code>${tx.id}</code>`,
+                  ].join("\n"),
+                  {
+                    parse_mode: "HTML",
+                    reply_markup: {
+                      inline_keyboard: [[{ text: "✅ تم التنفيذ / Executed", callback_data: `pro_admin:exec:${tx.id}:${verifiedUserId}` }]],
+                    },
+                  }
+                )
+              );
+            }
+            const after = appStore.findUserById(verifiedUserId);
+            sendJson(res, 200, {
+              ok: true,
+              orderId: formatBoostOrderDisplayId(tx.id),
+              balanceDisplay: formatUserBalance(after),
+              message: isEn ? "✅ Subscription order submitted! Delivery takes 1–12 hours in bot chat." : "✅ تم تأكيد الطلب بنجاح! سيتم تسليم اشتراكك خلال 1-12 ساعة في محادثة البوت.",
+            });
+            return;
+          }
+
+          if (kind === "cloud_service") {
+            const cloudType = String(payload.cloudType || "");
+            const planKey = String(payload.planKey || "");
+            const os = String(payload.os || "linux");
+            const location = String(payload.location || "de");
+            const protocol = String(payload.protocol || "wg");
+            const domain = String(payload.domain || "").trim().slice(0, 120);
+            const cloudPriceBook = {
+              vps: { starter: 5, business: 10, advanced: 20 },
+              domain: { y1: 12, y2: 21 },
+              hosting: { "shared:start": 2, "shared:growth": 5, "wordpress:start": 3, "wordpress:growth": 7 },
+              vpn: { m1: 3, m3: 8, y1: 25 },
+            };
+            const priceUsd = Number(cloudPriceBook[cloudType]?.[planKey] || 0);
+            if (!(priceUsd > 0)) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Invalid cloud plan selected." : "الباقة السحابية المختارة غير صالحة." });
+              return;
+            }
+            if ((cloudType === "domain" || cloudType === "hosting") && !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Please enter a valid domain (e.g. example.com)." : "يرجى إدخال اسم نطاق صالح (مثل example.com)." });
+              return;
+            }
+            if (getUserUsdBalance(user) + 0.0001 < priceUsd) {
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? `Insufficient USD balance (Required: $${priceUsd.toFixed(2)}).` : `رصيدك غير كافٍ (المطلوب: $${priceUsd.toFixed(2)}).`,
+              });
+              return;
+            }
+            spendUsd(verifiedUserId, priceUsd);
+            if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: "wa_cloud" });
+            appStore.incrementTransactions(verifiedUserId);
+            const chargeRub = Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
+            const details = { cloudType, planKey, os, location, protocol, domain, priceUsd };
+            const tx = appStore.addTransaction({
+              type: "cloud_service_order",
+              serviceKey: "cloud_services",
+              userId: verifiedUserId,
+              amount: chargeRub,
+              amountUsd: priceUsd,
+              details,
+              status: "pending",
+            });
+            const notifyTarget = ADMIN_CHANNEL_ID || ADMIN_ID || null;
+            if (notifyTarget) {
+              await safeTelegramCall("webapp.cloud.notifyAdmin", () =>
+                bot.sendMessage(
+                  notifyTarget,
+                  [
+                    "☁️ <b>طلب خدمة سحابية جديد (Mini App)</b>",
+                    `🆔 <b>العملية:</b> <code>${escapeHtml(tx.id)}</code>`,
+                    `👤 <b>العميل:</b> <code>${verifiedUserId}</code>`,
+                    `🧩 <b>النوع:</b> ${escapeHtml(cloudType)} | <code>${escapeHtml(planKey)}</code>`,
+                    domain ? `🌐 <b>النطاق:</b> <code>${escapeHtml(domain)}</code>` : `⚙️ <b>المواصفات:</b> ${escapeHtml(cloudType === "vps" ? `${os} / ${location}` : protocol)}`,
+                    `💰 <b>المدفوع:</b> <code>$${priceUsd.toFixed(2)} USD</code>`,
+                  ].join("\n"),
+                  { parse_mode: "HTML" }
+                )
+              );
+            }
+            const after = appStore.findUserById(verifiedUserId);
+            sendJson(res, 200, {
+              ok: true,
+              orderId: formatBoostOrderDisplayId(tx.id),
+              balanceDisplay: formatUserBalance(after),
+              message: isEn ? "✅ Cloud order confirmed! Access details will arrive in bot chat within 15–60 min." : "✅ تم تأكيد طلب الخدمة السحابية! ستصلك البيانات خلال 15-60 دقيقة.",
+            });
+            return;
+          }
+
+          if (kind === "virtual_visa") {
+            const visaPriceBook = {
+              temp_visa: { title: "Temporary Virtual Visa", priceUsd: 6 },
+              shopping_visa: { title: "Global Shopping Visa", priceUsd: 10 },
+              reloadable_visa: { title: "Rechargeable Virtual Visa", priceUsd: 12 },
+              us_visa: { title: "US Virtual Visa (US BIN)", priceUsd: 15 },
+              eu_visa: { title: "European Virtual Visa (EU BIN)", priceUsd: 15 },
+            };
+            const vItem = visaPriceBook[String(payload.visaKey || "")];
+            const holder = String(payload.holderName || "").trim().slice(0, 120);
+            const contactEmail = String(payload.email || "").trim().slice(0, 160);
+            if (!vItem || !holder || !contactEmail) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Please enter cardholder name and email." : "يرجى إدخال اسم حامل البطاقة والبريد الإلكتروني." });
+              return;
+            }
+            const priceUsd = vItem.priceUsd;
+            if (getUserUsdBalance(user) + 0.0001 < priceUsd) {
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? `Insufficient USD balance (Required: $${priceUsd.toFixed(2)}).` : `رصيدك غير كافٍ (المطلوب: $${priceUsd.toFixed(2)}).`,
+              });
+              return;
+            }
+            spendUsd(verifiedUserId, priceUsd);
+            if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: "wa_visa" });
+            appStore.incrementTransactions(verifiedUserId);
+            const tx = appStore.addTransaction({
+              type: "virtual_visa_order",
+              serviceKey: "virtual_visa",
+              userId: verifiedUserId,
+              amount: Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2)),
+              amountUsd: priceUsd,
+              details: { visaKey: payload.visaKey, holder, contactEmail },
+              status: "pending",
+            });
+            const notifyTarget = ADMIN_CHANNEL_ID || ADMIN_ID || null;
+            if (notifyTarget) {
+              await safeTelegramCall("webapp.visa.notifyAdmin", () =>
+                bot.sendMessage(
+                  notifyTarget,
+                  [
+                    "💳 <b>طلب إصدار بطاقة فيزا افتراضية (Mini App)</b>",
+                    `🆔 <code>${escapeHtml(tx.id)}</code>`,
+                    `👤 <code>${verifiedUserId}</code>`,
+                    `🏷️ <b>النوع:</b> ${escapeHtml(vItem.title)}`,
+                    `🪪 <b>الاسم:</b> ${escapeHtml(holder)}`,
+                    `📧 <b>البريد:</b> <code>${escapeHtml(contactEmail)}</code>`,
+                    `💰 <b>المدفوع:</b> <code>$${priceUsd.toFixed(2)} USD</code>`,
+                  ].join("\n"),
+                  { parse_mode: "HTML" }
+                )
+              );
+            }
+            const after = appStore.findUserById(verifiedUserId);
+            sendJson(res, 200, {
+              ok: true,
+              orderId: formatBoostOrderDisplayId(tx.id),
+              balanceDisplay: formatUserBalance(after),
+              message: isEn ? "✅ Virtual Visa request received! Card details will be delivered in bot chat." : "✅ تم استلام طلب إصدار البطاقة بنجاح! سيتم تسليمها لك في محادثة البوت.",
+            });
+            return;
+          }
+
+          if (kind === "temp_email_free") {
+            const token = Math.random().toString(36).slice(2, 10);
+            const domains = ["1secmail.com", "vaultxmail.net", "tempmail.dev"];
+            const freeEmail = `user_${token}@${domains[Math.floor(Math.random() * domains.length)]}`;
+            sendJson(res, 200, {
+              ok: true,
+              email: freeEmail,
+              balanceDisplay: formatUserBalance(user),
+              message: isEn ? `✅ Your free temporary inbox: ${freeEmail}` : `✅ بريدك المؤقت المجاني جاهز: ${freeEmail}`,
+            });
+            return;
+          }
+
+          if (kind === "temp_email_buy") {
+            const sku = String(payload.sku || "");
+            const opt = getTempEmailOptionBySku(sku);
+            if (!opt) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Invalid email package." : "نوع الإيميل غير صالح." });
+              return;
+            }
+            const priceUsd = Number(opt.price || 0);
+            if (!(priceUsd > 0) || getUserUsdBalance(user) + 0.0001 < priceUsd) {
+              sendJson(res, 400, {
+                ok: false,
+                message: isEn ? `Insufficient USD balance (Required: $${priceUsd.toFixed(2)}).` : `رصيدك غير كافٍ (المطلوب: $${priceUsd.toFixed(2)}).`,
+              });
+              return;
+            }
+            if (opt.custom) {
+              const localName = String(payload.customName || "").trim().toLowerCase();
+              if (!/^[a-z0-9._-]{3,30}$/.test(localName)) {
+                sendJson(res, 400, {
+                  ok: false,
+                  message: isEn ? "Use 3–30 English letters, numbers, dots or dashes." : "استخدم أحرفاً إنجليزية أو أرقاماً فقط (3 إلى 30 حرفاً).",
+                });
+                return;
+              }
+              const email = `${localName}@vaultx.net`;
+              const cryptoMod = require("crypto");
+              const alpha = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+              let pass = "";
+              for (let i = 0; i < 12; i += 1) pass += alpha[cryptoMod.randomInt(0, alpha.length)];
+              spendUsd(verifiedUserId, priceUsd);
+              if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: "wa_email_custom" });
+              appStore.incrementTransactions(verifiedUserId);
+              appStore.addTransaction({
+                type: "temporary_email_custom_create",
+                userId: verifiedUserId,
+                amount: Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2)),
+                amountUsd: priceUsd,
+                serviceKey: "temporary_emails",
+                emailSku: sku,
+                deliveredEmail: email,
+                status: "completed",
+              });
+              const after = appStore.findUserById(verifiedUserId);
+              sendJson(res, 200, {
+                ok: true,
+                email,
+                password: pass,
+                balanceDisplay: formatUserBalance(after),
+                message: isEn ? `✅ Created: ${email}\n🔑 Password: ${pass}` : `✅ تم إنشاء الإيميل: ${email}\n🔑 كلمة المرور: ${pass}`,
+              });
+              return;
+            }
+            const accounts = appStore.getTemporaryEmailAccounts(sku) || [];
+            if (!accounts.length) {
+              sendJson(res, 404, { ok: false, message: isEn ? "Currently out of stock for this email plan." : "لا توجد حسابات متوفرة حالياً لهذه الباقة." });
+              return;
+            }
+            const picked = accounts[0];
+            const removed = appStore.consumeTemporaryEmailAccount(sku, picked.id);
+            if (!removed) {
+              sendJson(res, 409, { ok: false, message: isEn ? "Account just sold. Please retry." : "تم بيع هذا الحساب للتو، حاول مجدداً." });
+              return;
+            }
+            spendUsd(verifiedUserId, priceUsd);
+            if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: "wa_email_buy" });
+            appStore.incrementTransactions(verifiedUserId);
+            appStore.addTransaction({
+              type: "temporary_email_purchase",
+              userId: verifiedUserId,
+              amount: Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2)),
+              amountUsd: priceUsd,
+              serviceKey: "temporary_emails",
+              emailSku: sku,
+              deliveredEmail: removed.email,
+              status: "completed",
+            });
+            const after = appStore.findUserById(verifiedUserId);
+            sendJson(res, 200, {
+              ok: true,
+              email: removed.email,
+              password: removed.password,
+              balanceDisplay: formatUserBalance(after),
+              message: isEn ? `✅ Delivered: ${removed.email}\n🔑 Password: ${removed.password}` : `✅ الإيميل: ${removed.email}\n🔑 كلمة المرور: ${removed.password}`,
+            });
+            return;
+          }
+
+          if (kind === "custom_digital") {
+            const categoryKey = String(payload.categoryKey || "");
+            const subKey = String(payload.subKey || "");
+            const details = String(payload.details || "").trim().slice(0, 1500);
+            const cat = (DIGITAL_CATALOG || {})[categoryKey];
+            const sub = cat && (cat.subcategories || []).find((s) => s.key === subKey);
+            if (!cat || !details) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Please describe your project requirements." : "يرجى كتابة تفاصيل طلبك بوضوح." });
+              return;
+            }
+            const notifyTarget = ADMIN_CHANNEL_ID || (Array.isArray(ADMIN_IDS) && ADMIN_IDS[0]) || ADMIN_ID || null;
+            if (notifyTarget) {
+              await safeTelegramCall("webapp.digital.forwardAdmin", () =>
+                bot.sendMessage(
+                  notifyTarget,
+                  [
+                    "🧩 <b>طلب خدمة رقمية مخصصة (Mini App)</b>",
+                    `👤 <b>العميل:</b> ${escapeHtml(user.firstName || user.username || "User")} (<code>${verifiedUserId}</code>)`,
+                    `📂 <b>المجال:</b> ${escapeHtml(cat.name_ar)}`,
+                    `🔹 <b>الفرع:</b> ${escapeHtml(sub ? sub.ar : subKey || "-")}`,
+                    "",
+                    escapeHtml(details),
+                  ].join("\n"),
+                  {
+                    parse_mode: "HTML",
+                    reply_markup: {
+                      inline_keyboard: [[{ text: "💬 تواصل مع العميل / Reply to User", callback_data: `ds:reply:${verifiedUserId}` }]],
+                    },
+                  }
+                )
+              );
+            }
+            sendJson(res, 200, {
+              ok: true,
+              balanceDisplay: formatUserBalance(user),
+              message: isEn ? "✅ Your custom request was sent to our team! We will contact you inside the bot." : "✅ تم إرسال طلبك لفريقنا التقني بنجاح! سنتواصل معك عبر البوت.",
+            });
+            return;
+          }
+
+          sendJson(res, 400, { ok: false, message: isEn ? "Unsupported service type." : "نوع الخدمة غير مدعوم." });
+        });
+        return;
+      }
+
+      if (req.method === "POST" && requestUrl.pathname === "/webapp/services/order-status") {
+        let payload = {};
+        try {
+          payload = await readJsonBody(req);
+        } catch (_) {
+          sendJson(res, 400, { ok: false, message: "Invalid payload." });
+          return;
+        }
+        const verifiedUserId = requireWebAppUser(req, res, payload);
+        if (!verifiedUserId) return;
+
+        const activationId = String(payload.activationId || "").trim();
+        const action = String(payload.action || "check").trim();
+        const user = appStore.findUserById(verifiedUserId);
+        const isEn = getUserLang(user || {}) === "en";
+
+        if (!activationId || !ownsActivation(appStore, activationId, verifiedUserId)) {
+          sendJson(res, 403, { ok: false, message: isEn ? "⛔ Unauthorized order access." : "⛔ هذا الطلب لا يخص حسابك." });
+          return;
+        }
+
+        const existingTx = appStore.getLatestTransactionByActivationId(activationId);
+        const providerKey = String(existingTx?.details?.providerKey || "tgstorex");
+        const svcCode = String(existingTx?.details?.service || "tg");
+        const provObj = getSmsProvider(providerKey) || {};
+        const isTgx = tgstorexService.isTgstorexProvider(provObj) || Boolean(existingTx?.details?.isTgstorex);
+        const isStorm = stormService.isStormProvider(provObj) || Boolean(existingTx?.details?.isStorm);
+
+        await withUserLock(verifiedUserId, async () => {
+          if (action === "resend") {
+            const resSend = await tgstorexService.resendNumberCode(activationId, provObj, {
+              orderItemId: existingTx?.details?.orderItemId || "",
+            });
+            if (!resSend.ok) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Unable to resend code right now." : (resSend.message || "تعذر إعادة الإرسال حالياً.") });
+              return;
+            }
+            if (resSend.code && existingTx?.id) {
+              appStore.updateTransactionById(existingTx.id, { status: "completed", code: resSend.code });
+            }
+            sendJson(res, 200, {
+              ok: true,
+              status: resSend.code ? "completed" : "waiting",
+              code: resSend.code || "",
+              twoFactorPassword: resSend.twoFactorPassword || existingTx?.details?.twoFactorPassword || null,
+              message: resSend.code
+                ? (isEn ? `Code received: ${resSend.code}` : `وصل الكود: ${resSend.code}`)
+                : (isEn ? "Resend requested! Waiting for SMS..." : "تم طلب إعادة الإرسال، انتظر ثوانٍ..."),
+            });
+            return;
+          }
+
+          if (action === "logout") {
+            const resOut = await stormService.logoutTgOrder(provObj, activationId);
+            if (!resOut.ok) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Failed to logout session." : "تعذر تسجيل الخروج." });
+              return;
+            }
+            if (existingTx?.id) appStore.updateTransactionById(existingTx.id, { status: "logged_out" });
+            sendJson(res, 200, {
+              ok: true,
+              status: "logged_out",
+              message: isEn ? "✅ Session logged out." : "✅ تم إنهاء جلسة الرقم بنجاح.",
+            });
+            return;
+          }
+
+          if (action === "cancel") {
+            if (existingTx && ["cancelled", "refunded", "completed"].includes(String(existingTx.status || "").toLowerCase())) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Order cannot be canceled now." : "لا يمكن إلغاء هذا الطلب." });
+              return;
+            }
+            if (!peekRefundable(appStore, activationId, verifiedUserId) || isTgx || (isStorm && svcCode === "tg")) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Cancellation is not allowed for this number." : "هذا الرقم لا يدعم الإلغاء بعد استخراجه." });
+              return;
+            }
+            if (isStorm && svcCode === "wa") {
+              const cRes = await stormService.cancelWaOrder(provObj, activationId);
+              if (!cRes.ok || (!cRes.refunded && !["cancelled", "expired", "failed"].includes(cRes.orderStatus))) {
+                sendJson(res, 400, { ok: false, message: isEn ? "Wait until cooldown completes to cancel." : "يرجى الانتظار حتى انتهاء المهلة لإتمام الإلغاء." });
+                return;
+              }
+            } else {
+              const cancelResponse = await setSmsStatus(activationId, 8, providerKey);
+              if (!providerCancelAccepted(cancelResponse)) {
+                sendJson(res, 400, { ok: false, message: isEn ? "Server refused cancellation." : REFUND_DENIED_AR });
+                return;
+              }
+            }
+            const claimed = claimRefund(appStore, activationId, verifiedUserId);
+            if (!claimed) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Already refunded." : "تم الاسترجاع مسبقاً." });
+              return;
+            }
+            const refundUsd = Number(existingTx?.details?.priceUsd || (claimed.amount / Math.max(1, RUB_PER_USD)).toFixed(2));
+            appStore.updateTransactionById(claimed.tx.id, { status: "cancelled" });
+            appStore.addUsdBalance(verifiedUserId, refundUsd);
+            if (appStore.decrementTransactions) appStore.decrementTransactions(verifiedUserId);
+            const after = appStore.findUserById(verifiedUserId);
+            sendJson(res, 200, {
+              ok: true,
+              status: "cancelled",
+              refunded: true,
+              refundedUsd: refundUsd,
+              balanceDisplay: formatUserBalance(after),
+              message: isEn ? `✅ Canceled and $${refundUsd.toFixed(2)} USD refunded.` : `✅ تم الإلغاء واسترجاع $${refundUsd.toFixed(2)} USD لرصيدك.`,
+            });
+            return;
+          }
+
+          // default: check live status
+          if (existingTx?.code) {
+            sendJson(res, 200, {
+              ok: true,
+              status: "completed",
+              code: existingTx.code,
+              twoFactorPassword: existingTx?.details?.twoFactorPassword || null,
+            });
+            return;
+          }
+          if (isTgx) {
+            const st = await tgstorexService.getOrderStatus(activationId, provObj, {
+              orderItemId: existingTx?.details?.orderItemId || "",
+              activateIfWaiting: true,
+            });
+            if (st.code && existingTx?.id) appStore.updateTransactionById(existingTx.id, { status: "completed", code: st.code });
+            sendJson(res, 200, {
+              ok: true,
+              status: st.code ? "completed" : (st.orderStatus || "waiting"),
+              code: st.code || "",
+              twoFactorPassword: st.twoFactorPassword || existingTx?.details?.twoFactorPassword || null,
+            });
+            return;
+          }
+          if (isStorm) {
+            const st = await stormService.getOrderStatus(provObj, activationId, { serviceCode: svcCode });
+            if (st.code && existingTx?.id) appStore.updateTransactionById(existingTx.id, { status: "completed", code: st.code });
+            sendJson(res, 200, {
+              ok: true,
+              status: st.code ? "completed" : (st.orderStatus || "waiting"),
+              code: st.code || "",
+              twoFactorPassword: st.twoFactorPassword || existingTx?.details?.twoFactorPassword || null,
+            });
+            return;
+          }
+          const rawSt = await getSmsStatus(activationId, providerKey);
+          if (String(rawSt || "").startsWith("STATUS_OK")) {
+            const code = String(rawSt.split(":")[1] || "").trim();
+            if (existingTx?.id) appStore.updateTransactionById(existingTx.id, { status: "completed", code });
+            sendJson(res, 200, { ok: true, status: "completed", code, twoFactorPassword: null });
+            return;
+          }
+          sendJson(res, 200, { ok: true, status: "waiting", code: "", twoFactorPassword: null });
         });
         return;
       }
@@ -2792,13 +3849,14 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
           // 1) GET/POST /api/v1/balance
           if ((req.method === "GET" || req.method === "POST") && requestUrl.pathname === "/api/v1/balance") {
+            const balUsd = getUserUsdBalance(apiUser);
             sendApiJson(200, {
               ok: true,
-              balance_rub: Number(stats.balance.toFixed(2)),
-              balance_usd: Number((stats.balance / rubRateApi).toFixed(2)),
+              currency: "USD",
+              balance_usd: balUsd,
               discount_percent: stats.discountPercent,
-              daily_limit_rub: stats.dailyLimitRub,
-              today_spent_rub: stats.todaySpent,
+              daily_limit_usd: Number((stats.dailyLimitRub / rubRateApi).toFixed(2)),
+              today_spent_usd: Number((stats.todaySpent / rubRateApi).toFixed(2)),
               today_orders: stats.todayOrders,
               total_orders: stats.totalOrders,
               paused: stats.paused,
@@ -2814,6 +3872,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const platformFilter = String(queryObj.platform || bodyPayload.platform || "").trim().toLowerCase();
             const categoryFilter = String(queryObj.category || bodyPayload.category || "").trim().toLowerCase();
             const searchQuery = String(queryObj.q || bodyPayload.q || "").trim().toLowerCase();
+            const apiLang = String(queryObj.lang || bodyPayload.lang || getUserLang(apiUser) || "ar").toLowerCase() === "en" ? "en" : "ar";
 
             const rawCatalog = Array.isArray(getEffectiveSmmCatalog(appStore)) ? getEffectiveSmmCatalog(appStore) : [];
             const filtered = rawCatalog
@@ -2824,7 +3883,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 if (platformFilter && String(svc.platformKey || "").toLowerCase() !== platformFilter) return false;
                 if (categoryFilter && String(svc.categoryKey || "").toLowerCase() !== categoryFilter) return false;
                 if (searchQuery) {
-                  const hay = `${svc.serviceId || ""} ${svc.publicNameAr || svc.nameAr || svc.name || ""} ${svc.platformLabelAr || ""} ${svc.categoryLabelAr || ""}`.toLowerCase();
+                  const hay = `${svc.serviceId || ""} ${svc.publicNameAr || svc.nameAr || svc.publicNameEn || svc.nameEn || svc.name || ""} ${svc.platformLabelAr || ""} ${svc.categoryLabelAr || ""}`.toLowerCase();
                   if (!hay.includes(searchQuery)) return false;
                 }
                 return true;
@@ -2834,18 +3893,26 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 const sKey = normalizeSmmServerKey(svc.serverKey) || "s2";
                 const basePer1k = Number(svc.pricePer1000Rub || (Number(svc.pricePerUnitRub || 0) * 1000));
                 const pricePer1k = Math.max(0.01, Number((basePer1k * discountFactor).toFixed(2)));
-                const etaObj = formatEstimatedTime(svc.estimatedTime || svc.averageTime || "", "ar");
+                const basePer1kUsd = Number(svc.sellUsdPer1000 || (pricePer1k / rubRateApi));
+                const pricePer1kUsd = Math.max(0.0001, Number((basePer1kUsd * (svc.sellUsdPer1000 ? discountFactor : 1)).toFixed(4)));
+                const etaObj = formatEstimatedTime(svc.estimatedTime || svc.averageTime || "", apiLang);
                 return {
                   service_id: String(svc.serviceId),
                   server_key: sKey,
-                  server_label: getSmmServerLabel(sKey, "ar"),
+                  server_label: getSmmServerLabel(sKey, apiLang),
                   platform: String(svc.platformKey || ""),
-                  platform_label: sanitizePublicSmmText(svc.platformLabelAr || "خدمات التواصل", "خدمات التواصل"),
+                  platform_label: sanitizePublicSmmText(
+                    apiLang === "en" ? (svc.platformLabelEn || svc.platformLabelAr || "Social Services") : (svc.platformLabelAr || "خدمات التواصل"),
+                    apiLang === "en" ? "Social Services" : "خدمات التواصل"
+                  ),
                   category: String(svc.categoryKey || ""),
-                  category_label: sanitizePublicSmmText(svc.categoryLabelAr || "", ""),
-                  name: sanitizePublicSmmText(svc.publicNameAr || svc.nameAr || svc.name, "خدمة رشق"),
-                  price_per_1000_rub: pricePer1k,
-                  price_per_1000_usd: Number((pricePer1k / rubRateApi).toFixed(4)),
+                  category_label: sanitizePublicSmmText(apiLang === "en" ? (svc.categoryLabelEn || svc.categoryLabelAr || "") : (svc.categoryLabelAr || ""), ""),
+                  name: sanitizePublicSmmText(
+                    apiLang === "en" ? (svc.publicNameEn || svc.nameEn || svc.name) : (svc.publicNameAr || svc.nameAr || svc.name),
+                    apiLang === "en" ? "Boost Service" : "خدمة رشق"
+                  ),
+                  currency: "USD",
+                  price_per_1000_usd: pricePer1kUsd,
                   min: Number(svc.min || 1),
                   max: Number(svc.max || 100000),
                   refill: Boolean(svc.refill),
@@ -2853,7 +3920,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 };
               });
 
-            sendApiJson(200, { ok: true, count: filtered.length, discount_percent: stats.discountPercent, services: filtered });
+            sendApiJson(200, { ok: true, count: filtered.length, currency: "USD", discount_percent: stats.discountPercent, services: filtered });
             return;
           }
 
@@ -2897,26 +3964,29 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               const basePer1kRub = Number(cached.pricePer1000Rub || (Number(cached.pricePerUnitRub || 0) * 1000));
               const discountedPer1kRub = Math.max(0.01, basePer1kRub * freshDiscount);
               const total = Math.max(0.01, Number(((discountedPer1kRub / 1000) * quantity).toFixed(2)));
+              const basePer1kUsd = Number(cached.sellUsdPer1000 || (basePer1kRub / rubRateApi));
+              const amountUsd = Math.max(0.01, Number((((basePer1kUsd * freshDiscount) / 1000) * quantity).toFixed(2)));
 
               if (freshStats.dailyLimitRub > 0 && freshStats.todaySpent + total > freshStats.dailyLimitRub) {
                 sendApiJson(403, {
                   ok: false,
                   error: "daily_limit_exceeded",
-                  daily_limit_rub: freshStats.dailyLimitRub,
-                  today_spent_rub: freshStats.todaySpent,
-                  order_cost_rub: total,
+                  daily_limit_usd: Number((freshStats.dailyLimitRub / rubRateApi).toFixed(2)),
+                  today_spent_usd: Number((freshStats.todaySpent / rubRateApi).toFixed(2)),
+                  order_cost_usd: amountUsd,
                   message: "This order exceeds your daily API spending limit.",
                 });
                 return;
               }
 
-              if (Number(freshUser.balance || 0) < total) {
+              const currentBalUsd = getUserUsdBalance(freshUser);
+              if (currentBalUsd + 0.0001 < amountUsd) {
                 sendApiJson(400, {
                   ok: false,
                   error: "insufficient_balance",
-                  need_rub: total,
-                  balance_rub: Number(freshUser.balance || 0),
-                  message: "Insufficient balance to place this order.",
+                  need_usd: amountUsd,
+                  balance_usd: currentBalUsd,
+                  message: "Insufficient USD balance to place this order.",
                 });
                 return;
               }
@@ -2932,7 +4002,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 return;
               }
 
-              appStore.deductBalance(freshUser.userId, total);
+              spendUsd(freshUser.userId, amountUsd);
               appStore.incrementTransactions(freshUser.userId);
               if (typeof appStore.recordUserApiOrder === "function") {
                 appStore.recordUserApiOrder(freshUser.userId, total);
@@ -2956,7 +4026,6 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 "ar"
               );
               const estimatedTime = liveEtaAr.text;
-              const amountUsd = Math.max(0.01, Number((total / rubRateApi).toFixed(2)));
               const nowDate = new Date();
 
               appStore.addProfit(profitRub);
@@ -3000,7 +4069,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 quantity,
                 amountRub: total,
                 amountUsd,
-                amountLabel: `${total.toFixed(2)} ₽`,
+                amountLabel: `$${amountUsd.toFixed(2)} USD`,
                 estimatedTime,
                 estimatedTimeFromProvider: liveEtaAr.fromProvider,
                 userId: freshUser.userId,
@@ -3011,16 +4080,16 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
               sendApiJson(200, {
                 ok: true,
+                currency: "USD",
                 order_id: displayOrderId,
                 server_key: finalServerKey,
-                server_label: finalServerLabelAr,
+                server_label: getSmmServerLabel(finalServerKey, getUserLang(freshUser)),
                 service_id: String(cached.serviceId),
                 service_name: safeServiceName,
                 link,
                 quantity,
-                charged_rub: total,
                 charged_usd: amountUsd,
-                remaining_balance_rub: Number(Number(afterUser?.balance || 0).toFixed(2)),
+                remaining_balance_usd: getUserUsdBalance(afterUser),
                 estimated_time: estimatedTime,
                 status: order.manual ? "pending" : "completed",
               });
@@ -3047,14 +4116,16 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 remains = check.remains;
               }
             }
+            const chargedUsd = Number(tx.amountUsd || (Number(tx.amount || 0) / rubRateApi).toFixed(2));
             sendApiJson(200, {
               ok: true,
+              currency: "USD",
               order_id: formatBoostOrderDisplayId(tx.id),
               server_key: normalizeSmmServerKey(tx.serverKey) || "s2",
-              server_label: getSmmServerLabel(tx.serverKey || "s2", "ar"),
+              server_label: getSmmServerLabel(tx.serverKey || "s2", getUserLang(apiUser)),
               service_name: sanitizePublicSmmText(tx.serviceName, "خدمة رشق"),
               quantity: Number(tx.quantity || 0),
-              charged_rub: Number(tx.amount || 0),
+              charged_usd: chargedUsd,
               status: liveStatus,
               start_count: startCount,
               remains,
@@ -3101,15 +4172,15 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 order_id: formatBoostOrderDisplayId(tx.id),
                 source: tx.source === "api" ? "api" : "bot",
                 server_key: normalizeSmmServerKey(tx.serverKey) || "s2",
-                server_label: getSmmServerLabel(tx.serverKey || "s2", "ar"),
+                server_label: getSmmServerLabel(tx.serverKey || "s2", getUserLang(apiUser)),
                 service_name: sanitizePublicSmmText(tx.serviceName, "خدمة رشق"),
                 quantity: Number(tx.quantity || 0),
-                charged_rub: Number(tx.amount || 0),
+                charged_usd: Number(tx.amountUsd || (Number(tx.amount || 0) / rubRateApi).toFixed(2)),
                 estimated_time: tx.estimatedTime || "غير محدد حالياً",
                 status: String(tx.status || "pending"),
                 created_at: tx.createdAt || null,
               }));
-            sendApiJson(200, { ok: true, count: list.length, orders: list });
+            sendApiJson(200, { ok: true, count: list.length, currency: "USD", orders: list });
             return;
           }
 
@@ -3329,26 +4400,28 @@ function buildProviderDisplayName(providerKey) {
 }
 
 function buildOrderReceipt(lang, { activationId, number, countryLabel, appDisplayName, providerName, finalPriceRub, createdAt, codeLabel }) {
+  const usdPrice = formatRubInCurrency(finalPriceRub || 0, "USD", RUB_PER_USD);
   const lines = [
-    `â‍– ${t(lang, "virtualNumbers_receipt_activation")} : ${activationId} ًں›ژ`,
-    `â‍– ${t(lang, "virtualNumbers_receipt_country")} : ${countryLabel} â€¢`,
-    `â‍– ${t(lang, "virtualNumbers_receipt_number")} : <code>+${number}</code> âکژï¸ڈâ€¢`,
-    `â‍– ${t(lang, "virtualNumbers_receipt_code")} : ${codeLabel}`,
-    `â‍– ${t(lang, "virtualNumbers_receipt_status")} : ${t(lang, "virtualNumbers_receipt_code_pending")} ًں”ژ â€¢`,
-    `â‍– ${t(lang, "virtualNumbers_receipt_app")} : ${appDisplayName}`,
-    `â‍– ${t(lang, "virtualNumbers_receipt_provider")} : ${providerName} ًں§­ â€¢`,
-    `â‍– ${t(lang, "virtualNumbers_receipt_price")} : â‚½ ${finalPriceRub} ًںڈ· â€¢`,
+    `➖ ${t(lang, "virtualNumbers_receipt_activation")} : ${activationId} 🛎`,
+    `➖ ${t(lang, "virtualNumbers_receipt_country")} : ${countryLabel} •`,
+    `➖ ${t(lang, "virtualNumbers_receipt_number")} : <code>+${number}</code> ☎️•`,
+    `➖ ${t(lang, "virtualNumbers_receipt_code")} : ${codeLabel}`,
+    `➖ ${t(lang, "virtualNumbers_receipt_status")} : ${t(lang, "virtualNumbers_receipt_code_pending")} 🔎 •`,
+    `➖ ${t(lang, "virtualNumbers_receipt_app")} : ${appDisplayName}`,
+    `➖ ${t(lang, "virtualNumbers_receipt_provider")} : ${providerName} 🧭 •`,
+    `➖ ${t(lang, "virtualNumbers_receipt_price")} : ${usdPrice} USD 🏷 •`,
     "",
-    `â‍– ${t(lang, "virtualNumbers_receipt_created")} : ${formatActivationDateTime(createdAt)}   ًں“­â€¢`,
-    `â‍– ${t(lang, "virtualNumbers_receipt_expires")} : ${getExpiryDateTime(createdAt)}  ًں“«â€¢`,
+    `➖ ${t(lang, "virtualNumbers_receipt_created")} : ${formatActivationDateTime(createdAt)}   📭•`,
+    `➖ ${t(lang, "virtualNumbers_receipt_expires")} : ${getExpiryDateTime(createdAt)}  📫•`,
   ];
   return lines.join("\n");
 }
 
 function buildSmsReceivedText(lang, { number, code, password = t(lang, "virtualNumbers_sms_received_password") }) {
-  return [`âœ… ${t(lang, "virtualNumbers_sms_received_number")} : <code>+${number}</code>`,
-    `ًں’¬ ${t(lang, "virtualNumbers_sms_received_code")} : <code>${code}</code>`,
-    `ًں”گ ${t(lang, "virtualNumbers_sms_received_password")} : <code>${password}</code>`,
+  return [
+    `✅ ${t(lang, "virtualNumbers_sms_received_number")} : <code>+${number}</code>`,
+    `💬 ${t(lang, "virtualNumbers_sms_received_code")} : <code>${code}</code>`,
+    `🔐 ${t(lang, "virtualNumbers_sms_received_password")} : <code>${password}</code>`,
     "",
     t(lang, "virtualNumbers_copy_prompt"),
   ].join("\n");
@@ -3476,10 +4549,11 @@ async function processCallbackQuery(query) {
 
       pageItems.forEach((country, index) => {
         const finalPriceRub = Number(country.priceRub ?? 0);
+        const usdLabel = formatRubInCurrency(finalPriceRub, "USD", RUB_PER_USD);
 
         const countryData = grizzlyCountries[country.countryId];
-        const countryName = lang === "ar" ? countryData.name_ar : t(lang, `grizzly_country_${country.countryId}`) || countryData.name_ar;
-        const buttonText = `â‚½${finalPriceRub} : ${countryData.flag} ${countryName} ًںڑ€`;
+        const countryName = lang === "ar" ? countryData.name_ar : (t(lang, `grizzly_country_${country.countryId}`) || countryData.name_ar);
+        const buttonText = `${usdLabel} : ${countryData.flag} ${countryName} 🚀`;
         const callbackData = `buy_num_wa_${country.countryId}_${finalPriceRub}`;
 
         currentRow.push({ text: buttonText, callback_data: callbackData });
@@ -3524,6 +4598,7 @@ async function processCallbackQuery(query) {
       const countryId = parts.length >= 6 ? parts[4] : parts[3];
       const priceRaw = parts.length >= 6 ? parts[5] : parts[4];
       const price = Number(priceRaw);
+      const priceUsd = Math.max(0.01, Number((price / Math.max(1, RUB_PER_USD)).toFixed(2)));
 
       await safeTelegramCall("callback_query.buy_num.toast", () =>
         bot.answerCallbackQuery(query.id, { text: t(lang, "virtualNumbers_buy_trying"), show_alert: false })
@@ -3544,7 +4619,7 @@ async function processCallbackQuery(query) {
       }
 
       const currentUser = appStore.findUserById(user.userId);
-      if (!currentUser || currentUser.balance < price) {
+      if (!currentUser || getUserUsdBalance(currentUser) + 0.0001 < priceUsd) {
         await safeTelegramCall("callback_query.buy_num.insufficient", () =>
           bot.sendMessage(chatId, t(lang, "virtualNumbers_insufficient_balance"))
         );
@@ -3574,7 +4649,7 @@ async function processCallbackQuery(query) {
       }
 
       const [, activationId, number] = String(result).split(":");
-      appStore.deductBalance(currentUser.userId, price);
+      spendUsd(currentUser.userId, priceUsd);
       const countryMeta = grizzlyCountries[countryId] || { name_ar: "دولة أخرى", flag: "🌍" };
       const countryLabel = countryId === "random"
         ? t(lang, "virtualNumbers_country_random")
@@ -3583,6 +4658,7 @@ async function processCallbackQuery(query) {
         type: "virtual_number_purchase",
         userId: currentUser.userId,
         amount: price,
+        amountUsd: priceUsd,
         providerKey,
         serviceCode,
         countryId,
@@ -3631,23 +4707,27 @@ async function processCallbackQuery(query) {
         ? claimRefund(appStore, activationId, user.userId)
         : null;
       if (!refund) {
-        await safeTelegramCall("callback_query.change_num.denied", () => bot.sendMessage(chatId, REFUND_DENIED_AR));
+        await safeTelegramCall("callback_query.change_num.denied", () =>
+          bot.sendMessage(chatId, lang === "en" ? "⛔ Cannot refund this number right now." : REFUND_DENIED_AR)
+        );
         return;
       }
       const price = refund.amount;
+      const priceUsd = Math.max(0.01, Number((price / Math.max(1, RUB_PER_USD)).toFixed(2)));
       {
-        appStore.addBalance(user.userId, price);
+        appStore.addUsdBalance(user.userId, priceUsd);
         appStore.addTransaction({
           type: "virtual_number_refund",
           userId: user.userId,
           amount: price,
+          amountUsd: priceUsd,
           providerKey,
           activationId,
         });
       }
 
       const currentUser = appStore.findUserById(user.userId);
-      if (!currentUser || currentUser.balance < price) {
+      if (!currentUser || getUserUsdBalance(currentUser) + 0.0001 < priceUsd) {
         await safeTelegramCall("callback_query.change_num.insufficient", () =>
           bot.sendMessage(chatId, t(lang, "virtualNumbers_change_number_error_balance"))
         );
@@ -3663,12 +4743,13 @@ async function processCallbackQuery(query) {
       }
 
       const [, newActivationId, number] = String(result).split(":");
-      appStore.deductBalance(currentUser.userId, price);
+      spendUsd(currentUser.userId, priceUsd);
       const countryMeta = grizzlyCountries[countryId] || { name_ar: "دولة أخرى", flag: "🌍" };
       const purchaseTx = appStore.addTransaction({
         type: "virtual_number_purchase",
         userId: currentUser.userId,
         amount: price,
+        amountUsd: priceUsd,
         providerKey,
         serviceCode,
         countryId,
@@ -3764,23 +4845,28 @@ async function processCallbackQuery(query) {
         ? claimRefund(appStore, activationId, user.userId)
         : null;
       if (!refund) {
-        await safeTelegramCall("callback_query.cancelnum.denied", () => bot.sendMessage(chatId, REFUND_DENIED_AR));
+        await safeTelegramCall("callback_query.cancelnum.denied", () =>
+          bot.sendMessage(chatId, lang === "en" ? "⛔ Cannot refund this number right now." : REFUND_DENIED_AR)
+        );
         return;
       }
       const price = refund.amount;
+      const refundUsdLabel = formatRubInCurrency(price, "USD", RUB_PER_USD);
+      const refundUsdVal = Math.max(0.01, Number((price / Math.max(1, RUB_PER_USD)).toFixed(2)));
       {
-        appStore.addBalance(user.userId, price);
+        appStore.addUsdBalance(user.userId, refundUsdVal);
         appStore.addTransaction({
           type: "virtual_number_refund",
           userId: user.userId,
           amount: price,
+          amountUsd: refundUsdVal,
           providerKey,
           activationId,
         });
       }
 
       await safeTelegramCall("callback_query.cancelnum.done", () =>
-        bot.editMessageText(t(lang, "virtualNumbers_cancelled_refund").replace("{price}", String(price)), {
+        bot.editMessageText(t(lang, "virtualNumbers_cancelled_refund").replace("{price}", refundUsdLabel), {
           chat_id: chatId,
           message_id: messageId,
         })
@@ -3791,9 +4877,11 @@ async function processCallbackQuery(query) {
     await handleCallbackQuery(bot, query, appStore, appContext);
   } catch (error) {
     logBotError("bot.on.callback_query", error, { userId: query.from?.id, data: query.data });
+    const errUser = query?.from?.id ? appStore.findUserById(query.from.id) : null;
+    const isEnErr = getUserLang(errUser || {}) === "en";
     await safeTelegramCall("bot.on.callback_query.alert", () =>
       bot.answerCallbackQuery(query.id, {
-        text: "حدث خطأ أثناء تنفيذ الطلب.",
+        text: isEnErr ? "An error occurred while processing your request." : "حدث خطأ أثناء تنفيذ الطلب.",
         show_alert: true,
       })
     );
@@ -3879,8 +4967,10 @@ async function processMessage(msg) {
     await handleTextMessage(bot, msg, appStore);
   } catch (error) {
     logBotError("bot.on.message", error, { userId: msg.from?.id });
+    const errUser = msg?.from?.id ? appStore.findUserById(msg.from.id) : null;
+    const isEnErr = getUserLang(errUser || {}) === "en";
     await safeTelegramCall("bot.on.message.reply", () =>
-      bot.sendMessage(msg.chat.id, "حدث خطأ أثناء معالجة الطلب.")
+      bot.sendMessage(msg.chat.id, isEnErr ? "An error occurred while processing your request." : "حدث خطأ أثناء معالجة الطلب.")
     );
   }
 }

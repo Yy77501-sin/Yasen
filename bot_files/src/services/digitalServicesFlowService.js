@@ -270,7 +270,7 @@ function mainKeyboard(lang) {
     const category = DIGITAL_CATALOG[key];
     return [{ text: categoryLabel(lang, category), callback_data: `ds:cat:${key}` }];
   });
-  rows.push([{ text: txt(lang, "🔙 Back", "🔙 رجوع"), callback_data: "menu:digital_hub" }]);
+  rows.push([{ text: txt(lang, "🔙 رجوع", "🔙 Back"), callback_data: "menu:digital_hub" }]);
   return { inline_keyboard: rows };
 }
 
@@ -279,7 +279,7 @@ function categoryKeyboard(lang, categoryKey) {
   const rows = (category?.subcategories || []).map((item) => ([
     { text: subLabel(lang, item), callback_data: `ds:sub:${categoryKey}:${item.key}` },
   ]));
-  rows.push([{ text: txt(lang, "🔙 Back", "🔙 رجوع"), callback_data: "service:other_services" }]);
+  rows.push([{ text: txt(lang, "🔙 رجوع", "🔙 Back"), callback_data: "service:other_services" }]);
   return { inline_keyboard: rows };
 }
 
@@ -370,7 +370,7 @@ async function sendDetailsPrompt(bot, chatId, user, categoryKey, subKey, options
     detailsCard(lang),
     {
       inline_keyboard: [
-        [{ text: txt(lang, "🔙 Back", "🔙 رجوع"), callback_data: `ds:cat:${categoryKey}` }],
+        [{ text: txt(lang, "🔙 رجوع", "🔙 Back"), callback_data: `ds:cat:${categoryKey}` }],
       ],
     },
     options.messageId,
@@ -434,7 +434,7 @@ async function handleDigitalServicesCallback(bot, query, appStore) {
       if (!isAdmin(query.from.id)) {
         await safeTelegramCall("digital.reply.notAdmin", () =>
           bot.answerCallbackQuery(query.id, {
-            text: txt(lang, "Admins only", "هذا الزر للإدارة فقط"),
+            text: txt(lang, "هذا الزر للإدارة فقط", "Admins only"),
             show_alert: true,
           })
         );
@@ -453,7 +453,7 @@ async function handleDigitalServicesCallback(bot, query, appStore) {
       if (!isAdmin(adminId)) {
         await safeTelegramCall("digital.userreply.invalidAdmin", () =>
           bot.answerCallbackQuery(query.id, {
-            text: txt(lang, "Invalid recipient", "المستلم غير صالح"),
+            text: txt(lang, "المستلم غير صالح", "Invalid recipient"),
             show_alert: true,
           })
         );
@@ -461,7 +461,7 @@ async function handleDigitalServicesCallback(bot, query, appStore) {
       }
       setUserState(user.userId, "DIGITAL_USER_AWAIT_REPLY_TO_ADMIN", { adminId });
       await safeTelegramCall("digital.userreply.prompt", () =>
-        bot.sendMessage(chatId, txt(lang, "Please type your reply to admin in one message.", "يرجى كتابة ردك للإدارة في رسالة واحدة."))
+        bot.sendMessage(chatId, txt(lang, "يرجى كتابة ردك للإدارة في رسالة واحدة.", "Please type your reply to support in one message."))
       );
       return true;
     }
@@ -487,7 +487,7 @@ async function handleDigitalServicesTextInput(bot, msg, appStore) {
     if (state.name === "DIGITAL_AWAIT_PROJECT_DETAILS") {
       const categoryName = lang === "en" ? state.categoryNameEn : state.categoryNameAr;
       const subName = lang === "en" ? state.subNameEn : state.subNameAr;
-      const detailsText = text || txt(lang, "Voice note attached below.", "تم إرفاق رسالة صوتية بالأسفل.");
+      const detailsText = text || txt(lang, "تم إرفاق رسالة صوتية بالأسفل.", "Voice note attached below.");
 
       const adminMessage = buildAdminRequestText(
         user,
@@ -520,7 +520,7 @@ async function handleDigitalServicesTextInput(bot, msg, appStore) {
         bot.sendMessage(msg.chat.id, confirmationCard(lang), {
           parse_mode: "HTML",
           reply_markup: {
-            inline_keyboard: [[{ text: "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }]],
+            inline_keyboard: [[{ text: txt(lang, "🔙 رجوع إلى الرشق والخدمات", "🔙 Back to Services"), callback_data: "menu:digital_hub" }]],
           },
         })
       );
@@ -541,13 +541,17 @@ async function handleDigitalServicesTextInput(bot, msg, appStore) {
       }
 
       const targetUserId = Number(state.targetUserId);
+      const targetUser = appStore.findUserById(targetUserId);
+      const targetLang = getUserLang(targetUser || {});
       await safeTelegramCall("digital.admin.sendReply", () =>
         bot.sendMessage(
           targetUserId,
-          `📩 رسالة من الإدارة بخصوص طلبك:\n\n${text}`,
+          targetLang === "en"
+            ? `📩 Message from support regarding your request:\n\n${text}`
+            : `📩 رسالة من الإدارة بخصوص طلبك:\n\n${text}`,
           {
             reply_markup: {
-              inline_keyboard: [[{ text: "💬 رد على الإدارة", callback_data: `ds:userreply:${user.userId}` }]],
+              inline_keyboard: [[{ text: targetLang === "en" ? "💬 Reply to Support" : "💬 رد على الإدارة", callback_data: `ds:userreply:${user.userId}` }]],
             },
           }
         )
@@ -563,7 +567,7 @@ async function handleDigitalServicesTextInput(bot, msg, appStore) {
     if (state.name === "DIGITAL_USER_AWAIT_REPLY_TO_ADMIN") {
       if (!text) {
         await safeTelegramCall("digital.user.reply.requireText", () =>
-          bot.sendMessage(msg.chat.id, txt(lang, "Please type your reply as text.", "يرجى كتابة ردك كنص."))
+          bot.sendMessage(msg.chat.id, txt(lang, "يرجى كتابة ردك كنص.", "Please type your reply as text."))
         );
         return true;
       }
@@ -594,7 +598,7 @@ async function handleDigitalServicesTextInput(bot, msg, appStore) {
 
       clearUserState(user.userId);
       await safeTelegramCall("digital.user.reply.done", () =>
-        bot.sendMessage(msg.chat.id, txt(lang, "✅ Your reply was delivered to admin.", "✅ تم إرسال ردك إلى الإدارة."))
+        bot.sendMessage(msg.chat.id, txt(lang, "✅ تم إرسال ردك إلى الإدارة.", "✅ Your reply was delivered to support."))
       );
       return true;
     }
@@ -607,6 +611,7 @@ async function handleDigitalServicesTextInput(bot, msg, appStore) {
 }
 
 module.exports = {
+  DIGITAL_CATALOG,
   sendDigitalServicesHome,
   handleDigitalServicesCallback,
   handleDigitalServicesTextInput,

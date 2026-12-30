@@ -6,7 +6,7 @@ const {
   PAYMENTS_CHANNEL_ID,
   isAdminUser,
 } = require("../config");
-const { escapeHtml } = require("../utils/formatters");
+const { escapeHtml, formatRubInCurrency, formatUsd, RUB_PER_USD } = require("../utils/formatters");
 const { safeTelegramCall } = require("./telegramSafe");
 
 function resolveChannelUrl(chatId, envUrl, fallbackUrl) {
@@ -422,7 +422,10 @@ async function publishActivationSuccess(bot, payload = {}, appContext = null) {
     const countryName = escapeHtml(payload.countryName || "غير محدد");
     const countryFlag = payload.countryFlag || "🌍";
     const userId = escapeHtml(String(payload.userId || "0"));
-    const priceLabel = payload.priceLabel || `${Number(payload.priceRub || 0)} ₽`;
+    const priceLabel = payload.priceLabel
+      || (Number(payload.priceUsd) > 0
+        ? `$${formatUsd(payload.priceUsd)}`
+        : formatRubInCurrency(payload.priceRub || 0, "USD", RUB_PER_USD));
     const code = escapeHtml(String(payload.code || "—"));
     const messageNumber = payload.messageNumber || 1;
     const activationType = escapeHtml(payload.activationType || "تلقائي");
@@ -728,13 +731,10 @@ async function publishSocialBoostOrderSuccess(bot, payload = {}, appContext = nu
       : "غير محدد حالياً";
 
     const amountRubNum = Number(payload.amountRub ?? 0);
-    const rubText = Number.isFinite(amountRubNum) && amountRubNum > 0
-      ? `${amountRubNum.toFixed(2)} ₽`
-      : scrubPublicProviderText(payload.amountLabel || "0.00 ₽", "0.00 ₽");
     const usdNum = Number(payload.amountUsd);
     const costText = Number.isFinite(usdNum) && usdNum > 0
-      ? `${rubText} ($${usdNum.toFixed(2)})`
-      : rubText;
+      ? `$${usdNum.toFixed(2)}`
+      : formatRubInCurrency(amountRubNum, "USD", RUB_PER_USD, { precise: true });
 
     const maskedCustomer = maskCustomerId(payload.userId);
     const maskedLink = maskBoostLink(payload.link);
@@ -817,13 +817,10 @@ async function publishDigitalOrderSuccess(bot, payload = {}, appContext = null) 
     const qtyLabel = scrubPublicProviderText(payload.quantityLabel || "1", "1");
 
     const amountRubNum = Number(payload.amountRub ?? 0);
-    const rubText = Number.isFinite(amountRubNum) && amountRubNum > 0
-      ? `${amountRubNum.toFixed(2)} ₽`
-      : "0.00 ₽";
     const usdNum = Number(payload.amountUsd);
     const costText = Number.isFinite(usdNum) && usdNum > 0
-      ? `${rubText} ($${usdNum.toFixed(2)})`
-      : rubText;
+      ? `$${usdNum.toFixed(2)}`
+      : formatRubInCurrency(amountRubNum, "USD", RUB_PER_USD, { precise: true });
 
     const maskedCustomer = maskCustomerId(payload.userId);
     const rawTarget = String(payload.target || "").trim();
@@ -925,10 +922,8 @@ async function publishPaymentEvent(bot, event = {}) {
     const lines = [];
 
     if (kind === "balance_transfer") {
-      const cur = String(event.currency || "RUB").toUpperCase();
-      const amountLine = cur === "USD"
-        ? `$${fmtNum(event.amountUsd ?? event.amount)} USD`
-        : `${fmtNum(event.amountRub ?? event.amount)} ₽${Number(event.amountUsd) > 0 ? ` ($${fmtNum(event.amountUsd)})` : ""}`;
+      const amountUsdNum = Number(event.amountUsd ?? (Number(event.amountRub || 0) / RUB_PER_USD));
+      const amountLine = `$${fmtNum(amountUsdNum)} USD`;
       lines.push(
         "💸 <b>سجل المدفوعات | تحويل رصيد بين مستخدمين</b>",
         "━━━━━━━━━━━━━━━━━━━━",
@@ -955,7 +950,7 @@ async function publishPaymentEvent(bot, event = {}) {
         `🆔 <b>رقم العملية:</b> <code>${escapeHtml(txId)}</code>`,
         `👤 <b>العميل:</b> <code>${escapeHtml(event.userId || "-")}</code>${event.userName ? ` (${escapeHtml(event.userName)})` : ""}`,
         `💳 <b>الوسيلة:</b> ${escapeHtml(event.method || "يدوي")}`,
-        `💰 <b>المبلغ:</b> <b>$${fmtNum(event.amountUsd)}</b>${Number(event.amountRub) > 0 ? ` (<code>${fmtNum(event.amountRub)} ₽</code>)` : ""}`,
+        `💰 <b>المبلغ:</b> <b>$${fmtNum(event.amountUsd)} USD</b>`,
         ...(event.localAmount ? [`🏦 <b>القيمة المحلية:</b> <code>${escapeHtml(String(event.localAmount))} ${escapeHtml(event.localCurrency || "")}</code>`] : []),
         ...(event.reference ? [`🔖 <b>المرجع:</b> <code>${escapeHtml(String(event.reference))}</code>`] : []),
         `📌 <b>الحالة:</b> ${st}`,
@@ -970,7 +965,7 @@ async function publishPaymentEvent(bot, event = {}) {
         "━━━━━━━━━━━━━━━━━━━━",
         `🆔 <b>رقم العملية:</b> <code>${escapeHtml(txId)}</code>`,
         `👤 <b>العميل:</b> <code>${escapeHtml(event.userId || "-")}</code>${event.userName ? ` (${escapeHtml(event.userName)})` : ""}`,
-        `💰 <b>المبلغ:</b> <b>${isAdd ? "+" : "-"}$${fmtNum(event.amountUsd)}</b> (${fmtNum(event.amountRub)} ₽)`,
+        `💰 <b>المبلغ:</b> <b>${isAdd ? "+" : "-"}$${fmtNum(event.amountUsd)} USD</b>`,
         ...(event.note ? [`📝 <b>السبب:</b> ${escapeHtml(event.note)}`] : []),
         ...(event.adminId ? [`👮 <b>المشرف:</b> <code>${escapeHtml(event.adminId)}</code>`] : []),
         `🗓 <b>التاريخ والوقت:</b> ${escapeHtml(nowStr)}`,
@@ -984,7 +979,7 @@ async function publishPaymentEvent(bot, event = {}) {
         `🆔 <b>رقم العملية:</b> <code>${escapeHtml(txId)}</code>`,
         `👤 <b>العميل:</b> <code>${escapeHtml(event.userId || "-")}</code>${event.userName ? ` (${escapeHtml(event.userName)})` : ""}`,
         `💳 <b>البوابة:</b> ${escapeHtml(event.method || "دفع تلقائي")}`,
-        `💰 <b>المبلغ المضاف:</b> <b>$${fmtNum(event.amountUsd)}</b>${Number(event.amountRub) > 0 ? ` (<code>${fmtNum(event.amountRub)} ₽</code>)` : ""}`,
+        `💰 <b>المبلغ المضاف:</b> <b>$${fmtNum(event.amountUsd)} USD</b>`,
         ...(event.localAmount ? [`🏦 <b>المستلم فعلياً:</b> <code>${escapeHtml(String(event.localAmount))} ${escapeHtml(event.localCurrency || "")}</code>`] : []),
         ...(event.reference ? [`🔖 <b>المرجع / المعرّف:</b> <code>${escapeHtml(String(event.reference))}</code>`] : []),
         ...(event.source ? [`📡 <b>مصدر التحقق:</b> ${escapeHtml(String(event.source))}`] : []),

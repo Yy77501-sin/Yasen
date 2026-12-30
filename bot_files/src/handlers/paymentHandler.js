@@ -5,7 +5,8 @@ const { sendMainMenu } = require("../services/profileService");
 const { notifyAdmin } = require("./startHandler");
 const { notifyTopupChannel, getStarsPerUsd } = require("../services/topupService");
 const { publishPaymentEvent } = require("../services/channelService");
-const { RUB_PER_USD, formatRuble, getUserDisplayCurrency } = require("../utils/formatters");
+const { RUB_PER_USD } = require("../utils/formatters");
+const { getUserLang } = require("../locales");
 
 async function handlePreCheckoutQuery(bot, query) {
   try {
@@ -88,16 +89,16 @@ async function handleSuccessfulPayment(bot, msg, appStore) {
     });
     if (typeof appStore.flushAll === "function") appStore.flushAll();
 
-    const userCur = getUserDisplayCurrency(updatedUser || {});
-    const creditText = userCur === "RUB"
-      ? `✅ تم شحن حسابك بنجاح بـ <b>${formatRuble(amountRub)} ₽</b> عبر نجوم تيليجرام.`
-      : `✅ تم شحن حسابك بنجاح بمبلغ <b>$${amountUsd.toFixed(2)} دولار</b> عبر نجوم تيليجرام.`;
+    const lang = getUserLang(updatedUser);
+    const creditText = lang === "en"
+      ? `✅ Your account has been credited with <b>$${amountUsd.toFixed(2)} USD</b> via Telegram Stars.`
+      : `✅ تم شحن حسابك بنجاح بمبلغ <b>$${amountUsd.toFixed(2)} USD</b> عبر نجوم تيليجرام.`;
 
     await safeTelegramCall("handleSuccessfulPayment.successMessage", () =>
       bot.sendMessage(msg.chat.id, creditText, { parse_mode: "HTML" })
     );
 
-    await notifyTopupChannel(bot, msg.from.id, amountRub, "ar", "Telegram Stars");
+    await notifyTopupChannel(bot, msg.from.id, amountRub, lang, "Telegram Stars");
     await publishPaymentEvent(bot, {
       kind: "auto_topup",
       txId: chargeId || `stars_${msg.from.id}_${Date.now()}`,

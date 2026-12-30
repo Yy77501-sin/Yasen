@@ -50,7 +50,7 @@ const {
 } = require("./smmCacheService");
 const { ADMIN_ID, isAdminUser } = require("../config");
 const { getUserLang, getArray, t } = require("../locales");
-const { escapeHtml, formatRuble } = require("../utils/formatters");
+const { escapeHtml, formatRubInCurrency, formatUsdPrice, formatUserBalance, getUserUsdBalance, RUB_PER_USD } = require("../utils/formatters");
 const { getUserState, setUserState, clearUserState } = require("./stateStore");
 const { buildVaultxServiceCard } = require("../utils/serviceHeroCards");
 
@@ -115,7 +115,7 @@ async function sendVirtualNumbersOffersMenu(bot, chatId, user, offerKey, options
   }));
 
   const cheapest = entries.sort((a, b) => a.finalPrice - b.finalPrice).slice(0, 6);
-  const text = [`📈 <b>${t(lang, "virtualNumbers_offers_title").replace("{app}", appName)}</b>`, "", ...cheapest.map((item) => `${item.flag} ${item.countryName} — ${item.finalPrice} RUB — ${t(lang, item.providerKey === "server1" ? "virtualNumbers_server1" : "virtualNumbers_server2")}`)].join("\n");
+  const text = [`📈 <b>${t(lang, "virtualNumbers_offers_title").replace("{app}", appName)}</b>`, "", ...cheapest.map((item) => `${item.flag} ${item.countryName} — ${formatRubInCurrency(item.finalPrice, "USD", RUB_PER_USD)} — ${t(lang, item.providerKey === "server1" ? "virtualNumbers_server1" : "virtualNumbers_server2")}`)].join("\n");
   return sendOrEditMessage(bot, chatId, text || t(lang, "virtualNumbers_offer_empty"), { inline_keyboard: [[{ text: t(lang, "common_back"), callback_data: "service:virtual_numbers" }]] }, options.messageId, "sendVirtualNumbersOffersMenu");
 }
 
@@ -153,8 +153,8 @@ function buildVirtualNumberCountryDetailsText(lang, appName, country) {
     `${t(lang, "grizzly_service_label")} : <b>${escapeHtml(appName)}</b>`,
     `${t(lang, "grizzly_label_country")} : ${country.flag} ${escapeHtml(countryLabel)}`,
     `${t(lang, "grizzly_label_stock")} : <b>${country.availableCount}</b>`,
-    `${t(lang, "grizzly_label_supplier")} : <code>${country.supplierPrice} RUB</code>`,
-    `${t(lang, "grizzly_label_final_price")} : <code>${country.sellPrice} RUB</code>`,
+    `${t(lang, "grizzly_label_supplier")} : <code>${formatRubInCurrency(country.supplierPrice, "USD", RUB_PER_USD)}</code>`,
+    `${t(lang, "grizzly_label_final_price")} : <code>${formatRubInCurrency(country.sellPrice, "USD", RUB_PER_USD)}</code>`,
     "",
     t(lang, "grizzly_selected_note"),
   ].join("\n");
@@ -579,10 +579,10 @@ async function sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categ
 
   const serviceButtons = pageServices.map((s) => {
     const rawLabel = lang === "ar" ? (s.publicNameAr || s.nameAr || s.name) : (s.publicNameEn || s.nameEn || s.name);
-    const shortTitle = sanitizePublicSmmText(rawLabel, "خدمة رشق").replace(/\s+/g, " ").trim().slice(0, 36);
+    const shortTitle = sanitizePublicSmmText(rawLabel, lang === "ar" ? "خدمة رشق" : "Boost Service").replace(/\s+/g, " ").trim().slice(0, 36);
     const badge = s.isManual ? "⭐" : "🔹";
     const refillTag = s.refill ? " ♻️" : "";
-    const priceTag = `${s.pricePer1000RubFormatted}₽/1k`;
+    const priceTag = `${s.sellUsdFormatted || formatUsdPrice(s.sellUsdPer1000)}/1k`;
     return {
       text: `${badge} ${shortTitle}${refillTag} • ${priceTag}`,
       callback_data: `sb:s:${serverKey}:${s.serviceId}`,
@@ -641,9 +641,9 @@ async function sendSocialBoostServiceDetails(bot, chatId, user, platformKey, cat
     lang === "ar" ? (cached.publicNameAr || cached.nameAr || cached.name) : (cached.publicNameEn || cached.nameEn || cached.name),
     lang === "ar" ? "خدمة رشق" : "Boost Service"
   );
-  const pricePer1000Rub = Number(cached.pricePer1000Rub || 0).toFixed(2);
-  const sellUsdPer1000 = Number(cached.sellUsdPer1000 || 0).toFixed(2);
-  const pricePerUnit = Number(cached.pricePerUnitRub || 0).toFixed(5);
+  const sellUsdPer1000Num = Number(cached.sellUsdPer1000 || 0);
+  const pricePer1000Usd = formatUsdPrice(sellUsdPer1000Num);
+  const pricePerUnitUsd = formatUsdPrice(sellUsdPer1000Num / 1000);
   const refillText = getSocialBoostRefill(lang, cached);
   const qualityText = getSocialBoostQuality(lang, cached);
   const etaInfo = resolveServiceEstimatedTime(cached, lang);
@@ -665,8 +665,8 @@ async function sendSocialBoostServiceDetails(bot, chatId, user, platformKey, cat
         `🖥️ <b>السيرفر:</b> ${escapeHtml(serverLabel)}`,
         `🆔 <b>رقم الخدمة:</b> <code>#${escapeHtml(cached.serviceId)}</code>${cached.isManual ? " (⭐ خدمة مخصصة)" : ""}`,
         `📂 <b>التبويب:</b> ${escapeHtml(cached.platformLabelAr)} ⬅️ ${escapeHtml(cached.categoryLabelAr)}`,
-        `💰 <b>السعر لكل 1,000:</b> <code>${pricePer1000Rub} ₽</code> (≈ <code>$${sellUsdPer1000}</code>)`,
-        `💵 <b>سعر الوحدة (1):</b> <code>${pricePerUnit} ₽</code>`,
+        `💰 <b>السعر لكل 1,000:</b> <code>${pricePer1000Usd} USD</code>`,
+        `💵 <b>سعر الوحدة (1):</b> <code>${pricePerUnitUsd}</code>`,
         `📏 <b>الحد الأدنى / الأقصى:</b> <code>${cached.min}</code> - <code>${cached.max}</code>`,
         `⏱ <b>الوقت المقدر لإتمام الخدمة:</b> ${escapeHtml(estimatedTime)}`,
         `♻️ <b>التعويض (Refill):</b> ${escapeHtml(refillText)} | 🛡 <b>الجودة:</b> ${escapeHtml(qualityText)}`,
@@ -680,13 +680,15 @@ async function sendSocialBoostServiceDetails(bot, chatId, user, platformKey, cat
         "━━━━━━━━━━━━━━━━━━━",
         `🖥️ <b>Server:</b> ${escapeHtml(serverLabel)}`,
         `🆔 <b>Service ID:</b> <code>#${escapeHtml(cached.serviceId)}</code>`,
-        `💰 <b>Price / 1,000:</b> <code>${pricePer1000Rub} ₽</code> (≈ <code>$${sellUsdPer1000}</code>)`,
+        `💰 <b>Price / 1,000:</b> <code>${pricePer1000Usd} USD</code>`,
+        `💵 <b>Unit Price (1):</b> <code>${pricePerUnitUsd}</code>`,
         `📏 <b>Min / Max:</b> <code>${cached.min}</code> - <code>${cached.max}</code>`,
         `⏱ <b>Estimated Time:</b> ${escapeHtml(estimatedTime)}`,
-        `♻️ <b>Refill:</b> ${escapeHtml(refillText)}`,
+        `♻️ <b>Refill:</b> ${escapeHtml(refillText)} | 🛡 <b>Quality:</b> ${escapeHtml(qualityText)}`,
         ...(safeDescription ? [`📝 <b>Notes:</b> ${escapeHtml(safeDescription.slice(0, 180))}`] : []),
         "━━━━━━━━━━━━━━━━━━━",
         "⬇️ <b>Send your public account / post link now:</b>",
+        "<i>Or send Cancel to abort</i>",
       ].join("\n");
 
   return sendOrEditMessage(
@@ -726,9 +728,9 @@ async function sendSocialBoostSearchResults(bot, chatId, user, queryText, option
   const rows = results.map((s) => {
     const srvKey = s.serverKey || serverKey || "s2";
     const srvTag = getSmmServerLabel(srvKey, lang);
-    const label = sanitizePublicSmmText(lang === "ar" ? (s.publicNameAr || s.nameAr) : (s.publicNameEn || s.nameEn), "خدمة رشق");
+    const label = sanitizePublicSmmText(lang === "ar" ? (s.publicNameAr || s.nameAr) : (s.publicNameEn || s.nameEn), lang === "ar" ? "خدمة رشق" : "Boost Service");
     return [{
-      text: `${s.platformIcon || "🔹"} ${label.slice(0, 28)} (${srvTag}) • ${s.pricePer1000RubFormatted}₽/1k`,
+      text: `${s.platformIcon || "🔹"} ${label.slice(0, 28)} (${srvTag}) • ${s.sellUsdFormatted || formatUsdPrice(s.sellUsdPer1000)}/1k`,
       callback_data: `sb:s:${srvKey}:${s.serviceId}`,
     }];
   });
@@ -762,8 +764,8 @@ function buildAwaitQuantityText(lang, payload) {
       `⏱ <b>الوقت المقدر لإتمام الخدمة:</b> ${escapeHtml(payload.estimatedTime || "غير محدد حالياً")}`,
       "",
       `🪴 يرجى إرسال الكمية المطلوبة (أقل عدد: <code>${payload.min}</code> | أقصى عدد: <code>${payload.max}</code>)`,
-      `💰 السعر لكل 1,000: <code>${payload.pricePer1000} ₽</code>`,
-      `💵 سعر الوحدة: <code>${payload.unitPrice} ₽</code>`,
+      `💰 السعر لكل 1,000: <code>${escapeHtml(payload.pricePer1000)} USD</code>`,
+      `💵 سعر الوحدة: <code>${escapeHtml(payload.unitPrice)}</code>`,
     ].join("\n");
   }
 
@@ -773,7 +775,8 @@ function buildAwaitQuantityText(lang, payload) {
     `⏱ <b>Estimated Time:</b> ${escapeHtml(payload.estimatedTime || "Not specified currently")}`,
     "",
     `🪴 Send quantity (Min <code>${payload.min}</code> | Max <code>${payload.max}</code>)`,
-    `💰 Price / 1,000: <code>${payload.pricePer1000} ₽</code>`,
+    `💰 Price / 1,000: <code>${escapeHtml(payload.pricePer1000)} USD</code>`,
+    `💵 Unit Price: <code>${escapeHtml(payload.unitPrice)}</code>`,
   ].join("\n");
 }
 
@@ -788,9 +791,9 @@ function buildExecutionText(lang, payload) {
       `📗 <b>الكمية:</b> <code>${payload.quantity}</code>`,
       `⏱ <b>الوقت المقدر:</b> ${escapeHtml(payload.estimatedTime || "غير محدد حالياً")}`,
       `♻️ <b>الضمان:</b> ${escapeHtml(payload.refill)}`,
-      `💰 <b>التكلفة:</b> <code>${payload.total} ₽</code>`,
-      `💳 <b>رصيدك قبل:</b> <code>${payload.currentBalance} ₽</code>`,
-      `🏆 <b>رصيدك بعد:</b> <code>${payload.afterBalance} ₽</code>`,
+      `💰 <b>التكلفة:</b> <code>${escapeHtml(payload.total)} USD</code>`,
+      `💳 <b>رصيدك قبل:</b> <code>${escapeHtml(payload.currentBalance)}</code>`,
+      `🏆 <b>رصيدك بعد:</b> <code>${escapeHtml(payload.afterBalance)}</code>`,
       "",
       payload.statusLine,
     ].join("\n");
@@ -805,9 +808,9 @@ function buildExecutionText(lang, payload) {
     `📗 <b>Quantity:</b> <code>${payload.quantity}</code>`,
     `⏱ <b>Estimated Time:</b> ${escapeHtml(payload.estimatedTime || "Not specified currently")}`,
     `♻️ <b>Refill:</b> ${escapeHtml(payload.refill)}`,
-    `💰 <b>Total:</b> <code>${payload.total} ₽</code>`,
-    `💳 <b>Before:</b> <code>${payload.currentBalance} ₽</code>`,
-    `🏆 <b>After:</b> <code>${payload.afterBalance} ₽</code>`,
+    `💰 <b>Total:</b> <code>${escapeHtml(payload.total)} USD</code>`,
+    `💳 <b>Before:</b> <code>${escapeHtml(payload.currentBalance)}</code>`,
+    `🏆 <b>After:</b> <code>${escapeHtml(payload.afterBalance)}</code>`,
     "",
     payload.statusLine,
   ].join("\n");
@@ -815,9 +818,6 @@ function buildExecutionText(lang, payload) {
 
 function buildOrderSuccessReceipt(lang, payload) {
   const displayOrderId = formatBoostOrderDisplayId(payload.displayOrderId || payload.internalOrderId);
-  const usdPart = Number.isFinite(Number(payload.amountUsd)) && Number(payload.amountUsd) > 0
-    ? ` ($${Number(payload.amountUsd).toFixed(2)})`
-    : "";
   const sectionText = payload.sectionText || "";
   if (lang === "ar") {
     const qtyText = payload.quantityFormatted || formatQuantityWithUnitAr(payload.quantity, payload.categoryKey, payload.categoryLabel, payload.serviceName);
@@ -834,8 +834,8 @@ function buildOrderSuccessReceipt(lang, payload) {
       `👑 <b>الخدمة:</b> ${escapeHtml(payload.serviceName)}`,
       `🔗 <b>الرابط / المعرف:</b> <code>${escapeHtml(payload.link)}</code>`,
       `📦 <b>الكمية:</b> ${escapeHtml(qtyText)}`,
-      `💰 <b>السعر المخصوم:</b> <code>${escapeHtml(payload.total)} ₽${escapeHtml(usdPart)}</code>`,
-      `💳 <b>الرصيد المتبقي:</b> <code>${escapeHtml(payload.remainingBalance)} ₽</code>`,
+      `💰 <b>السعر المخصوم:</b> <code>${escapeHtml(payload.total)} USD</code>`,
+      `💳 <b>الرصيد المتبقي:</b> <code>${escapeHtml(payload.remainingBalance)} USD</code>`,
       `⏱ <b>الوقت المقدر للتنفيذ:</b> ${escapeHtml(etaLine)}`,
       `🗓 <b>التاريخ والوقت:</b> ${escapeHtml(dateLine)}`,
       `✅ <b>الحالة:</b> ${payload.manual ? "تم الاستلام وقيد المراجعة والتنفيذ" : "تم التنفيذ بنجاح وجارٍ المتابعة"}`,
@@ -855,8 +855,8 @@ function buildOrderSuccessReceipt(lang, payload) {
     `👑 <b>Service:</b> ${escapeHtml(payload.serviceName)}`,
     `🔗 <b>Link / Target:</b> <code>${escapeHtml(payload.link)}</code>`,
     `📦 <b>Quantity:</b> ${escapeHtml(String(payload.quantity))}`,
-    `💰 <b>Charged:</b> <code>${escapeHtml(payload.total)} ₽${escapeHtml(usdPart)}</code>`,
-    `💳 <b>Remaining Balance:</b> <code>${escapeHtml(payload.remainingBalance)} ₽</code>`,
+    `💰 <b>Charged:</b> <code>${escapeHtml(payload.total)} USD</code>`,
+    `💳 <b>Remaining Balance:</b> <code>${escapeHtml(payload.remainingBalance)} USD</code>`,
     `⏱ <b>Estimated Time:</b> ${escapeHtml(payload.estimatedTime || "Not specified currently")}`,
     "━━━━━━━━━━━━━━━━━━━━",
     payload.manual
@@ -936,9 +936,9 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
       const estimatedTime = resolveServiceEstimatedTime(cached, lang).text;
       const min = Number(cached?.min || 10) || 10;
       const max = Number(cached?.max || 100000) || 100000;
-      const unitPriceNum = Number(cached?.pricePerUnitRub || 0);
-      const unitPrice = Number.isFinite(unitPriceNum) && unitPriceNum > 0 ? unitPriceNum.toFixed(5) : "0.00000";
-      const pricePer1000 = Number(cached?.pricePer1000Rub || 0).toFixed(2);
+      const sellUsdNum = Number(cached?.sellUsdPer1000 || 0);
+      const unitPrice = formatUsdPrice(sellUsdNum / 1000);
+      const pricePer1000 = formatUsdPrice(sellUsdNum);
 
       const sentPrompt = await safeTelegramCall("handleSocialBoostTextInput.awaitQty", () =>
         bot.sendMessage(
@@ -1015,8 +1015,11 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
       }
 
       const total = Math.max(0.01, Number(((Number(cached.pricePer1000Rub || 0) / 1000) * quantity).toFixed(2)));
+      const rubPerUsdPre = Math.max(1, Number(cached.rubPerUsd || RUB_PER_USD));
+      const amountUsdPre = Math.max(0.01, Number((total / rubPerUsdPre).toFixed(2)));
       const currentUser = appStore.findUserById(user.userId);
-      const currentBalance = Number(currentUser?.balance || 0);
+      const currentBalanceUsd = getUserUsdBalance(currentUser);
+      const currentBalance = Number((currentBalanceUsd * rubPerUsdPre).toFixed(2));
       const afterBalance = Number((currentBalance - total).toFixed(2));
       const serviceName = sanitizePublicSmmText(
         lang === "ar" ? (cached.publicNameAr || cached.nameAr || cached.name) : (cached.publicNameEn || cached.nameEn || cached.name),
@@ -1024,7 +1027,11 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
       );
       const refill = getSocialBoostRefill(lang, cached);
 
-      if (currentBalance < total) {
+      const totalUsdFormatted = formatUsdPrice(amountUsdPre);
+      const balBeforeUsdFormatted = formatUserBalance(currentUser);
+      const balAfterUsdFormatted = formatUsdPrice(Math.max(0, currentBalanceUsd - amountUsdPre));
+
+      if (currentBalanceUsd + 0.0001 < amountUsdPre) {
         await editOrSendOrderMessage(
           bot,
           msg.chat.id,
@@ -1036,9 +1043,9 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
             quantity,
             estimatedTime,
             refill,
-            total: formatRuble(total),
-            currentBalance: formatRuble(currentBalance),
-            afterBalance: formatRuble(afterBalance),
+            total: totalUsdFormatted,
+            currentBalance: balBeforeUsdFormatted,
+            afterBalance: balAfterUsdFormatted,
             statusLine: lang === "ar" ? "❌ للأسف لا يوجد لديك رصيد كافٍ 🥺" : "❌ Insufficient balance",
           }),
           { inline_keyboard: [[{ text: lang === "ar" ? "🔙 إلغاء" : "🔙 Cancel", callback_data: "social_boost:cancel" }]] },
@@ -1068,9 +1075,9 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
             quantity,
             estimatedTime,
             refill,
-            total: formatRuble(total),
-            currentBalance: formatRuble(currentBalance),
-            afterBalance: formatRuble(currentBalance),
+            total: totalUsdFormatted,
+            currentBalance: balBeforeUsdFormatted,
+            afterBalance: balBeforeUsdFormatted,
             statusLine: errorReasonText,
           }),
           { inline_keyboard: [[{ text: lang === "ar" ? "🔙 إلغاء" : "🔙 Cancel", callback_data: "social_boost:cancel" }]] },
@@ -1079,10 +1086,15 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
         return true;
       }
 
-      appStore.deductBalance(user.userId, total);
-      appStore.incrementTransactions(user.userId);
       const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : null;
       const rubPerUsd = Math.max(1, Number(cached.rubPerUsd || smmCfg?.exchangeRateRubPerUsd || process.env.RUB_PER_USD || 85));
+      const amountUsdCharged = Math.max(0.01, Number((total / rubPerUsd).toFixed(2)));
+      if (typeof appStore.spendUsdEquivalent === "function") {
+        appStore.spendUsdEquivalent(user.userId, amountUsdCharged, rubPerUsd);
+      } else {
+        appStore.deductBalance(user.userId, total);
+      }
+      appStore.incrementTransactions(user.userId);
       const supplierCostUsd = Number((((Number(cached.costUsdPer1000 || 0) / 1000) * quantity)).toFixed(4));
       const supplierCostRub = Number((supplierCostUsd * rubPerUsd).toFixed(2));
       const profitRub = cached.isManual && cached.executionMode === "manual" && supplierCostUsd === 0
@@ -1160,7 +1172,7 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
               `🖥️ <b>السيرفر:</b> ${escapeHtml(finalServerLabelAr)}`,
               `🕵🏻 <b>الخدمة:</b> ${escapeHtml(serviceName)}`,
               `🔗 <b>الرابط:</b> <code>${escapeHtml(state.link)}</code>`,
-              `📗 <b>الكمية:</b> <code>${quantity}</code> | 💰 <b>المبلغ:</b> <code>${formatRuble(total)} ₽</code>`,
+              `📗 <b>الكمية:</b> <code>${quantity}</code> | 💰 <b>المبلغ:</b> <code>$${amountUsd.toFixed(2)} USD</code>`,
             ].join("\n"),
             {
               parse_mode: "HTML",
@@ -1177,6 +1189,9 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
         ).catch(() => {});
       }
 
+      const usdTotalText = `$${amountUsd.toFixed(2)}`;
+      const usdRemainingText = formatUserBalance(updated);
+
       // Publish instant formatted notification to ACTIVATIONS_CHANNEL_ID (strict privacy masking, zero provider leaks)
       publishSocialBoostOrderSuccess(bot, {
         orderId: internalOrderId,
@@ -1189,7 +1204,7 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
         quantity,
         amountRub: total,
         amountUsd,
-        amountLabel: `${formatRuble(total)} ₽`,
+        amountLabel: usdTotalText,
         estimatedTime: liveEtaAr.text,
         estimatedTimeFromProvider: liveEtaAr.fromProvider,
         userId: user.userId,
@@ -1227,9 +1242,9 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
           serviceName,
           link: state.link,
           quantity,
-          total: formatRuble(total),
+          total: usdTotalText,
           amountUsd,
-          remainingBalance: formatRuble(updated?.balance || 0),
+          remainingBalance: usdRemainingText,
           estimatedTime: liveEtaLang.text,
           estimatedTimeFromProvider: liveEtaLang.fromProvider,
           createdAt: tx?.createdAt || nowDate,

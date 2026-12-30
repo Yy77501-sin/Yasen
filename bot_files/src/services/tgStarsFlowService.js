@@ -208,11 +208,16 @@ async function handleTgStarsCallback(bot, query, appStore) {
 
         if (appStore.hasIdempotencyKey && appStore.hasIdempotencyKey(idemKey)) {
           await safeTelegramCall("stars.dup", () =>
-            bot.editMessageText("⚠️ تم إرسال هذا الطلب مسبقاً، يرجى التحقق من سجل عملياتك.", {
-              chat_id: chatId,
-              message_id: messageId,
-              reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
-            })
+            bot.editMessageText(
+              lang === "en"
+                ? "⚠️ This order was already submitted. Please check your transaction history."
+                : "⚠️ تم إرسال هذا الطلب مسبقاً، يرجى التحقق من سجل عملياتك.",
+              {
+                chat_id: chatId,
+                message_id: messageId,
+                reply_markup: { inline_keyboard: [[{ text: lang === "en" ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
+              }
+            )
           );
           clearUserState(user.userId);
           return;
@@ -289,17 +294,24 @@ async function handleTgStarsCallback(bot, query, appStore) {
           appStore.addBalance(user.userId, totalRub);
           await safeTelegramCall("stars.failedRefunded", () =>
             bot.editMessageText(
-              [
-                "❌ <b>تعذر تنفيذ طلب النجوم حالياً</b>",
-                FRAME,
-                escapeHtml(tgstorex.sanitizeTgstorexPublicError(orderRes.message)),
-                "♻️ <b>تم إعادة كامل المبلغ إلى رصيدك تلقائياً.</b>",
-              ].join("\n"),
+              lang === "en"
+                ? [
+                    "❌ <b>Unable to complete Stars order right now</b>",
+                    FRAME,
+                    escapeHtml(tgstorex.sanitizeTgstorexPublicError(orderRes.message, "Unable to complete request right now. Please try again later.")),
+                    "♻️ <b>Full amount has been automatically refunded to your balance.</b>",
+                  ].join("\n")
+                : [
+                    "❌ <b>تعذر تنفيذ طلب النجوم حالياً</b>",
+                    FRAME,
+                    escapeHtml(tgstorex.sanitizeTgstorexPublicError(orderRes.message)),
+                    "♻️ <b>تم إعادة كامل المبلغ إلى رصيدك تلقائياً.</b>",
+                  ].join("\n"),
               {
                 chat_id: chatId,
                 message_id: messageId,
                 parse_mode: "HTML",
-                reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }]] },
+                reply_markup: { inline_keyboard: [[{ text: lang === "en" ? "🔙 Back to Digital Hub" : "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }]] },
               }
             )
           );
@@ -347,25 +359,37 @@ async function handleTgStarsCallback(bot, query, appStore) {
 
         await safeTelegramCall("stars.success", () =>
           bot.editMessageText(
-            [
-              "✅ <b>تم تنفيذ طلب نجوم تيليجرام بنجاح!</b>",
-              FRAME,
-              `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(dispId)}</code>`,
-              `⭐ <b>الكمية:</b> <code>${quantity.toLocaleString("en-US")}</code> نجمة`,
-              `👤 <b>المستلم:</b> <code>@${escapeHtml(username)}</code>`,
-              `💰 <b>المبلغ المخصوم:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, getUserDisplayCurrency(after || user), pricing.rubPerUsd))}</code>`,
-              `💳 <b>الرصيد المتبقي:</b> <code>${escapeHtml(formatUserBalance(after || user))}</code>`,
-              FRAME,
-              "شكراً لاختيارك TopSIM!",
-            ].join("\n"),
+            lang === "en"
+              ? [
+                  "✅ <b>Telegram Stars Order Completed!</b>",
+                  FRAME,
+                  `🆔 <b>Order ID:</b> <code>${escapeHtml(dispId)}</code>`,
+                  `⭐ <b>Quantity:</b> <code>${quantity.toLocaleString("en-US")}</code> Stars`,
+                  `👤 <b>Recipient:</b> <code>@${escapeHtml(username)}</code>`,
+                  `💰 <b>Amount Deducted:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, "USD", pricing.rubPerUsd))}</code>`,
+                  `💳 <b>Remaining Balance:</b> <code>${escapeHtml(formatUserBalance(after || user))}</code>`,
+                  FRAME,
+                  "Thank you for using TopSIM!",
+                ].join("\n")
+              : [
+                  "✅ <b>تم تنفيذ طلب نجوم تيليجرام بنجاح!</b>",
+                  FRAME,
+                  `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(dispId)}</code>`,
+                  `⭐ <b>الكمية:</b> <code>${quantity.toLocaleString("en-US")}</code> نجمة`,
+                  `👤 <b>المستلم:</b> <code>@${escapeHtml(username)}</code>`,
+                  `💰 <b>المبلغ المخصوم:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, "USD", pricing.rubPerUsd))}</code>`,
+                  `💳 <b>الرصيد المتبقي:</b> <code>${escapeHtml(formatUserBalance(after || user))}</code>`,
+                  FRAME,
+                  "شكراً لاختيارك TopSIM!",
+                ].join("\n"),
             {
               chat_id: chatId,
               message_id: messageId,
               parse_mode: "HTML",
               reply_markup: {
                 inline_keyboard: [
-                  [{ text: "⭐ شراء المزيد", callback_data: "service:tg_stars" }],
-                  [{ text: "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }],
+                  [{ text: lang === "en" ? "⭐ Buy More" : "⭐ شراء المزيد", callback_data: "service:tg_stars" }],
+                  [{ text: lang === "en" ? "🔙 Back to Digital Hub" : "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }],
                 ],
               },
             }
@@ -406,10 +430,12 @@ async function handleTgStarsTextInput(bot, msg, appStore) {
       if (!normalized || !Number.isFinite(qty) || qty < MIN_STARS || qty > MAX_STARS) {
         await bot.sendMessage(
           msg.chat.id,
-          `⚠️ يرجى إرسال عدد نجوم صحيح بين <code>${MIN_STARS}</code> و <code>${MAX_STARS.toLocaleString("en-US")}</code>.`,
+          lang === "en"
+            ? `⚠️ Please send a valid number of Stars between <code>${MIN_STARS}</code> and <code>${MAX_STARS.toLocaleString("en-US")}</code>.`
+            : `⚠️ يرجى إرسال عدد نجوم صحيح بين <code>${MIN_STARS}</code> و <code>${MAX_STARS.toLocaleString("en-US")}</code>.`,
           {
             parse_mode: "HTML",
-            reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع", callback_data: "service:tg_stars" }]] },
+            reply_markup: { inline_keyboard: [[{ text: lang === "en" ? "🔙 Back" : "🔙 رجوع", callback_data: "service:tg_stars" }]] },
           }
         );
         return true;
@@ -423,10 +449,12 @@ async function handleTgStarsTextInput(bot, msg, appStore) {
       if (!username) {
         await bot.sendMessage(
           msg.chat.id,
-          "⚠️ يرجى إرسال يوزرنيم تيليجرام صحيح (مثال: <code>@username</code> أو <code>t.me/username</code>).",
+          lang === "en"
+            ? "⚠️ Please send a valid Telegram username (example: <code>@username</code> or <code>t.me/username</code>)."
+            : "⚠️ يرجى إرسال يوزرنيم تيليجرام صحيح (مثال: <code>@username</code> أو <code>t.me/username</code>).",
           {
             parse_mode: "HTML",
-            reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع", callback_data: "service:tg_stars" }]] },
+            reply_markup: { inline_keyboard: [[{ text: lang === "en" ? "🔙 Back" : "🔙 رجوع", callback_data: "service:tg_stars" }]] },
           }
         );
         return true;
@@ -440,15 +468,25 @@ async function handleTgStarsTextInput(bot, msg, appStore) {
 
       await bot.sendMessage(
         msg.chat.id,
-        [
-          "🧾 <b>تأكيد طلب نجوم تيليجرام</b>",
-          FRAME,
-          `⭐ <b>الكمية:</b> <code>${quantity.toLocaleString("en-US")}</code> نجمة`,
-          `👤 <b>الحساب المستلم:</b> <code>@${escapeHtml(username)}</code>`,
-          `💰 <b>الإجمالي النهائي:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, getUserDisplayCurrency(user), pricing.rubPerUsd))}</code>`,
-          FRAME,
-          "تأكد من صحة اليوزرنيم قبل التأكيد.",
-        ].join("\n"),
+        lang === "en"
+          ? [
+              "🧾 <b>Confirm Telegram Stars Order</b>",
+              FRAME,
+              `⭐ <b>Quantity:</b> <code>${quantity.toLocaleString("en-US")}</code> Stars`,
+              `👤 <b>Recipient:</b> <code>@${escapeHtml(username)}</code>`,
+              `💰 <b>Final Total:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, "USD", pricing.rubPerUsd))}</code>`,
+              FRAME,
+              "Please verify the username before confirming.",
+            ].join("\n")
+          : [
+              "🧾 <b>تأكيد طلب نجوم تيليجرام</b>",
+              FRAME,
+              `⭐ <b>الكمية:</b> <code>${quantity.toLocaleString("en-US")}</code> نجمة`,
+              `👤 <b>الحساب المستلم:</b> <code>@${escapeHtml(username)}</code>`,
+              `💰 <b>الإجمالي النهائي:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, "USD", pricing.rubPerUsd))}</code>`,
+              FRAME,
+              "تأكد من صحة اليوزرنيم قبل التأكيد.",
+            ].join("\n"),
         {
           parse_mode: "HTML",
           reply_markup: {

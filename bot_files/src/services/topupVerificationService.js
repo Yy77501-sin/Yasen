@@ -958,16 +958,26 @@ async function processSmsWebhook(bot, appStore, payload) {
       });
       const uid = Number(pendingTx.userId || 0);
       if (uid > 0) {
+        const mismatchUser = typeof appStore.findUserById === "function" ? appStore.findUserById(uid) : null;
+        const mismatchLang = getUserLang(mismatchUser || {});
         await safeTelegramCall("processSmsWebhook.mismatchUser", () =>
           bot.sendMessage(
             uid,
-            [
-              "⚠️ <b>تعذر التأكيد التلقائي لاختلاف المبلغ</b>",
-              `• رقم العملية: <code>${escapeHtml(parsed.txId)}</code>`,
-              `• المبلغ الذي أدخلته: <code>${escapeHtml(pendingTx.gatewayAmountLocal)}</code>`,
-              `• المبلغ الوارد فعلياً: <code>${escapeHtml(parsed.amountLocal)} ${escapeHtml(parsed.currency)}</code>`,
-              "يرجى إعادة إدخال المبلغ الصحيح.",
-            ].join("\n"),
+            mismatchLang === "en"
+              ? [
+                  "⚠️ <b>Auto-confirmation failed: amount mismatch</b>",
+                  `• Reference: <code>${escapeHtml(parsed.txId)}</code>`,
+                  `• Entered amount: <code>${escapeHtml(pendingTx.gatewayAmountLocal)}</code>`,
+                  `• Received amount: <code>${escapeHtml(parsed.amountLocal)} ${escapeHtml(parsed.currency)}</code>`,
+                  "Please re-submit with the exact transferred amount.",
+                ].join("\n")
+              : [
+                  "⚠️ <b>تعذر التأكيد التلقائي لاختلاف المبلغ</b>",
+                  `• رقم العملية: <code>${escapeHtml(parsed.txId)}</code>`,
+                  `• المبلغ الذي أدخلته: <code>${escapeHtml(pendingTx.gatewayAmountLocal)}</code>`,
+                  `• المبلغ الوارد فعلياً: <code>${escapeHtml(parsed.amountLocal)} ${escapeHtml(parsed.currency)}</code>`,
+                  "يرجى إعادة إدخال المبلغ الصحيح.",
+                ].join("\n"),
             { parse_mode: "HTML" }
           )
         );

@@ -23,69 +23,42 @@ const SUPPORTED_CURRENCIES = {
     symbol: "$",
     prefix: true,
     decimals: 2,
-    name_ar: "دولار أمريكي (USD)",
-    name_en: "US Dollar (USD)",
+    name_ar: "دولار أمريكي ($ USD)",
+    name_en: "US Dollar ($ USD)",
     perUsd: 1,
-  },
-  SAR: {
-    code: "SAR",
-    flag: "🇸🇦",
-    symbol: "ر.س",
-    prefix: false,
-    decimals: 2,
-    name_ar: "ريال سعودي (SAR)",
-    name_en: "Saudi Riyal (SAR)",
-    perUsd: SAR_PER_USD,
-  },
-  YER: {
-    code: "YER",
-    flag: "🇾🇪",
-    symbol: "ر.ي",
-    prefix: false,
-    decimals: 0,
-    name_ar: "ريال يمني (YER)",
-    name_en: "Yemeni Rial (YER)",
-    perUsd: YER_PER_USD,
-  },
-  EGP: {
-    code: "EGP",
-    flag: "🇪🇬",
-    symbol: "ج.م",
-    prefix: false,
-    decimals: 2,
-    name_ar: "جنيه مصري (EGP)",
-    name_en: "Egyptian Pound (EGP)",
-    perUsd: EGP_PER_USD,
-  },
-  RUB: {
-    code: "RUB",
-    flag: "🇷🇺",
-    symbol: "₽",
-    prefix: false,
-    decimals: 0,
-    name_ar: "روبل روسي (RUB)",
-    name_en: "Russian Ruble (RUB)",
-    perUsd: RUB_PER_USD,
   },
 };
 
-function normalizeDisplayCurrency(code) {
-  const upper = String(code || "USD").trim().toUpperCase();
-  return SUPPORTED_CURRENCIES[upper] ? upper : "USD";
+function normalizeDisplayCurrency(_code) {
+  return "USD";
 }
 
-function getCurrencyMeta(code) {
-  return SUPPORTED_CURRENCIES[normalizeDisplayCurrency(code)];
+function getCurrencyMeta(_code) {
+  return SUPPORTED_CURRENCIES.USD;
 }
 
-function getUserDisplayCurrency(user) {
-  return normalizeDisplayCurrency(user?.displayCurrency || "USD");
+function getUserDisplayCurrency(_user) {
+  return "USD";
 }
 
 function formatUsd(amount) {
   const num = Number(amount || 0);
   if (!Number.isFinite(num)) return "0.00";
   return num.toFixed(2);
+}
+
+function formatUsdPrice(usdAmount) {
+  const num = Number(usdAmount || 0);
+  if (!Number.isFinite(num) || num <= 0) return "$0.00";
+  if (num >= 0.05) return `$${num.toFixed(2)}`;
+  if (num >= 0.005) return `$${num.toFixed(3).replace(/0+$/, "").replace(/\.$/, ".00")}`;
+  return `$${num.toFixed(4).replace(/0+$/, "").replace(/\.$/, ".00")}`;
+}
+
+function rubToUsdAmount(rubAmount, rubPerUsd = RUB_PER_USD) {
+  const safeRate = Math.max(1, Number(rubPerUsd || RUB_PER_USD));
+  const usd = Number(rubAmount || 0) / safeRate;
+  return Number.isFinite(usd) ? usd : 0;
 }
 
 function getUserUsdBalance(user) {
@@ -95,64 +68,52 @@ function getUserUsdBalance(user) {
   return Number((directUsd + rub / RUB_PER_USD).toFixed(2));
 }
 
-function convertUsdToCurrency(usdAmount, code = "USD") {
+function convertUsdToCurrency(usdAmount, _code = "USD") {
   const num = Number(usdAmount || 0);
   if (!Number.isFinite(num)) return 0;
-  const meta = getCurrencyMeta(code);
-  const raw = num * meta.perUsd;
-  return meta.decimals === 0 ? Math.round(raw) : Number(raw.toFixed(meta.decimals));
+  return Number(num.toFixed(2));
 }
 
-function formatCurrencyValue(value, code = "USD") {
-  const meta = getCurrencyMeta(code);
+function formatCurrencyValue(value, _code = "USD") {
   const num = Number(value || 0);
   const safe = Number.isFinite(num) ? num : 0;
-  const formatted = meta.decimals === 0 ? String(Math.round(safe)) : safe.toFixed(meta.decimals);
-  return meta.prefix ? `${meta.symbol}${formatted}` : `${formatted} ${meta.symbol}`;
+  return `$${safe.toFixed(2)}`;
 }
 
-function formatUsdInCurrency(usdAmount, code = "USD") {
-  return formatCurrencyValue(convertUsdToCurrency(usdAmount, code), code);
+function formatUsdInCurrency(usdAmount, _code = "USD") {
+  return formatCurrencyValue(convertUsdToCurrency(usdAmount, "USD"), "USD");
 }
 
-function formatRubInCurrency(rubAmount, code = "USD", rubPerUsd = RUB_PER_USD) {
-  const safeRate = Math.max(1, Number(rubPerUsd || RUB_PER_USD));
-  const c = normalizeDisplayCurrency(code);
-  if (c === "RUB") {
-    return formatCurrencyValue(Number(rubAmount || 0), "RUB");
+function formatRubInCurrency(rubAmount, _code = "USD", rubPerUsd = RUB_PER_USD, options = {}) {
+  const usd = rubToUsdAmount(rubAmount, rubPerUsd);
+  if (options && options.precise) {
+    return formatUsdPrice(usd);
   }
-  const usd = Number(rubAmount || 0) / safeRate;
-  return formatUsdInCurrency(usd, c);
+  return formatUsdInCurrency(usd, "USD");
 }
 
 function formatUserBalance(user) {
-  const code = getUserDisplayCurrency(user);
-  if (code === "RUB") {
-    const directUsd = Number(user?.usdBalance || 0);
-    const totalRub = Number(user?.balance || 0) + directUsd * RUB_PER_USD;
-    return formatCurrencyValue(totalRub, "RUB");
-  }
-  return formatUsdInCurrency(getUserUsdBalance(user), code);
+  return formatUsdInCurrency(getUserUsdBalance(user), "USD");
 }
 
-function getDisplayName(user) {
-  if (user.firstName) {
+function getDisplayName(user, lang = "ar") {
+  if (user?.firstName) {
     return user.firstName;
   }
 
-  if (user.username) {
+  if (user?.username) {
     return `@${user.username}`;
   }
 
-  return "غير محدد";
+  return lang === "en" ? "Not set" : "غير محدد";
 }
 
-function getDisplayUsername(user) {
-  if (user.username) {
+function getDisplayUsername(user, lang = "ar") {
+  if (user?.username) {
     return `@${user.username}`;
   }
 
-  return "غير محدد";
+  return lang === "en" ? "Not set" : "غير محدد";
 }
 
 module.exports = {
@@ -169,6 +130,8 @@ module.exports = {
   formatUsdInCurrency,
   formatRubInCurrency,
   formatUserBalance,
+  formatUsdPrice,
+  rubToUsdAmount,
   escapeHtml,
   formatRuble,
   formatUsd,

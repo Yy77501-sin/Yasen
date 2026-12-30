@@ -2,7 +2,7 @@ const { ADMIN_ID, isAdminUser, CRYPTO_PAY_TOKEN, CRYPTOMUS_MERCHANT_ID, SUPPORT_
 const { getAccountingService } = require("../services/accountingService");
 const { SERVICE_KEYS } = require("../constants/menu");
 const { getArray, t, getUserLang } = require("../locales");
-const { escapeHtml, RUB_PER_USD, formatUsdInCurrency, getUserDisplayCurrency, formatUserBalance } = require("../utils/formatters");
+const { escapeHtml, RUB_PER_USD, formatUsdInCurrency, formatRubInCurrency, getUserUsdBalance, formatUsdPrice, getUserDisplayCurrency, formatUserBalance } = require("../utils/formatters");
 const { getUserApiStats } = require("../services/apiKeyService");
 const { sendPlaceholderReply } = require("../services/menuService");
 const {
@@ -196,7 +196,7 @@ function buildPurchaseReceipt(lang, { number, countryData, countryId, appName, f
     `${t(lang, "virtualNumbers_receipt_number")} : <code>+${number}</code>`,
     `${t(lang, "virtualNumbers_receipt_country")} : ${countryLabel} ${countryData.flag}`,
     `${t(lang, "virtualNumbers_receipt_app")} : ${appName}`,
-    `${t(lang, "virtualNumbers_receipt_price")} : ${finalPriceRub}.00₽`,
+    `${t(lang, "virtualNumbers_receipt_price")} : ${formatRubInCurrency(finalPriceRub, "USD", RUB_PER_USD, { precise: true })}`,
     "---------------------------",
     `${t(lang, "virtualNumbers_receipt_status")} : ${statusLine}`,
     "---------------------------",
@@ -1583,10 +1583,15 @@ async function handleAdminCallbacks(bot, query, appStore) {
           await safeTelegramCall("admin.smmOrdRefund.edit", () =>
             bot.editMessageReplyMarkup({ inline_keyboard: [[{ text: "❌ ملغي ومسترد للعميل", callback_data: "noop" }]] }, { chat_id: chatId, message_id: messageId })
           );
+          const refundTarget = appStore.findUserById(tx.userId);
+          const refundTargetLang = getUserLang(refundTarget || {});
+          const refundUsdLabel = formatRubInCurrency(Number(tx.amount || 0), "USD", RUB_PER_USD, { precise: true });
           safeTelegramCall("admin.smmOrdRefund.notify", () =>
             bot.sendMessage(
               tx.userId,
-              `❌ <b>تم إلغاء طلب الرشق وإرجاع رصيدك!</b>\n🆔 رقم الطلب: <code>${escapeHtml(tx.providerOrderId || tx.id)}</code>\n💸 المبلغ المسترجع: <code>${Number(tx.amount || 0).toFixed(2)} ₽</code>`,
+              refundTargetLang === "en"
+                ? `❌ <b>Boost order canceled and refunded!</b>\n🆔 Order ID: <code>${escapeHtml(tx.providerOrderId || tx.id)}</code>\n💸 Refunded Amount: <code>${escapeHtml(refundUsdLabel)} USD</code>`
+                : `❌ <b>تم إلغاء طلب الرشق وإرجاع رصيدك!</b>\n🆔 رقم الطلب: <code>${escapeHtml(tx.providerOrderId || tx.id)}</code>\n💸 المبلغ المسترجع: <code>${escapeHtml(refundUsdLabel)} USD</code>`,
               { parse_mode: "HTML" }
             )
           ).catch(() => {});
@@ -2784,15 +2789,16 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         const stats = getUserApiStats(fresh, appStore);
         const lang = getUserLang(fresh);
         setUserState(user.userId, "API_AWAIT_DAILY_LIMIT");
-        const curLimit = stats.dailyLimitRub > 0
-          ? `${stats.dailyLimitRub.toFixed(2)} ₽`
+        const curLimitUsd = stats.dailyLimitRub > 0
+          ? `$${(stats.dailyLimitRub / RUB_PER_USD).toFixed(2)} USD`
           : (lang === "en" ? "Unlimited" : "غير محدود");
+        const todayUsd = (stats.todaySpent / RUB_PER_USD).toFixed(2);
         await safeTelegramCall("api_key.daily_limit", () =>
           bot.sendMessage(
             chatId,
             lang === "en"
-              ? `📊 <b>Set Daily API Spending Limit</b>\n\nCurrent limit: <code>${curLimit}</code>\nToday spent: <code>${stats.todaySpent.toFixed(2)} ₽</code>\n\nSend the maximum daily amount in RUB (send <code>0</code> for unlimited, or <code>cancel</code> to go back):`
-              : `📊 <b>ضبط الحد اليومي لمفتاح API</b>\n\nالحد الحالي: <code>${curLimit}</code>\nالمنصرف اليوم: <code>${stats.todaySpent.toFixed(2)} ₽</code>\n\nأرسل أقصى مبلغ مسموح بصرفه يومياً بالروبل (أرسل <code>0</code> لجعله غير محدود، أو <code>إلغاء</code> للعودة):`,
+              ? `📊 <b>Set Daily API Spending Limit</b>\n\nCurrent limit: <code>${curLimitUsd}</code>\nToday spent: <code>$${todayUsd} USD</code>\n\nSend the maximum daily amount in USD (send <code>0</code> for unlimited, or <code>cancel</code> to go back):`
+              : `📊 <b>ضبط الحد اليومي لمفتاح API</b>\n\nالحد الحالي: <code>${curLimitUsd}</code>\nالمنصرف اليوم: <code>$${todayUsd} USD</code>\n\nأرسل أقصى مبلغ مسموح بصرفه يومياً بالدولار USD (أرسل <code>0</code> لجعله غير محدود، أو <code>إلغاء</code> للعودة):`,
             {
               parse_mode: "HTML",
               reply_markup: {
@@ -2981,20 +2987,17 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
       case "currency:set:YER":
       case "currency:set:EGP":
       case "currency:set:RUB": {
-        const code = query.data.split(":")[2];
-        const updated = appStore.setUserDisplayCurrency(user.userId, code) || { ...user, displayCurrency: code };
+        const updated = appStore.setUserDisplayCurrency(user.userId, "USD") || { ...user, displayCurrency: "USD" };
         const lang = getUserLang(updated);
-        const { getCurrencyMeta } = require("../utils/formatters");
-        const meta = getCurrencyMeta(code);
         await safeTelegramCall("currency.set.alert", () =>
           bot.answerCallbackQuery(query.id, {
             text: lang === "ar"
-              ? `✅ تم تغيير العملة إلى ${meta.flag} ${meta.name_ar}`
-              : `✅ Currency changed to ${meta.flag} ${meta.name_en}`,
+              ? "✅ عملة البوت الموحدة هي الدولار الأمريكي (🇺🇸 $ USD)"
+              : "✅ Bot currency is locked to US Dollar (🇺🇸 $ USD)",
             show_alert: false,
           })
         );
-        await sendCurrencyMenu(bot, chatId, { messageId, lang, currentCurrency: code });
+        await sendCurrencyMenu(bot, chatId, { messageId, lang, currentCurrency: "USD" });
         return true;
       }
 
@@ -3037,15 +3040,15 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
         const sender = appStore.findUserById(user.userId);
         const receiver = appStore.findUserById(transferState.targetUserId);
-        const amount = Number(transferState.amount || 0);
+        const amountUsd = Number(transferState.amountUsd ?? transferState.amount ?? 0);
 
-        if (!sender || !receiver || !Number.isFinite(amount) || amount < 10) {
+        if (!sender || !receiver || !Number.isFinite(amountUsd) || amountUsd < 0.5) {
           clearUserState(user.userId);
           await sendTransferHome(bot, chatId, user, { messageId });
           return true;
         }
 
-        if (Number(sender.balance || 0) < amount) {
+        if (getUserUsdBalance(sender) + 0.0001 < amountUsd || !appStore.spendUsdEquivalent(sender.userId, amountUsd, RUB_PER_USD)) {
           await safeTelegramCall("transfer.confirm.insufficient", () =>
             bot.answerCallbackQuery(query.id, {
               text: getUserLang(user) === "ar" ? "رصيدك غير كافٍ." : "Insufficient balance.",
@@ -3055,32 +3058,39 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           return true;
         }
 
-        appStore.deductBalance(sender.userId, amount);
-        appStore.addBalance(receiver.userId, amount);
+        const amountRub = Number((amountUsd * RUB_PER_USD).toFixed(2));
+        appStore.addUsdBalance(receiver.userId, amountUsd);
         appStore.incrementTransactions(sender.userId);
         appStore.incrementTransactions(receiver.userId);
         appStore.addTransaction({
           type: "transfer_out",
           userId: sender.userId,
           targetUserId: receiver.userId,
-          amount,
+          amount: amountUsd,
+          amountUsd,
+          amountRub,
+          currency: "USD",
           status: "completed",
         });
         appStore.addTransaction({
           type: "transfer_in",
           userId: receiver.userId,
           targetUserId: sender.userId,
-          amount,
+          amount: amountUsd,
+          amountUsd,
+          amountRub,
+          currency: "USD",
           status: "completed",
         });
 
         clearUserState(user.userId);
+        const amountUsdText = `$${amountUsd.toFixed(2)} USD`;
 
         await safeTelegramCall("transfer.confirm.sender", () =>
           bot.editMessageText(
             getUserLang(user) === "ar"
-              ? `✅ تم تحويل ${amount} روبل بنجاح إلى المستخدم <code>${receiver.userId}</code>.`
-              : `✅ ${amount} RUB transferred successfully to <code>${receiver.userId}</code>.`,
+              ? `✅ تم تحويل ${amountUsdText} بنجاح إلى المستخدم <code>${receiver.userId}</code>.`
+              : `✅ ${amountUsdText} transferred successfully to <code>${receiver.userId}</code>.`,
             { chat_id: chatId, message_id: messageId, parse_mode: "HTML" }
           )
         );
@@ -3089,14 +3099,13 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           bot.sendMessage(
             receiver.userId,
             getUserLang(receiver) === "ar"
-              ? `📥 تم استلام ${amount} روبل من ${escapeHtml(sender.firstName || sender.username || "User")}.`
-              : `📥 You received ${amount} RUB from ${escapeHtml(sender.firstName || sender.username || "User")}.`,
+              ? `📥 تم استلام ${amountUsdText} من ${escapeHtml(sender.firstName || sender.username || "User")}.`
+              : `📥 You received ${amountUsdText} from ${escapeHtml(sender.firstName || sender.username || "User")}.`,
             { parse_mode: "HTML" }
           )
         );
         try {
           const { publishPaymentEvent } = require("../services/channelService");
-          const { RUB_PER_USD } = require("../utils/formatters");
           const senderAfter = appStore.findUserById(sender.userId);
           const receiverAfter = appStore.findUserById(receiver.userId);
           await publishPaymentEvent(bot, {
@@ -3106,12 +3115,12 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
             senderName: sender.firstName || sender.username || "",
             receiverId: receiver.userId,
             receiverName: receiver.firstName || receiver.username || "",
-            amountRub: amount,
-            amountUsd: Number((amount / Math.max(1, RUB_PER_USD)).toFixed(2)),
-            currency: "RUB",
-            senderBalanceAfter: `${Number(senderAfter?.balance || 0).toFixed(2)} ₽`,
-            receiverBalanceAfter: `${Number(receiverAfter?.balance || 0).toFixed(2)} ₽`,
-            source: "محادثة البوت",
+            amountRub,
+            amountUsd: Number(amountUsd.toFixed(2)),
+            currency: "USD",
+            senderBalanceAfter: formatUserBalance(senderAfter),
+            receiverBalanceAfter: formatUserBalance(receiverAfter),
+            source: getUserLang(user) === "ar" ? "محادثة البوت" : "Bot Chat",
           });
         } catch (_) {}
         return true;
@@ -3251,7 +3260,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
               countryName: countryData?.name_ar || "غير محدد",
               countryFlag: countryData?.flag || "🌍",
               userId: purchaseTx?.userId || user.userId,
-              priceLabel: `${Number(purchaseTx?.amount || 0)} ₽`,
+              priceLabel: formatRubInCurrency(purchaseTx?.amount || 0, "USD", RUB_PER_USD, { precise: true }),
               code: String(code),
               createdAt: purchaseTx?.createdAt || new Date(),
               finishedAt: new Date(),
@@ -3342,16 +3351,19 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
         if (query.data === "service:social_boost") {
           clearUserState(user.userId);
+          const lang = getUserLang(user);
           const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : { enabled: true };
           if (smmCfg.enabled === false) {
             await safeTelegramCall("service.socialBoost.paused", () =>
               bot.editMessageText(
-                `⏸️ <b>قسم خدمة الرشق (SMM) متوقف مؤقتاً للصيانة</b>\n━━━━━━━━━━━━━━━━━━━\n${smmCfg.maintenanceMessage || "نعمل على تحديث هذا القسم وسيعود للعمل قريباً."}`,
+                lang === "en"
+                  ? `⏸️ <b>Social Boost (SMM) is temporarily paused for maintenance</b>\n━━━━━━━━━━━━━━━━━━━\n${smmCfg.maintenanceMessage || "We are updating this section and it will be back shortly."}`
+                  : `⏸️ <b>قسم خدمة الرشق (SMM) متوقف مؤقتاً للصيانة</b>\n━━━━━━━━━━━━━━━━━━━\n${smmCfg.maintenanceMessage || "نعمل على تحديث هذا القسم وسيعود للعمل قريباً."}`,
                 {
                   chat_id: chatId,
                   message_id: messageId,
                   parse_mode: "HTML",
-                  reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }]] },
+                  reply_markup: { inline_keyboard: [[{ text: lang === "en" ? "🔙 Back to Services" : "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }]] },
                 }
               )
             );
@@ -3368,6 +3380,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data === "sb:search" || query.data.startsWith("sb:sq:")) {
+          const lang = getUserLang(user);
           const serverKey = query.data.startsWith("sb:sq:")
             ? normalizeSmmServerKey(query.data.split(":")[2]) || null
             : null;
@@ -3376,11 +3389,13 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           await safeTelegramCall("sb.searchPrompt", () =>
             bot.sendMessage(
               chatId,
-              "🔍 <b>البحث في خدمات الرشق</b>\n\nأرسل كلمة البحث (مثال: <code>تيليجرام أعضاء</code> أو <code>تفاعلات</code> أو <code>انستقرام</code> أو رقم الخدمة):\nأو أرسل <code>Cancel</code> للإلغاء:",
+              lang === "en"
+                ? "🔍 <b>Search Social Boost Services</b>\n\nSend a search keyword (e.g. <code>Telegram Members</code>, <code>Views</code>, <code>Instagram</code>, or Service ID):\nOr send <code>Cancel</code> to go back:"
+                : "🔍 <b>البحث في خدمات الرشق</b>\n\nأرسل كلمة البحث (مثال: <code>تيليجرام أعضاء</code> أو <code>تفاعلات</code> أو <code>انستقرام</code> أو رقم الخدمة):\nأو أرسل <code>Cancel</code> للإلغاء:",
               {
                 parse_mode: "HTML",
                 reply_markup: {
-                  inline_keyboard: [[{ text: "🔙 إلغاء", callback_data: backCb }]],
+                  inline_keyboard: [[{ text: lang === "en" ? "🔙 Cancel" : "🔙 إلغاء", callback_data: backCb }]],
                 },
               }
             )
@@ -3439,21 +3454,24 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data.startsWith("sb:st:")) {
+          const lang = getUserLang(user);
           const txId = query.data.split(":")[2];
           const tx = appStore.getTransactionById(txId);
           if (!tx || Number(tx.userId) !== Number(user.userId)) {
-            await bot.answerCallbackQuery(query.id, { text: "الطلب غير موجود.", show_alert: true });
+            await bot.answerCallbackQuery(query.id, { text: lang === "en" ? "Order not found." : "الطلب غير موجود.", show_alert: true });
             return true;
           }
           const st = await checkSmmOrderStatus(tx.providerOrderId, { providerId: tx.providerKey, appStore });
           if (st.ok) {
             await bot.answerCallbackQuery(query.id, {
-              text: `📊 الحالة: ${sanitizePublicSmmText(st.status, "قيد التنفيذ")}\n📍 البداية: ${st.startCount ?? "-"}\n⏳ المتبقي: ${st.remains ?? "-"}`,
+              text: lang === "en"
+                ? `📊 Status: ${sanitizePublicSmmText(st.status, "In progress")}\n📍 Start count: ${st.startCount ?? "-"}\n⏳ Remains: ${st.remains ?? "-"}`
+                : `📊 الحالة: ${sanitizePublicSmmText(st.status, "قيد التنفيذ")}\n📍 البداية: ${st.startCount ?? "-"}\n⏳ المتبقي: ${st.remains ?? "-"}`,
               show_alert: true,
             });
           } else {
             await bot.answerCallbackQuery(query.id, {
-              text: "⚠️ تعذر تحديث الحالة الآن، يرجى المحاولة لاحقاً.",
+              text: lang === "en" ? "⚠️ Could not refresh status right now. Try again later." : "⚠️ تعذر تحديث الحالة الآن، يرجى المحاولة لاحقاً.",
               show_alert: true,
             });
           }
@@ -3461,15 +3479,18 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data.startsWith("sb:rf:")) {
+          const lang = getUserLang(user);
           const txId = query.data.split(":")[2];
           const tx = appStore.getTransactionById(txId);
           if (!tx || Number(tx.userId) !== Number(user.userId)) {
-            await bot.answerCallbackQuery(query.id, { text: "الطلب غير موجود.", show_alert: true });
+            await bot.answerCallbackQuery(query.id, { text: lang === "en" ? "Order not found." : "الطلب غير موجود.", show_alert: true });
             return true;
           }
           const rf = await requestSmmOrderRefill(tx.providerOrderId, { providerId: tx.providerKey, appStore });
           await bot.answerCallbackQuery(query.id, {
-            text: rf.ok ? "✅ تم إرسال طلب التعويض (Refill) بنجاح!" : "⚠️ التعويض غير متاح حالياً لهذا الطلب.",
+            text: rf.ok
+              ? (lang === "en" ? "✅ Refill request submitted successfully!" : "✅ تم إرسال طلب التعويض (Refill) بنجاح!")
+              : (lang === "en" ? "⚠️ Refill is currently unavailable for this order." : "⚠️ التعويض غير متاح حالياً لهذا الطلب."),
             show_alert: true,
           });
           return true;
@@ -3512,9 +3533,12 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data.startsWith("tg_ready:refresh:")) {
+          const lang = getUserLang(user);
           const page = parseInt(query.data.split(":")[2], 10) || 0;
           await safeTelegramCall("tg_ready.refresh", () =>
-            bot.answerCallbackQuery(query.id, { text: "🔄 جاري سحب أحدث الأسعار والكميات..." })
+            bot.answerCallbackQuery(query.id, {
+              text: lang === "en" ? "🔄 Fetching latest prices & stock..." : "🔄 جاري سحب أحدث الأسعار والكميات...",
+            })
           );
           await sendReadyTelegramMenu(bot, chatId, user, page, { messageId, appStore, forceRefresh: true });
           return true;
@@ -3535,14 +3559,17 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data === "tg_ready:search") {
+          const lang = getUserLang(user);
           setUserState(user.userId, "TG_READY_SEARCH");
           await bot.sendMessage(
             chatId,
-            "🔍 <b>بحث عن رقم تيليجرام لدولة معينة:</b>\n\nأرسل الآن اسم الدولة (مثال: <code>السعودية</code> أو <code>اليمن</code> أو <code>مصر</code>) أو كود الدولة (مثال: <code>966</code> أو <code>967</code> أو <code>1</code>):",
+            lang === "en"
+              ? "🔍 <b>Search Telegram Number by Country:</b>\n\nSend the country name (e.g. <code>Saudi</code>, <code>Yemen</code>, <code>Egypt</code>) or dial code (e.g. <code>966</code>, <code>967</code>, <code>1</code>):"
+              : "🔍 <b>بحث عن رقم تيليجرام لدولة معينة:</b>\n\nأرسل الآن اسم الدولة (مثال: <code>السعودية</code> أو <code>اليمن</code> أو <code>مصر</code>) أو كود الدولة (مثال: <code>966</code> أو <code>967</code> أو <code>1</code>):",
             {
               parse_mode: "HTML",
               reply_markup: {
-                inline_keyboard: [[{ text: "🔙 إلغاء والعودة", callback_data: "tg_ready:page:0" }]],
+                inline_keyboard: [[{ text: lang === "en" ? "🔙 Cancel & Back" : "🔙 إلغاء والعودة", callback_data: "tg_ready:page:0" }]],
               },
             }
           );
@@ -3574,10 +3601,11 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data.startsWith("tg_ready:copy:")) {
+          const lang = getUserLang(user);
           const number = query.data.split(":")[2];
           await safeTelegramCall("tg_ready.copy", () =>
             bot.answerCallbackQuery(query.id, {
-              text: `تم نسخ الرقم: +${number}`,
+              text: lang === "en" ? `Number copied: +${number}` : `تم نسخ الرقم: +${number}`,
               show_alert: false,
             })
           );
@@ -3606,9 +3634,12 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data.startsWith("wa_ready:refresh:")) {
+          const lang = getUserLang(user);
           const page = parseInt(query.data.split(":")[2], 10) || 0;
           await safeTelegramCall("wa_ready.refresh", () =>
-            bot.answerCallbackQuery(query.id, { text: "🔄 جاري سحب أحدث الأسعار والكميات..." })
+            bot.answerCallbackQuery(query.id, {
+              text: lang === "en" ? "🔄 Fetching latest prices & stock..." : "🔄 جاري سحب أحدث الأسعار والكميات...",
+            })
           );
           await sendReadyWhatsAppMenu(bot, chatId, user, page, { messageId, appStore, forceRefresh: true });
           return true;
@@ -3629,14 +3660,17 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data === "wa_ready:search") {
+          const lang = getUserLang(user);
           setUserState(user.userId, "WA_READY_SEARCH");
           await bot.sendMessage(
             chatId,
-            "🔍 <b>بحث عن رقم واتساب لدولة معينة:</b>\n\nأرسل الآن اسم الدولة (مثال: <code>السعودية</code> أو <code>اليمن</code> أو <code>مصر</code>) أو كود الدولة (مثال: <code>966</code> أو <code>967</code> أو <code>1</code>):",
+            lang === "en"
+              ? "🔍 <b>Search WhatsApp Number by Country:</b>\n\nSend the country name (e.g. <code>Saudi</code>, <code>Yemen</code>, <code>Egypt</code>) or dial code (e.g. <code>966</code>, <code>967</code>, <code>1</code>):"
+              : "🔍 <b>بحث عن رقم واتساب لدولة معينة:</b>\n\nأرسل الآن اسم الدولة (مثال: <code>السعودية</code> أو <code>اليمن</code> أو <code>مصر</code>) أو كود الدولة (مثال: <code>966</code> أو <code>967</code> أو <code>1</code>):",
             {
               parse_mode: "HTML",
               reply_markup: {
-                inline_keyboard: [[{ text: "🔙 إلغاء والعودة", callback_data: "wa_ready:page:0" }]],
+                inline_keyboard: [[{ text: lang === "en" ? "🔙 Cancel & Back" : "🔙 إلغاء والعودة", callback_data: "wa_ready:page:0" }]],
               },
             }
           );
@@ -3656,10 +3690,11 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data.startsWith("wa_ready:copy:")) {
+          const lang = getUserLang(user);
           const number = query.data.split(":")[2];
           await safeTelegramCall("wa_ready.copy", () =>
             bot.answerCallbackQuery(query.id, {
-              text: `تم نسخ الرقم: +${number}`,
+              text: lang === "en" ? `Number copied: +${number}` : `تم نسخ الرقم: +${number}`,
               show_alert: false,
             })
           );
@@ -4097,11 +4132,12 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data.startsWith("topup:crypto:asset:")) {
+          const lang = getUserLang(user);
           const asset = String(query.data.split(":")[3] || "").toUpperCase();
           if (!asset) {
             await safeTelegramCall("handleCallbackQuery.invalidCryptoAsset", () =>
               bot.answerCallbackQuery(query.id, {
-                text: "عملة غير صالحة.",
+                text: lang === "en" ? "Invalid currency." : "عملة غير صالحة.",
                 show_alert: true,
               })
             );
@@ -4109,28 +4145,30 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           }
 
           setUserState(user.userId, "AWAITING_TOPUP_CRYPTO_AMOUNT", { asset });
-          await sendCryptoAmountPrompt(bot, chatId, asset, { messageId, lang: getUserLang(user) });
+          await sendCryptoAmountPrompt(bot, chatId, asset, { messageId, lang });
           return true;
         }
 
         if (query.data.startsWith("topup:stars:pay:")) {
-          const amountRub = Number(query.data.split(":")[3]);
-          if (!Number.isFinite(amountRub) || amountRub <= 0) {
+          const lang = getUserLang(user);
+          const amountUsd = Number(query.data.split(":")[3]);
+          if (!Number.isFinite(amountUsd) || amountUsd < 0.5) {
             await safeTelegramCall("handleCallbackQuery.invalidStarsAmount", () =>
               bot.answerCallbackQuery(query.id, {
-                text: "قيمة الشحن غير صالحة.",
+                text: lang === "en" ? "Invalid top-up amount (minimum $0.50 USD)." : "قيمة الشحن غير صالحة (الحد الأدنى $0.50 USD).",
                 show_alert: true,
               })
             );
             return true;
           }
 
-          await createStarsInvoice(bot, chatId, amountRub);
+          await createStarsInvoice(bot, chatId, amountUsd, lang);
           return true;
         }
 
         if (query.data.startsWith("topup:auto:") || query.data.startsWith("topup:placeholder:")) {
-          const methodMap = {
+          const lang = getUserLang(user);
+          const methodMapAr = {
             "topup:auto:binance": "Binance Pay",
             "topup:auto:vodafone": "Vodafone Cash",
             "topup:auto:jeeb": "محفظة جيب",
@@ -4151,8 +4189,29 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
             "topup:placeholder:global_crypto": "Crypto",
             "topup:placeholder:webmoney": "WebMoney",
           };
-
-          await sendPlaceholderTopupMethod(bot, chatId, methodMap[query.data] || "طريقة دفع", { messageId });
+          const methodMapEn = {
+            "topup:auto:binance": "Binance Pay",
+            "topup:auto:vodafone": "Vodafone Cash",
+            "topup:auto:jeeb": "Jaib Wallet",
+            "topup:placeholder:stc_pay": "STC Pay",
+            "topup:placeholder:mobily_pay": "Mobily Pay",
+            "topup:placeholder:saudi_bank": "Bank Transfer",
+            "topup:placeholder:saudi_local": "Local Transfer",
+            "topup:placeholder:sabafon": "SabaFon",
+            "topup:placeholder:you": "YOU",
+            "topup:placeholder:kurimi": "Kuraimi Bank",
+            "topup:placeholder:yemen_local": "Local Transfer",
+            "topup:placeholder:egypt_vodafone": "Vodafone Cash",
+            "topup:placeholder:orange_cash": "Orange Cash",
+            "topup:placeholder:etisalat_cash": "Etisalat Cash",
+            "topup:placeholder:egypt_bank": "Bank Transfer",
+            "topup:placeholder:payeer": "Payeer",
+            "topup:placeholder:perfect_money": "Perfect Money",
+            "topup:placeholder:global_crypto": "Crypto",
+            "topup:placeholder:webmoney": "WebMoney",
+          };
+          const map = lang === "en" ? methodMapEn : methodMapAr;
+          await sendPlaceholderTopupMethod(bot, chatId, map[query.data] || (lang === "en" ? "Payment Method" : "طريقة دفع"), { messageId, lang });
           return true;
         }
 

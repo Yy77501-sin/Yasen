@@ -1,7 +1,7 @@
 const { sendOrEditMessage } = require("./profileService");
 const { getUserLang } = require("../locales");
 const { getUserState, setUserState, clearUserState } = require("./stateStore");
-const { escapeHtml, RUB_PER_USD, getUserDisplayCurrency, formatUsdInCurrency } = require("../utils/formatters");
+const { escapeHtml, RUB_PER_USD, formatUsdPrice, formatUserBalance, getUserUsdBalance } = require("../utils/formatters");
 const { ADMIN_ID, ADMIN_CHANNEL_ID } = require("../config");
 const { logBotError } = require("./errorLogger");
 const { safeTelegramCall } = require("./telegramSafe");
@@ -273,7 +273,7 @@ function langOf(user) {
   return getUserLang(user);
 }
 
-function invoiceText(lang, payload, balance) {
+function invoiceText(lang, payload, user) {
   const t = txt(lang);
   return [
     t.invoiceTitle,
@@ -282,8 +282,8 @@ function invoiceText(lang, payload, balance) {
     `${t.invoiceSpec}: ${escapeHtml(payload.spec)}`,
     `${t.invoiceDuration}: ${escapeHtml(payload.duration)}`,
     "━━━━━━━━━━━━━━",
-    `${t.invoiceTotal}: ${payload.price}$`,
-    `${t.invoiceBalance}: ${Number(balance || 0)}$`,
+    `${t.invoiceTotal}: ${formatUsdPrice(payload.price)}`,
+    `${t.invoiceBalance}: ${formatUserBalance(user)}`,
     "",
     t.invoiceNote,
   ].join("\n");
@@ -522,13 +522,12 @@ async function sendVpnDurationMenu(bot, chatId, user, vpnType, options = {}) {
 async function sendInvoice(bot, chatId, user, payload, options = {}) {
   const lang = langOf(user);
   const t = txt(lang);
-  const balance = Number(user.balance || 0);
   setUserState(user.userId, "CLOUD_INVOICE", { payload });
 
   return sendOrEditMessage(
     bot,
     chatId,
-    invoiceText(lang, payload, balance),
+    invoiceText(lang, payload, user),
     keyboard([
       [{ text: t.confirm, callback_data: "cloud:confirm" }],
       [{ text: t.cancelOrder, callback_data: "cloud:cancel" }],
@@ -718,12 +717,10 @@ async function handleCloudServicesCallback(bot, query, appStore) {
       const priceUsd = Number(payload.price || 0);
       const chargeRub = Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
       const currentUser = appStore.findUserById(user.userId);
-      if (!currentUser || !Number.isFinite(chargeRub) || chargeRub <= 0 || Number(currentUser.balance || 0) < chargeRub) {
+      if (!currentUser || !Number.isFinite(priceUsd) || priceUsd <= 0 || getUserUsdBalance(currentUser) + 0.0001 < priceUsd) {
         await safeTelegramCall("cloud.confirm.insufficient", () =>
           bot.answerCallbackQuery(query.id, {
-            text: lang === "ar"
-              ? `${t.insufficient} (${formatUsdInCurrency(priceUsd, getUserDisplayCurrency(currentUser || user))})`
-              : `${t.insufficient} ($${priceUsd.toFixed(2)})`,
+            text: `${t.insufficient} (${formatUsdPrice(priceUsd)})`,
             show_alert: true,
           })
         );
@@ -732,7 +729,7 @@ async function handleCloudServicesCallback(bot, query, appStore) {
 
       // Clear state synchronously before debit/notifications to prevent double-tap replay
       clearUserState(user.userId);
-      appStore.deductBalance(user.userId, chargeRub);
+      appStore.spendUsdEquivalent(user.userId, priceUsd, RUB_PER_USD);
       appStore.incrementTransactions(user.userId);
       const tx = appStore.addTransaction({
         type: "cloud_service_order",
@@ -757,7 +754,7 @@ async function handleCloudServicesCallback(bot, query, appStore) {
               `🧩 <b>الخدمة:</b> ${escapeHtml(payload.service || "-")}`,
               `📋 <b>المواصفات:</b> ${escapeHtml(payload.spec || "-")}`,
               `⏳ <b>المدة:</b> ${escapeHtml(payload.duration || "-")}`,
-              `💰 <b>المدفوع:</b> <code>$${priceUsd.toFixed(2)}</code> (<code>${chargeRub.toFixed(2)} ₽</code>)`,
+              `💰 <b>المدفوع:</b> <code>$${priceUsd.toFixed(2)} USD</code>`,
             ].join("\n"),
             { parse_mode: "HTML" }
           )
@@ -847,6 +844,7 @@ async function handleCloudServicesTextInput(bot, msg, appStore) {
 }
 
 module.exports = {
+  TEXTS,
   sendCloudServicesHome,
   handleCloudServicesCallback,
   handleCloudServicesTextInput,

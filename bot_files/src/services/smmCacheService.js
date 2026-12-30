@@ -4,6 +4,7 @@ const path = require("path");
 const { DATA_DIR } = require("../config");
 const { logBotError } = require("./errorLogger");
 const { getAxiosNetworkOptions } = require("../utils/network");
+const { formatUsdPrice } = require("../utils/formatters");
 
 const CACHE_FILE = path.join(DATA_DIR, "smm_cache.json");
 const LEGACY_CACHE_FILE = path.join(__dirname, "..", "..", "smm_cache.json");
@@ -705,6 +706,8 @@ function hydrateServicePricing(entry, appStore = null) {
     categoryLabelEn: entry.categoryLabelEn || category.label_en,
     costUsdPer1000: Number(costUsdPer1000.toFixed(4)),
     sellUsdPer1000: Number(sellUsdPer1000.toFixed(4)),
+    sellUsdFormatted: formatUsdPrice(sellUsdPer1000),
+    unitUsdFormatted: formatUsdPrice(sellUsdPer1000 / 1000),
     rubPerUsd: pricing.rubPerUsd,
     marginPercent: pricing.marginPercent,
     pricePer1000Rub,

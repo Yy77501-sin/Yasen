@@ -1,6 +1,7 @@
 const { t } = require("../locales");
 const { PUBLIC_BASE_URL, getRuntimePublicBaseUrl, TELEGRAM_WEBAPP_URL, API_DOCS_URL, SUPPORT_URL } = require("../config");
 const { buildMenuButton } = require("../services/customEmojiService");
+const { formatRubInCurrency } = require("../utils/formatters");
 
 function getVaultXWebAppUrl(lang = "ar") {
   const version = String(process.env.WEBAPP_VERSION || "2026-12-26-1");
@@ -137,12 +138,12 @@ function getDigitalHubKeyboard(lang = "ar") {
   const miniAppUrl = getDigitalServicesWebAppUrl(lang);
   const miniAppBtn = miniAppUrl
     ? {
-        text: isAr ? "🌐 تطبيق الخدمات المصغر" : "🌐 Services Mini App",
+        text: isAr ? "🌐 تطبيق الخدمات الشامل (Mini App)" : "🌐 All-in-One Services Mini App",
         web_app: { url: miniAppUrl },
         style: "primary",
       }
     : {
-        text: isAr ? "🌐 تطبيق الخدمات المصغر" : "🌐 Services Mini App",
+        text: isAr ? "🌐 تطبيق الخدمات الشامل (Mini App)" : "🌐 All-in-One Services Mini App",
         callback_data: "digital_hub:webapp_fallback",
         style: "primary",
       };
@@ -152,29 +153,33 @@ function getDigitalHubKeyboard(lang = "ar") {
       [miniAppBtn],
       [
         {
-          text: isAr ? "🚀 رشق الحسابات والتطبيقات" : "🚀 Social Boost",
+          text: isAr ? "🚀 الرشق والخدمات الاجتماعية" : "🚀 Social Media Boost",
           callback_data: "service:social_boost",
           style: "success",
         },
       ],
       [
         { text: isAr ? "✈️ أرقام تيليجرام جاهزة" : "✈️ Ready Telegram", callback_data: "tg_ready:hub" },
+        { text: isAr ? "🟢 أرقام واتساب جاهزة" : "🟢 Ready WhatsApp", callback_data: "service:whatsapp_ready" },
+      ],
+      [
         { text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "service:tg_stars" },
+        { text: isAr ? "💎 اشتراكات بريميوم" : "💎 Telegram Premium", callback_data: "pro:tgprem" },
       ],
       [
-        { text: isAr ? "💎 اشتراكات بريميوم" : "💎 Premium Plans", callback_data: "pro:tgprem" },
-        { text: isAr ? "💻 اشتراكات برامج" : "💻 Software Plans", callback_data: "service:pro_accounts" },
-      ],
-      [
-        { text: isAr ? "📱 شحن التطبيقات" : "📱 App Top-up", callback_data: "service:app_topup" },
         { text: isAr ? "🎮 شحن الألعاب" : "🎮 Game Top-up", callback_data: "service:game_topup" },
+        { text: isAr ? "📱 شحن التطبيقات" : "📱 App Top-up", callback_data: "service:app_topup" },
       ],
       [
         { text: isAr ? "💳 شراء بطاقات" : "💳 Buy Cards", callback_data: "service:virtual_visa" },
-        { text: isAr ? "📧 إيميلات مؤقتة" : "📧 Temp Emails", callback_data: "service:temporary_emails" },
+        { text: isAr ? "💻 اشتراكات برامج" : "💻 Software Plans", callback_data: "service:pro_accounts" },
       ],
       [
         { text: isAr ? "☁️ خدمات سحابية" : "☁️ Cloud Services", callback_data: "service:cloud_services" },
+        { text: isAr ? "📧 إيميلات مؤقتة" : "📧 Temp Emails", callback_data: "service:temporary_emails" },
+      ],
+      [
+        { text: isAr ? "✨ طلب رقمي مخصص" : "✨ Custom Request", callback_data: "service_menu:other_services:custom_request" },
         { text: t(lang, "common_back"), callback_data: "menu:main" },
       ],
     ],
@@ -337,13 +342,13 @@ function getBackToReferralKeyboard(lang = "ar") {
   };
 }
 
-function getSettingsMenuKeyboard(lang = "ar", currentCurrency = "USD") {
+function getSettingsMenuKeyboard(lang = "ar") {
   const isAr = lang === "ar";
   return {
     inline_keyboard: [
       [
         {
-          text: isAr ? `💱 تغيير العملة (${currentCurrency})` : `💱 Currency (${currentCurrency})`,
+          text: isAr ? "💵 العملة المعتمدة: دولار أمريكي ($ USD)" : "💵 Currency: US Dollar ($ USD)",
           callback_data: "menu:currency",
         },
       ],
@@ -355,22 +360,12 @@ function getSettingsMenuKeyboard(lang = "ar", currentCurrency = "USD") {
   };
 }
 
-function getCurrencyMenuKeyboard(lang = "ar", currentCurrency = "USD") {
+function getCurrencyMenuKeyboard(lang = "ar") {
   const isAr = lang === "ar";
-  const cur = String(currentCurrency || "USD").toUpperCase();
-  const mark = (code, label) => (cur === code ? `✅ ${label}` : label);
   return {
     inline_keyboard: [
       [
-        { text: mark("USD", isAr ? "🇺🇸 دولار أمريكي (USD)" : "🇺🇸 US Dollar (USD)"), callback_data: "currency:set:USD" },
-      ],
-      [
-        { text: mark("SAR", isAr ? "🇸🇦 ريال سعودي (SAR)" : "🇸🇦 Saudi Riyal (SAR)"), callback_data: "currency:set:SAR" },
-        { text: mark("YER", isAr ? "🇾🇪 ريال يمني (YER)" : "🇾🇪 Yemeni Rial (YER)"), callback_data: "currency:set:YER" },
-      ],
-      [
-        { text: mark("EGP", isAr ? "🇪🇬 جنيه مصري (EGP)" : "🇪🇬 Egyptian Pound (EGP)"), callback_data: "currency:set:EGP" },
-        { text: mark("RUB", isAr ? "🇷🇺 روبل روسي (RUB)" : "🇷🇺 Russian Ruble (RUB)"), callback_data: "currency:set:RUB" },
+        { text: isAr ? "✅ 🇺🇸 دولار أمريكي ($ USD)" : "✅ 🇺🇸 US Dollar ($ USD)", callback_data: "currency:set:USD" },
       ],
       [
         { text: isAr ? "🔙 رجوع للإعدادات" : "🔙 Back to Settings", callback_data: "menu:settings" },
@@ -452,7 +447,7 @@ function getServicesManagementKeyboard(services, mode = "toggle", lang = "ar") {
       text:
         mode === "toggle"
           ? `${service.enabled ? "✅" : "❌"} ${t(lang, `btn_${serviceKey}`)}`
-          : `${t(lang, `btn_${serviceKey}`)} | ${service.price} RUB`,
+          : `${t(lang, `btn_${serviceKey}`)} | ${formatRubInCurrency(service.price, "USD")}`,
       callback_data: mode === "toggle" ? `admin:toggle_service:${serviceKey}` : `admin:edit_price:${serviceKey}`,
     },
   ]);

@@ -80,15 +80,14 @@
       back: isAr ? "🔙 رجوع" : "🔙 Back",
       loading: isAr ? "جاري التحميل..." : "Loading...",
       openInTelegram: isAr ? "يرجى فتح التطبيق من داخل تيليجرام" : "Please open inside Telegram",
-      walletUsd: isAr ? "الرصيد بالدولار" : "USD Balance",
-      walletRub: isAr ? "الرصيد بالروبل" : "RUB Balance",
+      walletUsd: isAr ? "الرصيد بالدولار (USD)" : "USD Balance",
       level: isAr ? "المستوى" : "Level",
       operations: isAr ? "عمليّاتي" : "My Operations",
       account: isAr ? "حسابي" : "My Account",
       referral: isAr ? "الإحالة" : "Referral",
       settings: isAr ? "الإعدادات" : "Settings",
       transfer: isAr ? "تحويل الرصيد" : "Transfer Balance",
-      convert: isAr ? "تحويل العملات" : "Convert Currency",
+      digitalHub: isAr ? "متجر الخدمات الرقمية" : "All Digital Services",
       whatsapp_ready: isAr ? "جاهز WhatsApp" : "Ready WhatsApp",
       telegram_ready: isAr ? "جاهز Telegram" : "Ready Telegram",
       digital_numbers: isAr ? "الأرقام الوهمية" : "Virtual Numbers",
@@ -121,8 +120,7 @@
       reqCode: isAr ? "جلب الكود الآن" : "Get Code",
       noOps: isAr ? "لا توجد عمليات بعد" : "No operations yet",
       targetId: isAr ? "آيدي المستلم" : "Receiver ID",
-      amountRub: isAr ? "المبلغ بالروبل" : "Amount (RUB)",
-      amountUsd: isAr ? "المبلغ بالدولار" : "Amount (USD)",
+      amountUsd: isAr ? "المبلغ بالدولار (USD)" : "Amount (USD)",
       submitTransfer: isAr ? "إرسال التحويل" : "Send Transfer",
       txid: isAr ? "رقم العملية" : "Transaction ID",
       amount: isAr ? "المبلغ" : "Amount",
@@ -409,14 +407,10 @@
             ${esc(state.user.level || "Active")}
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-2 mt-3">
-          <div class="rounded-xl p-2.5 bg-blue-500/10 border border-blue-400/25">
-            <div class="text-vxmuted text-[11px]">${t.walletUsd}</div>
-            <div class="font-extrabold text-base text-blue-200">$${Number(state.user.balanceUsd || 0).toFixed(2)}</div>
-          </div>
-          <div class="rounded-xl p-2.5 bg-emerald-500/10 border border-emerald-400/25">
-            <div class="text-vxmuted text-[11px]">${t.walletRub}</div>
-            <div class="font-extrabold text-base text-emerald-200">${rub(state.user.balanceRub)} ₽</div>
+        <div class="mt-3">
+          <div class="rounded-xl p-3 bg-blue-500/10 border border-blue-400/25 flex items-center justify-between">
+            <div class="text-vxmuted text-xs font-bold">${t.walletUsd}</div>
+            <div class="font-extrabold text-lg text-blue-200">$${Number(state.user.balanceUsd || 0).toFixed(2)} USD</div>
           </div>
         </div>
         <div class="grid grid-cols-4 gap-1.5 mt-3">
@@ -467,9 +461,9 @@
             <div class="text-xl">📱</div>
             <div class="text-sm mt-1 font-bold">${t.digital_numbers}</div>
           </button>
-          <button data-action="open-convert" class="btn-active glass rounded-2xl p-3.5 text-start">
-            <div class="text-xl">💱</div>
-            <div class="text-sm mt-1 font-bold">${t.convert}</div>
+          <button data-action="open-hub" class="btn-active glass rounded-2xl p-3.5 text-start">
+            <div class="text-xl">🛍️</div>
+            <div class="text-sm mt-1 font-bold">${t.digitalHub}</div>
           </button>
         </div>
         <button data-action="open-support" class="btn-active w-full rounded-2xl p-3 bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-sm shadow-lg">
@@ -491,26 +485,42 @@
 
       const balUsd = Number(state.user.balanceUsd || 0).toFixed(2);
       const descHtml = isTg
-        ? `<div class="text-sm font-extrabold">شراء حسابات تيليجرام جاهزة.</div>
-           <div class="text-xs text-vxmuted leading-relaxed">
-             ضمان استلام الكود والتفعيل.<br>
-             حسابات عالية الجودة [No Spam].<br>
-             يمكنك الحصول على الرمز مرة أخرى.
-           </div>
-           <div class="text-xs font-bold pt-1">إجمالي رصيدك = <span class="text-blue-300 font-mono">${balUsd} USD</span></div>`
-        : `<div class="text-sm font-extrabold">شراء أرقام واتساب جاهزة.</div>
-           <div class="text-xs text-vxmuted leading-relaxed">
-             ضمان استلام الكود والتفعيل.<br>
-             أرقام عالية الجودة ومضمونة.<br>
-             استرجاع الرصيد تلقائياً عند عدم وصول الكود.
-           </div>
-           <div class="text-xs font-bold pt-1">إجمالي رصيدك = <span class="text-blue-300 font-mono">${balUsd} USD</span></div>`;
+        ? (isAr
+          ? `<div class="text-sm font-extrabold">شراء حسابات تيليجرام جاهزة.</div>
+             <div class="text-xs text-vxmuted leading-relaxed">
+               ضمان استلام الكود والتفعيل.<br>
+               حسابات عالية الجودة [No Spam].<br>
+               يمكنك الحصول على الرمز مرة أخرى.
+             </div>
+             <div class="text-xs font-bold pt-1">إجمالي رصيدك = <span class="text-blue-300 font-mono">$${balUsd} USD</span></div>`
+          : `<div class="text-sm font-extrabold">Buy Ready Telegram Accounts.</div>
+             <div class="text-xs text-vxmuted leading-relaxed">
+               Guaranteed OTP activation code.<br>
+               High quality accounts [No Spam].<br>
+               Resend or retrieve login code anytime.
+             </div>
+             <div class="text-xs font-bold pt-1">Your Balance = <span class="text-blue-300 font-mono">$${balUsd} USD</span></div>`)
+        : (isAr
+          ? `<div class="text-sm font-extrabold">شراء أرقام واتساب جاهزة.</div>
+             <div class="text-xs text-vxmuted leading-relaxed">
+               ضمان استلام الكود والتفعيل.<br>
+               أرقام عالية الجودة ومضمونة.<br>
+               استرجاع الرصيد تلقائياً عند عدم وصول الكود.
+             </div>
+             <div class="text-xs font-bold pt-1">إجمالي رصيدك = <span class="text-blue-300 font-mono">$${balUsd} USD</span></div>`
+          : `<div class="text-sm font-extrabold">Buy Ready WhatsApp Numbers.</div>
+             <div class="text-xs text-vxmuted leading-relaxed">
+               Guaranteed OTP activation code.<br>
+               High quality verified numbers.<br>
+               Automatic balance refund if no code arrives.
+             </div>
+             <div class="text-xs font-bold pt-1">Your Balance = <span class="text-blue-300 font-mono">$${balUsd} USD</span></div>`);
 
       const serverBtns = (state.ready.servers || []).map((s, i) => {
         const sid = String(s.id || `s${i + 1}`);
-        const label = String(s.name || `Server (${i + 1})`);
+        const label = isAr ? `سيرفر ${i + 1}` : `Server ${i + 1}`;
         const active = String(state.ready.server) === sid;
-        return `<button data-ready-server="${esc(sid)}" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-extrabold text-center ${active ? 'bg-blue-600 border-blue-400 text-white shadow' : 'bg-white/5 border-vxline'}">${esc(label)}</button>`;
+        return `<button data-ready-server="${esc(sid)}" class="btn-active w-full px-3 py-2.5 rounded-xl border text-xs font-extrabold text-center ${active ? 'bg-blue-600 border-blue-400 text-white shadow' : 'bg-white/5 border-vxline'}">🖥️ ${esc(label)}</button>`;
       }).join("");
 
       const listHtml = state.ready.loading
@@ -518,9 +528,10 @@
         : (filtered.length
           ? `<div class="grid grid-cols-1 gap-2 max-h-[55vh] overflow-auto pr-0.5">${filtered.map(c => {
               const busy = state.ready.buyingId === String(c.id);
+              const cname = isAr ? (c.name_ar || c.name_en) : (c.name_en || c.name_ar);
               return `<div class="glass rounded-xl p-2.5 flex items-center justify-between gap-2">
                 <div class="min-w-0">
-                  <div class="text-sm font-bold truncate">${esc(c.flag)} ${esc(c.name_ar || c.name_en)} ${c.dialCode ? `<span class="text-xs text-vxmuted">+${esc(c.dialCode)}</span>` : ""}</div>
+                  <div class="text-sm font-bold truncate">${esc(c.flag)} ${esc(cname)} ${c.dialCode ? `<span class="text-xs text-vxmuted">+${esc(c.dialCode)}</span>` : ""}</div>
                   <div class="text-[11px] text-vxmuted">📦 ${c.stock} • $${Number(c.priceUsd || 0).toFixed(2)}</div>
                 </div>
                 <button data-ready-buy="${esc(c.id)}" ${busy ? "disabled" : ""} class="btn-active shrink-0 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">
@@ -533,8 +544,8 @@
       return `<section class="mt-3 space-y-2.5">
         <div class="glass rounded-2xl p-3.5 space-y-3">
           <div class="space-y-1 text-start">${descHtml}</div>
-          <div class="grid grid-cols-2 gap-2">${serverBtns || `<div class="col-span-2 text-center text-xs text-vxmuted py-2">${t.noCountries}</div>`}</div>
-          <button data-action="go-dashboard" class="btn-active w-full px-3 py-2 rounded-xl border border-vxline bg-white/5 text-xs font-bold">رجوع .</button>
+          <div class="grid grid-cols-1 gap-2">${serverBtns || `<div class="text-center text-xs text-vxmuted py-2">${t.noCountries}</div>`}</div>
+          <button data-action="go-dashboard" class="btn-active w-full px-3 py-2 rounded-xl border border-vxline bg-white/5 text-xs font-bold">${t.back}</button>
         </div>
         <div class="glass rounded-2xl p-3 space-y-2">
           <div class="flex items-center gap-2">
@@ -547,42 +558,43 @@
     }
 
     function operations() {
+      const rate = Math.max(1, Number(BOOT.rubPerUsd || 85));
       const rows = state.operations.length
-        ? state.operations.map(tx => `<div class="glass rounded-xl p-3"><div class="flex justify-between items-center"><div class="text-xs font-bold">${esc(tx.type || tx.serviceKey || "tx")}</div><div class="text-xs font-bold text-blue-300">${rub(tx.amount || 0)} ₽</div></div><div class="flex justify-between text-[11px] text-vxmuted mt-1"><span>${esc(tx.status || "")}</span><span>${esc(String(tx.createdAt || "").slice(0, 16).replace("T", " "))}</span></div></div>`).join("")
+        ? state.operations.map(tx => {
+            const usd = tx.amountUsd != null ? Number(tx.amountUsd) : (Number(tx.amount || 0) / rate);
+            return `<div class="glass rounded-xl p-3"><div class="flex justify-between items-center"><div class="text-xs font-bold">${esc(tx.type || tx.serviceKey || "tx")}</div><div class="text-xs font-bold text-blue-300">$${usd.toFixed(2)} USD</div></div><div class="flex justify-between text-[11px] text-vxmuted mt-1"><span>${esc(tx.status || "")}</span><span>${esc(String(tx.createdAt || "").slice(0, 16).replace("T", " "))}</span></div></div>`;
+          }).join("")
         : `<div class="glass rounded-xl p-6 text-center text-sm text-vxmuted">${t.noOps}</div>`;
       return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🧾 ${t.operations}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div>${rows}</section>`;
     }
 
     function account() {
-      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">👤 ${t.account}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-4 text-sm space-y-2"><div>👤 <b>${esc(state.user.firstName || "User")}</b></div><div>🔖 @${esc(state.user.username || "topsim_user")}</div><div>🆔 <code>${state.user.id || 0}</code></div><div>💰 <b>$${Number(state.user.balanceUsd || 0).toFixed(2)}</b> (${rub(state.user.balanceRub)} ₽)</div></div></section>`;
+      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">👤 ${t.account}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-4 text-sm space-y-2"><div>👤 <b>${esc(state.user.firstName || "User")}</b></div><div>🔖 @${esc(state.user.username || "topsim_user")}</div><div>🆔 <code>${state.user.id || 0}</code></div><div>💰 <b>$${Number(state.user.balanceUsd || 0).toFixed(2)} USD</b></div></div></section>`;
     }
 
     function referral() {
       const s = state.referralStats;
-      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🎁 ${t.referral}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-4 text-sm space-y-2"><div>👥 ${isAr ? "إجمالي الدعوات:" : "Total Invites:"} <b>${s.totalInvites}</b></div><div>🛍️ ${isAr ? "العملاء النشطين:" : "Active Users:"} <b>${s.activeUsers}</b></div><div>💰 ${isAr ? "الأرباح:" : "Earnings:"} <b>${rub(s.totalEarnings)} ₽</b></div></div></section>`;
+      const earnUsd = Number(s.totalEarningsUsd != null ? s.totalEarningsUsd : (Number(s.totalEarnings || 0) / Math.max(1, Number(BOOT.rubPerUsd || 85))));
+      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🎁 ${t.referral}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-4 text-sm space-y-2"><div>👥 ${isAr ? "إجمالي الدعوات:" : "Total Invites:"} <b>${s.totalInvites}</b></div><div>🛍️ ${isAr ? "العملاء النشطين:" : "Active Users:"} <b>${s.activeUsers}</b></div><div>💰 ${isAr ? "الأرباح:" : "Earnings:"} <b>$${earnUsd.toFixed(2)} USD</b></div></div></section>`;
     }
 
     function settings() {
-      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">⚙️ ${t.settings}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="space-y-2"><button data-action="open-transfer" class="btn-active glass w-full rounded-xl p-3.5 text-start font-bold">🔁 ${t.transfer}</button><button data-action="open-convert" class="btn-active glass w-full rounded-xl p-3.5 text-start font-bold">💱 ${t.convert}</button></div></section>`;
+      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">⚙️ ${t.settings}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="space-y-2"><button data-action="open-transfer" class="btn-active glass w-full rounded-xl p-3.5 text-start font-bold">🔁 ${t.transfer}</button><button data-action="open-hub" class="btn-active glass w-full rounded-xl p-3.5 text-start font-bold">🛍️ ${t.digitalHub}</button></div></section>`;
     }
 
     function transfer() {
-      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🔁 ${t.transfer}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3.5 space-y-2"><input id="trTarget" inputmode="numeric" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2.5 text-sm" placeholder="${t.targetId}"><input id="trAmount" inputmode="decimal" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2.5 text-sm" placeholder="${isAr ? 'المبلغ' : 'Amount'}"><button data-action="submit-transfer-usd" class="btn-active w-full rounded-xl bg-blue-600 text-white font-extrabold py-2.5">${t.submitTransfer} (USD)</button><button data-action="submit-transfer-rub" class="btn-active w-full rounded-xl bg-emerald-600 text-white font-extrabold py-2.5">${t.submitTransfer} (RUB)</button></div></section>`;
-    }
-
-    function convert() {
-      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">💱 ${t.convert}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3.5 space-y-2"><input id="cvAmountRub" inputmode="decimal" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2.5 text-sm" placeholder="${t.amountRub}"><button data-action="convert-rub-usd" class="btn-active w-full rounded-xl bg-blue-600 text-white font-extrabold py-2.5">RUB → USD</button><input id="cvAmountUsd" inputmode="decimal" class="w-full mt-2 rounded-xl bg-black/35 border border-vxline px-3 py-2.5 text-sm" placeholder="${t.amountUsd}"><button data-action="convert-usd-rub" class="btn-active w-full rounded-xl bg-amber-500 text-black font-extrabold py-2.5">USD → RUB</button></div></section>`;
+      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🔁 ${t.transfer}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3.5 space-y-2"><input id="trTarget" inputmode="numeric" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2.5 text-sm" placeholder="${t.targetId}"><input id="trAmount" inputmode="decimal" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2.5 text-sm" placeholder="${t.amountUsd}"><button data-action="submit-transfer-usd" class="btn-active w-full rounded-xl bg-blue-600 text-white font-extrabold py-2.5">${t.submitTransfer} (USD)</button></div></section>`;
     }
 
     function virtualNumbers() {
       const appBtns = (state.vn.apps || []).map(n => `<button data-vn-app="${n}" class="px-3 py-2 rounded-xl border text-xs font-bold ${state.vn.app === n ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${n}</button>`).join('');
       const countryBtns = state.vn.loading
         ? `<div class="col-span-2 py-6 flex justify-center"><div class="loader"></div></div>`
-        : (state.vn.countries || []).slice(0, 80).map(c => `<button data-vn-country="${c.id}" class="glass rounded-xl p-2 text-start"><div class="text-xs font-bold truncate">${esc(c.flag || '🌍')} ${esc(c.name || c.name_ar || c.name_en)}</div><div class="text-[11px] text-vxmuted">₽ ${rub(c.minSellPrice || 0)} • ${c.availableCount || 0}</div></button>`).join('');
+        : (state.vn.countries || []).slice(0, 80).map(c => `<button data-vn-country="${c.id}" class="glass rounded-xl p-2 text-start"><div class="text-xs font-bold truncate">${esc(c.flag || '🌍')} ${esc(isAr ? (c.name_ar || c.name || c.name_en) : (c.name_en || c.name || c.name_ar))}</div><div class="text-[11px] text-vxmuted">$${Number(c.minSellPriceUsd || 0).toFixed(2)} • ${c.availableCount || 0}</div></button>`).join('');
       const selected = state.vn.selectedCountry;
-      const options = selected ? (selected.options || []).map(op => `<button data-vn-buy="${selected.id}" data-vn-provider="${op.providerKey}" data-vn-price="${op.sellPrice}" class="glass rounded-xl p-2 text-start"><div class="text-xs font-bold">${op.providerKey === 'server1' ? 'Server 1' : 'Server 2'}</div><div class="text-[11px] text-vxmuted">₽ ${rub(op.sellPrice)} • ${op.availableCount || 0}</div></button>`).join('') : '';
-      const order = state.vn.order ? `<div class="glass rounded-xl p-3 space-y-1"><div class="font-bold">📦 ${esc(state.vn.order.app)}</div><div class="text-sm">${esc(state.vn.order.flag)} ${esc(state.vn.order.country_name)}</div><div class="text-sm">☎️ <code>${esc(state.vn.order.number)}</code></div><div class="text-sm">💰 ₽ ${rub(state.vn.order.price_rub)}</div><button data-action="vn-check-code" class="w-full mt-2 rounded-xl bg-blue-600 text-white font-extrabold py-2.5">${t.reqCode}</button><div id="vnCode" class="text-sm mt-1 text-vxmuted"></div></div>` : '';
-      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">📱 ${t.digital_numbers}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.chooseApp}</div><div class="flex flex-wrap gap-1.5">${appBtns}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.chooseCountry}</div><div class="grid grid-cols-2 gap-2 max-h-72 overflow-auto">${countryBtns}</div></div>${selected ? `<div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.choosePrice}</div><div class="grid grid-cols-2 gap-2">${options}</div></div>` : ''}${order}</section>`;
+      const options = selected ? (selected.options || []).map(op => `<button data-vn-buy="${selected.id}" data-vn-provider="${op.providerKey}" data-vn-price="${op.sellPrice}" class="glass rounded-xl p-3 text-start w-full flex items-center justify-between"><span class="text-xs font-bold">🖥️ ${op.providerKey === 'server1' ? (isAr ? 'سيرفر 1' : 'Server 1') : (isAr ? 'سيرفر 2' : 'Server 2')}</span><span class="text-[11px] text-blue-300 font-bold">$${Number(op.sellPriceUsd || 0).toFixed(2)} • ${op.availableCount || 0}</span></button>`).join('') : '';
+      const order = state.vn.order ? `<div class="glass rounded-xl p-3 space-y-1"><div class="font-bold">📦 ${esc(state.vn.order.app)}</div><div class="text-sm">${esc(state.vn.order.flag)} ${esc(state.vn.order.country_name)}</div><div class="text-sm">☎️ <code>${esc(state.vn.order.number)}</code></div><div class="text-sm">💰 $${Number(state.vn.order.price_usd || 0).toFixed(2)} USD</div><button data-action="vn-check-code" class="w-full mt-2 rounded-xl bg-blue-600 text-white font-extrabold py-2.5">${t.reqCode}</button><div id="vnCode" class="text-sm mt-1 text-vxmuted"></div></div>` : '';
+      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">📱 ${t.digital_numbers}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.chooseApp}</div><div class="flex flex-wrap gap-1.5">${appBtns}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.chooseCountry}</div><div class="grid grid-cols-2 gap-2 max-h-72 overflow-auto">${countryBtns}</div></div>${selected ? `<div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.choosePrice}</div><div class="grid grid-cols-1 gap-2">${options}</div></div>` : ''}${order}</section>`;
     }
 
     function socialBoost() {
@@ -590,19 +602,21 @@
         { key: 's1', name: isAr ? 'سيرفر 1' : 'Server 1', count: 0 },
         { key: 's2', name: isAr ? 'سيرفر 2' : 'Server 2', count: 0 }
       ];
-      const srvBtns = srvList.map(sv => `<button data-smm-server="${esc(sv.key)}" class="flex-1 px-3 py-2 rounded-xl border text-xs font-extrabold ${state.smm.server === sv.key ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">🖥️ ${esc(sv.name)}${sv.count ? ' (' + sv.count + ')' : ''}</button>`).join('');
+      const srvBtns = srvList.map(sv => `<button data-smm-server="${esc(sv.key)}" class="w-full px-3 py-2.5 rounded-xl border text-xs font-extrabold text-start flex items-center justify-between ${state.smm.server === sv.key ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}"><span>🖥️ ${esc(sv.name)}${sv.count ? ' (' + sv.count + ')' : ''}</span><span>${state.smm.server === sv.key ? '✓' : ''}</span></button>`).join('');
       const pBtns = (state.smm.platforms || []).map(p => `<button data-smm-platform="${esc(p.key)}" class="px-3 py-2 rounded-xl border text-xs font-bold ${state.smm.platform === p.key ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${esc(p.icon || '🚀')} ${esc(p.name)}${p.count ? ' (' + p.count + ')' : ''}</button>`).join('');
       const cBtns = (state.smm.categories || []).map(c => `<button data-smm-category="${esc(c.key)}" class="px-3 py-2 rounded-xl border text-xs font-bold ${state.smm.category === c.key ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${esc(c.name)}</button>`).join('');
+      const rubRateSmm = Math.max(1, Number(BOOT.rubPerUsd || 85));
       const sBtns = state.smm.loading
         ? `<div class="py-4 flex justify-center"><div class="loader"></div></div>`
         : (state.smm.services || []).map(s => {
-            const per1k = Number(s.pricePer1000Rub || (Number(s.pricePerUnitRub || 0) * 1000));
+            const per1kUsd = Number(s.sellUsdPer1000 || (Number(s.pricePer1000Rub || (Number(s.pricePerUnitRub || 0) * 1000)) / rubRateSmm));
             const activeCls = state.smm.service && String(state.smm.service.id) === String(s.id) ? 'border-blue-400 bg-blue-600/20' : '';
             const eta = s.estimatedTime || (isAr ? 'غير محدد حالياً' : 'Not specified currently');
-            return `<button data-smm-service="${esc(s.id)}" class="glass rounded-xl p-2.5 text-start w-full border border-vxline ${activeCls}"><div class="text-xs font-bold flex items-center justify-between gap-2"><span>${s.isManual ? '🛠️ ' : ''}${esc(s.name)}</span><span class="text-blue-300 shrink-0">#${esc(s.id)}</span></div><div class="text-[11px] text-vxmuted mt-0.5">${rub(per1k)} ₽ / 1000 • Min ${s.min} • Max ${s.max}${s.refill ? ' • ♻️' : ''}</div><div class="text-[11px] text-vxmuted mt-0.5">⏱ ${esc(eta)}</div></button>`;
+            return `<button data-smm-service="${esc(s.id)}" class="glass rounded-xl p-2.5 text-start w-full border border-vxline ${activeCls}"><div class="text-xs font-bold flex items-center justify-between gap-2"><span>${s.isManual ? '🛠️ ' : ''}${esc(s.name)}</span><span class="text-blue-300 shrink-0">#${esc(s.id)}</span></div><div class="text-[11px] text-vxmuted mt-0.5">$${per1kUsd.toFixed(3)} / 1000 • Min ${s.min} • Max ${s.max}${s.refill ? ' • ♻️' : ''}</div><div class="text-[11px] text-vxmuted mt-0.5">⏱ ${esc(eta)}</div></button>`;
           }).join('');
       const service = state.smm.service;
-      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🚀 ${t.social_boost}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${isAr ? 'اختر السيرفر' : 'Select Server'}</div><div class="flex gap-2">${srvBtns}</div></div><div class="glass rounded-2xl p-3 flex gap-2"><input id="smmSearch" value="${esc(state.smm.query || '')}" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-xs" placeholder="${isAr ? 'ابحث باسم الخدمة أو رقم ID...' : 'Search service or ID...'}"><button data-action="smm-search-btn" class="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold shrink-0">🔍</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialPlatform}</div><div class="flex flex-wrap gap-1.5">${pBtns || `<div class="text-xs text-vxmuted">${isAr ? 'لا توجد خدمات متاحة في هذا السيرفر حالياً' : 'No services available on this server'}</div>`}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialCategory}</div><div class="flex flex-wrap gap-1.5">${cBtns || `<div class="text-xs text-vxmuted">-</div>`}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialService}</div><div class="space-y-1.5 max-h-72 overflow-auto">${sBtns || `<div class="text-xs text-vxmuted">-</div>`}</div></div>${service ? `<div class="glass rounded-2xl p-3 space-y-2"><div class="text-xs font-bold text-blue-300">${esc(service.name)} (${rub(service.pricePer1000Rub || (service.pricePerUnitRub * 1000))} ₽ / 1000)</div><div class="text-[11px] text-vxmuted">🖥️ ${esc(service.serverLabel || (state.smm.server === 's1' ? (isAr ? 'سيرفر 1' : 'Server 1') : (isAr ? 'سيرفر 2' : 'Server 2')))} • ⏱ ${isAr ? 'الوقت المقدر لإتمام الخدمة: ' : 'Estimated time: '}${esc(service.estimatedTime || (isAr ? 'غير محدد حالياً' : 'Not specified currently'))}</div><input id="smmLink" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.accountLink}"><input id="smmQty" inputmode="numeric" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.quantity} (${service.min}-${service.max})"><button data-action="smm-order" class="btn-active w-full rounded-xl bg-blue-600 text-white font-extrabold py-2.5">${t.placeOrder}</button></div>` : ''}</section>`;
+      const selectedPer1kUsd = service ? Number(service.sellUsdPer1000 || (Number(service.pricePer1000Rub || (Number(service.pricePerUnitRub || 0) * 1000)) / rubRateSmm)) : 0;
+      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🚀 ${t.social_boost}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${isAr ? 'اختر السيرفر' : 'Select Server'}</div><div class="grid grid-cols-1 gap-2">${srvBtns}</div></div><div class="glass rounded-2xl p-3 flex gap-2"><input id="smmSearch" value="${esc(state.smm.query || '')}" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-xs" placeholder="${isAr ? 'ابحث باسم الخدمة أو رقم ID...' : 'Search service or ID...'}"><button data-action="smm-search-btn" class="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold shrink-0">🔍</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialPlatform}</div><div class="flex flex-wrap gap-1.5">${pBtns || `<div class="text-xs text-vxmuted">${isAr ? 'لا توجد خدمات متاحة في هذا السيرفر حالياً' : 'No services available on this server'}</div>`}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialCategory}</div><div class="flex flex-wrap gap-1.5">${cBtns || `<div class="text-xs text-vxmuted">-</div>`}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialService}</div><div class="space-y-1.5 max-h-72 overflow-auto">${sBtns || `<div class="text-xs text-vxmuted">-</div>`}</div></div>${service ? `<div class="glass rounded-2xl p-3 space-y-2"><div class="text-xs font-bold text-blue-300">${esc(service.name)} ($${selectedPer1kUsd.toFixed(3)} / 1000)</div><div class="text-[11px] text-vxmuted">🖥️ ${esc(service.serverLabel || (state.smm.server === 's1' ? (isAr ? 'سيرفر 1' : 'Server 1') : (isAr ? 'سيرفر 2' : 'Server 2')))} • ⏱ ${isAr ? 'الوقت المقدر لإتمام الخدمة: ' : 'Estimated time: '}${esc(service.estimatedTime || (isAr ? 'غير محدد حالياً' : 'Not specified currently'))}</div><input id="smmLink" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.accountLink}"><input id="smmQty" inputmode="numeric" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.quantity} (${service.min}-${service.max})"><button data-action="smm-order" class="btn-active w-full rounded-xl bg-blue-600 text-white font-extrabold py-2.5">${t.placeOrder}</button></div>` : ''}</section>`;
     }
 
     function gameTopup() {
@@ -610,7 +624,7 @@
       const gameBtns = (state.game.games || []).map(g => `<button data-game-game="${esc(g.key)}" class="px-3 py-2 rounded-xl border text-xs font-bold ${state.game.game === g.key ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${esc(g.emoji || '🎮')} ${esc(g.name)}</button>`).join('');
       const pkgBtns = state.game.loading
         ? `<div class="py-4 flex justify-center"><div class="loader"></div></div>`
-        : (state.game.packages || []).map(p => `<button data-game-package="${p.index}" class="glass rounded-xl p-2.5 text-start w-full"><div class="text-xs font-bold">${esc(p.label)}</div><div class="text-[11px] text-vxmuted">₽ ${rub(p.priceRub)}</div></button>`).join('');
+        : (state.game.packages || []).map(p => `<button data-game-package="${p.index}" class="glass rounded-xl p-2.5 text-start w-full"><div class="text-xs font-bold">${esc(p.label)}</div><div class="text-[11px] text-blue-300 font-bold">$${Number(p.priceUsd || 0).toFixed(2)} USD</div></button>`).join('');
       const custom = state.game.custom ? `<div class="glass rounded-xl p-2.5 mt-2 space-y-2"><div class="text-xs text-vxmuted">${t.customAmount} (${state.game.custom.min}-${state.game.custom.max})</div><input id="gameCustomQty" inputmode="numeric" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.quantity}"><button data-action="game-custom-order" class="btn-active w-full rounded-xl bg-amber-500 text-black font-extrabold py-2.5">${t.placeOrder}</button></div>` : '';
       return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🎮 ${t.game_topup}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.gameCategory}</div><div class="flex flex-wrap gap-1.5">${catBtns}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.gameSelect}</div><div class="flex flex-wrap gap-1.5">${gameBtns}</div></div><div class="glass rounded-2xl p-3"><input id="gamePlayerId" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.playerId}"><div class="text-xs text-vxmuted mt-2 mb-2">${t.packageSelect}</div><div class="space-y-1.5">${pkgBtns || `<div class="text-xs text-vxmuted">-</div>`}</div>${custom}</div></section>`;
     }
@@ -799,7 +813,7 @@
     }
 
     function render() {
-      const hideTop = ["ready", "virtual_numbers", "payments", "social_boost", "game_topup", "transfer", "convert"];
+      const hideTop = ["ready", "virtual_numbers", "payments", "social_boost", "game_topup", "transfer"];
       let html = hideTop.includes(state.view) ? "" : topBar();
       if (state.view === "dashboard") html += dashboard();
       else if (state.view === "ready") html += readyView();
@@ -808,7 +822,6 @@
       else if (state.view === "referral") html += referral();
       else if (state.view === "settings") html += settings();
       else if (state.view === "transfer") html += transfer();
-      else if (state.view === "convert") html += convert();
       else if (state.view === "virtual_numbers") html += virtualNumbers();
       else if (state.view === "social_boost") html += socialBoost();
       else if (state.view === "game_topup") html += gameTopup();
@@ -865,17 +878,6 @@
       if (!d?.ok) { toast(d?.message || (isAr ? 'فشل التحويل' : 'Transfer failed'), false); return; }
       await Promise.all([refreshProfile(), loadOps()]);
       toast(isAr ? '✅ تم التحويل بنجاح' : 'Transfer success', true);
-      render();
-    }
-
-    async function submitConvert(from, to) {
-      const amount = Number(normDigits(document.getElementById(from === 'RUB' ? 'cvAmountRub' : 'cvAmountUsd')?.value || 0));
-      if (!amount || amount <= 0) { toast(isAr ? 'قيمة غير صحيحة' : 'Invalid amount', false); return; }
-      const r = await fetch('/webapp/convert', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: uid(), from, to, amount }) });
-      const d = await r.json();
-      if (!d?.ok) { toast(d?.message || (isAr ? 'فشل التحويل' : 'Conversion failed'), false); return; }
-      await Promise.all([refreshProfile(), loadOps()]);
-      toast(isAr ? '✅ تم تحويل العملة بنجاح' : 'Conversion success', true);
       render();
     }
 
@@ -948,11 +950,8 @@
       document.querySelectorAll('[data-top]').forEach(b => b.onclick = () => { state.view = b.dataset.top; render(); });
       document.querySelectorAll('[data-action="go-dashboard"]').forEach(b => b.onclick = () => { state.view = 'dashboard'; render(); });
       const ot = document.querySelector('[data-action="open-transfer"]'); if (ot) ot.onclick = () => { state.view = 'transfer'; render(); };
-      const oc = document.querySelector('[data-action="open-convert"]'); if (oc) oc.onclick = () => { state.view = 'convert'; render(); };
-      const tr = document.querySelector('[data-action="submit-transfer-rub"]'); if (tr) tr.onclick = () => submitTransfer('RUB');
+      const oh = document.querySelector('[data-action="open-hub"]'); if (oh) oh.onclick = () => { window.location.href = `/webapp/services?lang=${isAr ? 'ar' : 'en'}`; };
       const tu = document.querySelector('[data-action="submit-transfer-usd"]'); if (tu) tu.onclick = () => submitTransfer('USD');
-      const cr = document.querySelector('[data-action="convert-rub-usd"]'); if (cr) cr.onclick = () => submitConvert('RUB', 'USD');
-      const cu = document.querySelector('[data-action="convert-usd-rub"]'); if (cu) cu.onclick = () => submitConvert('USD', 'RUB');
       document.querySelectorAll('[data-vn-app]').forEach(b => b.onclick = async () => { state.vn.app = b.dataset.vnApp; await loadVnCountries(state.vn.app); });
       document.querySelectorAll('[data-vn-country]').forEach(b => b.onclick = () => { state.vn.selectedCountry = (state.vn.countries || []).find(x => String(x.id) === String(b.dataset.vnCountry)) || null; render(); });
       document.querySelectorAll('[data-vn-buy]').forEach(b => b.onclick = () => buyVirtual(state.vn.app, b.dataset.vnBuy, b.dataset.vnProvider, Number(b.dataset.vnPrice || 0)));

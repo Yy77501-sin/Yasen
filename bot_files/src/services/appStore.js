@@ -464,10 +464,8 @@ class AppStore {
       balance: Number(user.balance || 0),
       usdBalance: Number(user.usdBalance || 0),
       totalDeposits: Number(user.totalDeposits || 0),
-      currency: "RUB",
-      displayCurrency: ["USD", "SAR", "YER", "EGP", "RUB"].includes(String(user.displayCurrency || "").toUpperCase())
-        ? String(user.displayCurrency).toUpperCase()
-        : "USD",
+      currency: "USD",
+      displayCurrency: "USD",
       level: user.level || "Newbie",
       language: user.language || "ar",
       languageSelected: user.languageSelected !== undefined ? Boolean(user.languageSelected) : Boolean(user.isVerified),
@@ -503,11 +501,8 @@ class AppStore {
     };
   }
 
-  setUserDisplayCurrency(userId, currencyCode) {
-    const allowed = ["USD", "SAR", "YER", "EGP", "RUB"];
-    const nextCode = String(currencyCode || "USD").trim().toUpperCase();
-    const safeCode = allowed.includes(nextCode) ? nextCode : "USD";
-    return this.updateUser(userId, { displayCurrency: safeCode });
+  setUserDisplayCurrency(userId, _currencyCode) {
+    return this.updateUser(userId, { displayCurrency: "USD" });
   }
 
   getUsers() {
@@ -745,6 +740,21 @@ class AppStore {
     user.lastSeenAt = new Date().toISOString();
     this.persistAll();
     return user;
+  }
+
+  spendUsdEquivalent(userId, amountUsd, rubPerUsd = 85) {
+    const user = this.findUserById(userId);
+    if (!user) return false;
+    const rate = Math.max(1, Number(rubPerUsd || 85));
+    const amt = Number(amountUsd || 0);
+    if (!Number.isFinite(amt) || amt <= 0) return false;
+    const totalUsd = Number(user.usdBalance || 0) + Number(user.balance || 0) / rate;
+    if (totalUsd + 0.0001 < amt) return false;
+    const fromUsd = Math.min(Number(user.usdBalance || 0), amt);
+    const fromRub = Number(((amt - fromUsd) * rate).toFixed(2));
+    if (fromUsd > 0) this.deductUsdBalance(userId, fromUsd);
+    if (fromRub > 0) this.deductBalance(userId, fromRub);
+    return true;
   }
 
   incrementTransactions(userId) {

@@ -1,7 +1,7 @@
 const crypto = require("crypto");
 const { safeTelegramCall } = require("./telegramSafe");
 const { getUserLang } = require("../locales");
-const { escapeHtml, getDisplayName, RUB_PER_USD, getUserDisplayCurrency, formatUsdInCurrency } = require("../utils/formatters");
+const { escapeHtml, getDisplayName, RUB_PER_USD, getUserDisplayCurrency, formatUsdInCurrency, getUserUsdBalance } = require("../utils/formatters");
 const { getUserState, setUserState, clearUserState } = require("./stateStore");
 const {
   TEMP_EMAIL_ITEM_INDEX_TO_GROUP,
@@ -295,9 +295,14 @@ async function confirmAccountPurchase(bot, query, appStore, lang, user, sku, acc
   const freshUser = appStore.findUserById(user.userId) || user;
   const priceUsd = Number(option.price || 0);
   const chargeRub = Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
-  if (!Number.isFinite(chargeRub) || chargeRub <= 0 || Number(freshUser.balance || 0) < chargeRub) {
+  if (!Number.isFinite(priceUsd) || priceUsd <= 0 || getUserUsdBalance(freshUser) + 0.0001 < priceUsd) {
     await safeTelegramCall("temporaryEmails.confirm.insufficient", () =>
-      bot.answerCallbackQuery(query.id, { text: lang === "ar" ? `رصيدك غير كافٍ. المطلوب: ${formatUsdInCurrency(priceUsd, getUserDisplayCurrency(freshUser))}` : `Insufficient balance. Required: $${priceUsd.toFixed(2)}`, show_alert: true })
+      bot.answerCallbackQuery(query.id, {
+        text: lang === "ar"
+          ? `رصيدك غير كافٍ. المطلوب: ${formatUsdInCurrency(priceUsd, getUserDisplayCurrency(freshUser))}`
+          : `Insufficient balance. Required: $${priceUsd.toFixed(2)} USD`,
+        show_alert: true,
+      })
     );
     return true;
   }
@@ -310,7 +315,7 @@ async function confirmAccountPurchase(bot, query, appStore, lang, user, sku, acc
     return openOptionList(bot, query, appStore, lang, sku, 0);
   }
 
-  appStore.deductBalance(freshUser.userId, chargeRub);
+  appStore.spendUsdEquivalent(freshUser.userId, priceUsd, Math.max(1, RUB_PER_USD));
   appStore.incrementTransactions(freshUser.userId);
   appStore.addTransaction({
     type: "temporary_email_purchase",
@@ -353,9 +358,14 @@ async function confirmCustomEmailCreate(bot, query, appStore, lang) {
 
   const priceUsd = Number(option.price || 0);
   const chargeRub = Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
-  if (!Number.isFinite(chargeRub) || chargeRub <= 0 || Number(user.balance || 0) < chargeRub) {
+  if (!Number.isFinite(priceUsd) || priceUsd <= 0 || getUserUsdBalance(user) + 0.0001 < priceUsd) {
     await safeTelegramCall("temporaryEmails.custom.insufficient", () =>
-      bot.answerCallbackQuery(query.id, { text: lang === "ar" ? `رصيدك غير كافٍ. المطلوب: ${formatUsdInCurrency(priceUsd, getUserDisplayCurrency(user))}` : `Insufficient balance. Required: $${priceUsd.toFixed(2)}`, show_alert: true })
+      bot.answerCallbackQuery(query.id, {
+        text: lang === "ar"
+          ? `رصيدك غير كافٍ. المطلوب: ${formatUsdInCurrency(priceUsd, getUserDisplayCurrency(user))}`
+          : `Insufficient balance. Required: $${priceUsd.toFixed(2)} USD`,
+        show_alert: true,
+      })
     );
     return true;
   }
@@ -364,7 +374,7 @@ async function confirmCustomEmailCreate(bot, query, appStore, lang) {
   const email = `${localName}@vaultx.net`;
   const password = randomPassword(12);
 
-  appStore.deductBalance(user.userId, chargeRub);
+  appStore.spendUsdEquivalent(user.userId, priceUsd, Math.max(1, RUB_PER_USD));
   appStore.incrementTransactions(user.userId);
   appStore.addTransaction({
     type: "temporary_email_custom_create",

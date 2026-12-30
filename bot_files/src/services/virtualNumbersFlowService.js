@@ -8,6 +8,7 @@ const { getUserState, setUserState, clearUserState } = require("./stateStore");
 const { getGrizzlyCountryMeta, getGrizzlyServiceCode, grizzlyServices } = require("../constants/grizzly");
 const { getSmsProvider } = require("../constants/smsProviders");
 const { getServicePrices, extractPrice, requestNumber, getSmsStatus, cancelNumber } = require("./grizzlyService");
+const { formatRubInCurrency, RUB_PER_USD } = require("../utils/formatters");
 const fs = require("fs");
 const path = require("path");
 
@@ -96,10 +97,10 @@ const APP_ALIASES = {
 };
 
 const SERVER_LIST = [
-  { key: "server1", labelAr: "السيرفر (1)", labelEn: "Server (1)", providerKey: "server1", rowSize: 2 },
-  { key: "server2", labelAr: "السيرفر (2)", labelEn: "Server (2)", providerKey: "server2", rowSize: 2 },
-  { key: "server3", labelAr: "السيرفر (3)", labelEn: "Server (3)", providerKey: null, rowSize: 2 },
-  { key: "server4", labelAr: "السيرفر (4)", labelEn: "Server (4)", providerKey: null, rowSize: 2 },
+  { key: "server1", labelAr: "السيرفر (1)", labelEn: "Server (1)", providerKey: "server1", rowSize: 1 },
+  { key: "server2", labelAr: "السيرفر (2)", labelEn: "Server (2)", providerKey: "server2", rowSize: 1 },
+  { key: "server3", labelAr: "السيرفر (3)", labelEn: "Server (3)", providerKey: null, rowSize: 1 },
+  { key: "server4", labelAr: "السيرفر (4)", labelEn: "Server (4)", providerKey: null, rowSize: 1 },
 ];
 
 let countryLookup = null;
@@ -133,7 +134,7 @@ function getText(lang) {
         created: "إنشاء",
         expires: "انتهاء",
         waiting: "⏳ لم يصل الكود بعد، حاول بعد ثوانٍ",
-        cancelled: "✅ تم إلغاء الطلب واسترجاع {price}₽",
+        cancelled: "✅ تم إلغاء الطلب واسترجاع {price}",
         buyFailed: "لا يوجد أرقام حاليًا",
         insufficient: "رصيدك غير كافٍ",
         noPrice: "لا يوجد سعر متاح حاليًا",
@@ -172,7 +173,7 @@ function getText(lang) {
         created: "Created",
         expires: "Expires",
         waiting: "⏳ Code has not arrived yet, try again in a few seconds",
-        cancelled: "✅ Order canceled and {price}₽ refunded",
+        cancelled: "✅ Order canceled and {price} refunded",
         buyFailed: "No numbers available now",
         insufficient: "Insufficient balance",
         noPrice: "No price available now",
@@ -883,9 +884,10 @@ function buildPriceKeyboard(lang, appKey, countryId, page, rows, backCallback) {
 
   rows.forEach((row, index) => {
     const safePrice = formatPrice(row.price);
+    const usdLabel = formatRubInCurrency(row.price, "USD", RUB_PER_USD);
     const callback = `vnm:buy:${row.serverKey}:${appKey}:${countryId}:${safePrice}`;
     lines.push([
-      { text: `₽ ${safePrice}`, callback_data: callback },
+      { text: `${usdLabel}`, callback_data: callback },
       { text: `${index + 1}. ${row.label}`, callback_data: callback },
     ]);
   });
@@ -943,11 +945,11 @@ async function getCountryPriceRows(lang, appKey, countryId) {
 
   // Safe fallback if still empty: provide standard dynamic price with 30% margin
   if (!rows.length) {
-    const fallbackPrice = 25; // standard base price with 30% markup included
+    const fallbackPrice = 25;
     rows.push({
       serverKey: "server2",
       price: fallbackPrice,
-      label: `${getCountryLabel(lang, normalizedCountry).flag} ${getCountryLabel(lang, normalizedCountry).name} • متاح`,
+      label: `${getCountryLabel(lang, normalizedCountry).flag} ${getCountryLabel(lang, normalizedCountry).name} • ${lang === "ar" ? "متاح" : "Available"}`,
     });
   }
 
@@ -963,8 +965,9 @@ function buildSearchResultKeyboard(lang, appKey, countryId, rows) {
     ],
     ...rows.map((row, index) => {
       const callback = `vnm:buy:${row.serverKey}:${appKey}:${countryId}:${formatPrice(row.price)}`;
+      const usdLabel = formatRubInCurrency(row.price, "USD", RUB_PER_USD);
       return [
-        { text: `₽ ${formatPrice(row.price)}`, callback_data: callback },
+        { text: `${usdLabel}`, callback_data: callback },
         { text: `${index + 1}. ${row.label}`, callback_data: callback },
       ];
     }),
@@ -977,8 +980,9 @@ function buildOfferKeyboard(lang, appKey, offers, page, totalPages) {
   const rows = chunk(offers, 2).map((part) =>
     part.map((item) => {
       const country = getCountryLabel(lang, item.countryId);
+      const usdLabel = formatRubInCurrency(item.sellPrice, "USD", RUB_PER_USD);
       return {
-        text: `₽${item.sellPrice} : ${country.flag} ${country.name}`,
+        text: `${usdLabel} : ${country.flag} ${country.name}`,
         callback_data: `vnm:ofbuy:${appKey}:${item.countryId}`,
       };
     })
@@ -995,6 +999,7 @@ function buildOfferKeyboard(lang, appKey, offers, page, totalPages) {
 
 function buildReceipt(lang, input) {
   const tx = getText(lang);
+  const usdLabel = formatRubInCurrency(input.price, "USD", RUB_PER_USD);
   return [
     `➖ ${t(lang, "virtualNumbers_receipt_activation")} : ${input.activationId} 🛎`,
     `➖ ${t(lang, "virtualNumbers_receipt_country")} : ${input.country}`,
@@ -1002,12 +1007,14 @@ function buildReceipt(lang, input) {
     `➖ ${t(lang, "virtualNumbers_receipt_code")} : ${tx.pendingCode}`,
     `➖ ${t(lang, "virtualNumbers_receipt_status")} : ${tx.status}`,
     `➖ ${t(lang, "virtualNumbers_receipt_app")} : ${input.appLabel}`,
-    `➖ ${t(lang, "virtualNumbers_receipt_price")} : ₽ ${formatPrice(input.price)}`,
+    `➖ ${t(lang, "virtualNumbers_receipt_price")} : ${usdLabel} USD`,
     "",
     `➖ ${tx.created} : ${input.createdAt}`,
     `➖ ${tx.expires} : ${input.expiresAt}`,
     "",
-    "🗒انتظر، قد يستغرق وصول الكود بضع ثوان",
+    lang === "ar"
+      ? "🗒 انتظر، قد يستغرق وصول الكود بضع ثوانٍ"
+      : "🗒 Please wait, code delivery may take a few seconds.",
   ].join("\n");
 }
 
@@ -1029,6 +1036,7 @@ async function sendActivationToChannel(bot, lang, payload) {
   const botUsername = String(process.env.BOT_USERNAME || "vaultx0bot").replace(/^@/, "");
   const startPayload = `vn_buy_${payload.providerKey}_${payload.appKey}_${payload.countryId}`;
   const buyUrl = `https://t.me/${botUsername}?start=${startPayload}`;
+  const usdLabel = formatRubInCurrency(payload.price, "USD", RUB_PER_USD);
   const text = [
     `<b>Number-SMS sales | ${lang === "ar" ? "التفعيلات الناجحة" : "Successful Activations"}</b>`,
     `- ${t(lang, "virtualNumbers_receipt_activation")}: <code>${payload.activationId}</code>`,
@@ -1036,7 +1044,7 @@ async function sendActivationToChannel(bot, lang, payload) {
     `- ${t(lang, "virtualNumbers_receipt_number")}: <code>${payload.number}</code>`,
     `- ${t(lang, "virtualNumbers_receipt_app")}: ${appLabel}`,
     `- ${t(lang, "virtualNumbers_receipt_provider")}: ${getSmsProvider(payload.providerKey).name}`,
-    `- ${t(lang, "virtualNumbers_receipt_price")}: ₽ ${formatPrice(payload.price)}`,
+    `- ${t(lang, "virtualNumbers_receipt_price")}: ${usdLabel} USD`,
     `- ${t(lang, "virtualNumbers_sms_received_code")}: <code>${payload.code || "-"}</code>`,
     `- ${t(lang, "virtualNumbers_sms_received_password")}: <code>${payload.password || "-"}</code>`,
   ].join("\n");
@@ -1267,12 +1275,13 @@ async function handleBuy(bot, query, appStore, serverKey, appKey, countryId, pri
           status: "refunded",
         });
       }
+      const refundUsdLabel = formatRubInCurrency(refundAmount, "USD", RUB_PER_USD);
       await safeTelegramCall("virtualNumbersFlow.autoRefund", () =>
         bot.sendMessage(
           chatId,
           lang === "ar"
-            ? `⏱️ انتهت مهلة انتظار الكود (20 دقيقة) للطلب <code>${activationId}</code> وتم استرجاع <b>${formatPrice(refundAmount)}₽</b> إلى رصيدك تلقائياً.`
-            : `⏱️ Wait timeout (20 min) expired for order <code>${activationId}</code>. <b>${formatPrice(refundAmount)}₽</b> refunded automatically.`,
+            ? `⏱️ انتهت مهلة انتظار الكود (20 دقيقة) للطلب <code>${activationId}</code> وتم استرجاع <b>${refundUsdLabel} USD</b> إلى رصيدك تلقائياً.`
+            : `⏱️ Wait timeout (20 min) expired for order <code>${activationId}</code>. <b>${refundUsdLabel} USD</b> refunded automatically.`,
           { parse_mode: "HTML" }
         )
       );
@@ -1372,11 +1381,15 @@ async function handleCancel(bot, query, appStore, providerKey, activationId, pri
     : null;
   if (!refund) {
     await safeTelegramCall("virtualNumbersFlow.handleCancel.denied", () =>
-      bot.sendMessage(query.message.chat.id, REFUND_DENIED_AR)
+      bot.sendMessage(
+        query.message.chat.id,
+        lang === "ar" ? REFUND_DENIED_AR : "⛔ Cancellation or refund cannot be processed for this order right now."
+      )
     );
     return false;
   }
   const amount = refund.amount;
+  const amountUsdLabel = formatRubInCurrency(amount, "USD", RUB_PER_USD);
   appStore.addBalance(user.userId, amount);
   appStore.decrementTransactions(user.userId);
   appStore.addTransaction({
@@ -1388,7 +1401,7 @@ async function handleCancel(bot, query, appStore, providerKey, activationId, pri
     status: "refunded",
   });
 
-  const text = getText(lang).cancelled.replace("{price}", formatPrice(amount));
+  const text = getText(lang).cancelled.replace("{price}", `${amountUsdLabel} USD`);
   await safeTelegramCall("virtualNumbersFlow.handleCancel", () =>
     bot.editMessageText(text, {
       chat_id: query.message.chat.id,
@@ -1479,9 +1492,10 @@ async function handleVirtualNumbersTextInput(bot, msg, appStore) {
         ...matchedRows.map((row, index) => {
           const callback = `vnm:searchpick:${appKey}:${row.countryId}:0`;
           const minPrice = row.rows[0]?.price || 0;
+          const usdLabel = formatRubInCurrency(minPrice, "USD", RUB_PER_USD);
           return [
             { text: `${index + 1}. ${row.flag} ${row.name} ${row.dialCode}`.trim(), callback_data: callback },
-            { text: `₽ ${formatPrice(minPrice)}`, callback_data: callback },
+            { text: `${usdLabel}`, callback_data: callback },
           ];
         }),
         [{ text: text.back, callback_data: `vnm:app:${appKey}` }],

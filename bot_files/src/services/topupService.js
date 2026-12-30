@@ -484,8 +484,8 @@ async function sendCryptoAssetPrompt(bot, chatId, options = {}) {
 async function sendCryptoAmountPrompt(bot, chatId, asset, options = {}) {
   const lang = options.lang || "ar";
   const text = lang === "ar"
-    ? `💵 تم اختيار ${asset}\n\nأرسل مبلغ الشحن بالروبل (RUB).`
-    : `💵 ${asset} selected\n\nSend top-up amount in RUB.`;
+    ? `💵 تم اختيار ${asset}\n\nأرسل مبلغ الشحن بالدولار الأمريكي (USD $). مثال: 5`
+    : `💵 ${asset} selected\n\nSend top-up amount in US Dollars (USD $). Example: 5`;
 
   return sendOrEditMessage(
     bot,
@@ -499,11 +499,12 @@ async function sendCryptoAmountPrompt(bot, chatId, asset, options = {}) {
 
 async function sendCryptoInvoiceCheckout(bot, chatId, data, options = {}) {
   const lang = options.lang || "ar";
+  const usdVal = Number(data.amountUsd ?? (Number(data.amountRub || 0) / Math.max(1, RUB_PER_USD))).toFixed(2);
   const text = lang === "ar"
     ? [
       "✅ تم إنشاء فاتورة Crypto Pay",
       "",
-      `💰 المبلغ: ${formatRuble(data.amountRub)} RUB`,
+      `💰 المبلغ: $${usdVal} USD`,
       `🪙 العملة: ${data.asset}`,
       `🔢 المطلوب دفعه: ${data.amountAsset} ${data.asset}`,
       "",
@@ -512,7 +513,7 @@ async function sendCryptoInvoiceCheckout(bot, chatId, data, options = {}) {
     : [
       "✅ Crypto Pay invoice created",
       "",
-      `💰 Amount: ${formatRuble(data.amountRub)} RUB`,
+      `💰 Amount: $${usdVal} USD`,
       `🪙 Asset: ${data.asset}`,
       `🔢 To pay: ${data.amountAsset} ${data.asset}`,
       "",
@@ -904,13 +905,14 @@ async function createCryptoInvoiceForRub(userId, amountRub, asset) {
   };
 }
 
-async function sendStarsCheckout(bot, chatId, amountRub, lang = "ar") {
-  const starsAmount = amountRub * 3;
+async function sendStarsCheckout(bot, chatId, amountUsd, lang = "ar") {
+  const usdVal = Math.max(0.5, Number(Number(amountUsd || 0).toFixed(2)));
+  const starsAmount = Math.max(1, Math.ceil(usdVal * getStarsPerUsd()));
   const text = [
     t(lang, "topup_checkout_title"),
     "",
-    `${t(lang, "topup_checkout_amount")}: ${formatRuble(amountRub)} RUB`,
-    `${t(lang, "topup_checkout_stars")}: ${formatRuble(starsAmount)}`,
+    `${t(lang, "topup_checkout_amount")}: $${usdVal.toFixed(2)} USD`,
+    `${t(lang, "topup_checkout_stars")}: ${starsAmount} ⭐`,
     "",
     t(lang, "topup_checkout_hint"),
   ].join("\n");
@@ -918,7 +920,7 @@ async function sendStarsCheckout(bot, chatId, amountRub, lang = "ar") {
   return safeTelegramCall("sendStarsCheckout", () =>
     bot.sendMessage(chatId, text, {
       parse_mode: "HTML",
-      reply_markup: getStarsPayKeyboard(amountRub, lang),
+      reply_markup: getStarsPayKeyboard(usdVal.toFixed(2), lang),
     })
   );
 }
@@ -946,9 +948,9 @@ function getStarsPerUsd() {
   return Math.max(10, Math.round(Number(process.env.STARS_PER_USD || 50)));
 }
 
-async function createStarsInvoice(bot, chatId, amountRub, lang = "ar") {
+async function createStarsInvoice(bot, chatId, amountUsd, lang = "ar") {
   const starsPerUsd = getStarsPerUsd();
-  const usdVal = Math.max(0.5, Number((Number(amountRub || 0) / Math.max(1, RUB_PER_USD)).toFixed(2)));
+  const usdVal = Math.max(0.5, Number(Number(amountUsd || 0).toFixed(2)));
   const starsAmount = Math.max(1, Math.ceil(usdVal * starsPerUsd));
   return safeTelegramCall("createStarsInvoice", () =>
     bot.sendInvoice(
@@ -1063,6 +1065,7 @@ async function createCryptoInvoiceForUsd(appStore, userId, amountUsd, asset = "U
 
 async function notifyTopupChannel(bot, userId, amountRub, lang = "ar", method = "Telegram Stars") {
   const targetChannel = require("./channelService").getTargetActivationsChannel();
+  const usdVal = (Number(amountRub || 0) / Math.max(1, RUB_PER_USD)).toFixed(2);
   return safeTelegramCall("notifyTopupChannel", () =>
     bot.sendMessage(
       targetChannel,
@@ -1070,7 +1073,7 @@ async function notifyTopupChannel(bot, userId, amountRub, lang = "ar", method = 
         t(lang, "topup_notify_title"),
         "",
         `${t(lang, "topup_notify_user_id")}: <code>${userId}</code>`,
-        `${t(lang, "topup_notify_amount")}: ${formatRuble(amountRub)} RUB`,
+        `${t(lang, "topup_notify_amount")}: $${usdVal} USD`,
         `${t(lang, "topup_notify_method")}: ${method}`,
       ].join("\n"),
       {

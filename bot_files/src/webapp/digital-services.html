@@ -16,12 +16,12 @@
       --surface: #111827;
       --surface-hover: #162033;
       --border: rgba(148, 163, 184, 0.14);
-      --border-strong: rgba(56, 189, 248, 0.34);
+      --border-strong: rgba(56, 189, 248, 0.36);
       --text: #F1F5F9;
       --muted: #94A3B8;
       --subtle: #64748B;
       --accent: #10B981;
-      --accent-soft: rgba(16, 185, 129, 0.14);
+      --accent-soft: rgba(16, 185, 129, 0.15);
       --sapphire: #38BDF8;
       --sapphire-soft: rgba(56, 189, 248, 0.12);
       --danger: #F87171;
@@ -47,7 +47,7 @@
       background-image:
         radial-gradient(60% 35% at 80% 0%, rgba(16, 185, 129, 0.09), transparent 70%),
         radial-gradient(50% 30% at 15% 0%, rgba(56, 189, 248, 0.08), transparent 70%);
-      padding-bottom: calc(82px + var(--safe-bottom));
+      padding-bottom: calc(84px + var(--safe-bottom));
     }
 
     .tabular { font-variant-numeric: tabular-nums; font-family: "Inter", "IBM Plex Sans Arabic", sans-serif; }
@@ -59,10 +59,10 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       height: 58px;
-      padding: 0 16px;
-      background: rgba(7, 11, 20, 0.9);
+      padding: 0 14px;
+      background: rgba(7, 11, 20, 0.92);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
       border-bottom: 1px solid var(--border);
@@ -84,21 +84,42 @@
       place-items: center;
       color: #041116;
       font-weight: 700;
-      font-size: 15px;
+      font-size: 14px;
       flex-shrink: 0;
     }
 
     .brand-text { min-width: 0; }
     .brand-title { font-size: 14px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
-    .brand-sub { font-size: 11px; color: var(--muted); line-height: 1.2; white-space: nowrap; }
+    .brand-sub { font-size: 11px; color: var(--muted); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .lang-btn {
+      min-height: 36px;
+      padding: 0 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .lang-btn:active { transform: scale(0.96); }
 
     .wallet-chip {
       display: flex;
       align-items: center;
-      gap: 8px;
-      min-height: 38px;
-      padding: 6px 12px;
-      border-radius: 12px;
+      gap: 6px;
+      min-height: 36px;
+      padding: 5px 11px;
+      border-radius: 10px;
       background: var(--surface);
       border: 1px solid var(--border);
       flex-shrink: 0;
@@ -110,27 +131,26 @@
     .shell {
       max-width: 1120px;
       margin: 0 auto;
-      padding: 16px 16px 24px;
+      padding: 16px 14px 26px;
     }
 
-    /* Section Header */
     .hero-bar {
       display: flex;
       flex-direction: column;
       gap: 12px;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
     }
 
     .hero-headline h1 {
       margin: 0;
-      font-size: 20px;
+      font-size: 19px;
       font-weight: 700;
       letter-spacing: -0.01em;
     }
 
     .hero-headline p {
       margin: 4px 0 0;
-      font-size: 13px;
+      font-size: 12.5px;
       color: var(--muted);
     }
 
@@ -150,8 +170,8 @@
     .search-box svg {
       position: absolute;
       inset-inline-start: 14px;
-      width: 18px;
-      height: 18px;
+      width: 17px;
+      height: 17px;
       color: var(--subtle);
       pointer-events: none;
     }
@@ -159,7 +179,9 @@
     .search-input {
       width: 100%;
       min-height: 44px;
-      padding: 10px 42px 10px 14px;
+      padding-block: 10px;
+      padding-inline-start: 40px;
+      padding-inline-end: 14px;
       border-radius: 12px;
       border: 1px solid var(--border);
       background: var(--surface);
@@ -187,37 +209,43 @@
     }
     .icon-btn:active { transform: scale(0.96); }
 
-    /* Desktop Category Rail */
     .cat-rail {
       display: none;
-      gap: 6px;
-      margin-bottom: 20px;
+      gap: 4px;
+      margin-bottom: 18px;
       border-bottom: 1px solid var(--border);
       padding-bottom: 2px;
       overflow-x: auto;
+      scrollbar-width: none;
     }
+    .cat-rail::-webkit-scrollbar { display: none; }
 
     .cat-tab {
-      min-height: 44px;
-      padding: 8px 16px;
+      min-height: 42px;
+      padding: 8px 14px;
       border: none;
       border-bottom: 2px solid transparent;
       background: transparent;
       color: var(--muted);
       font: inherit;
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
       transition: color 0.15s ease, border-color 0.15s ease;
     }
-
     .cat-tab.active {
       color: var(--text);
       border-bottom-color: var(--accent);
     }
 
-    /* 6-Service Hero Bento Grid (Home View) */
+    .section-title {
+      margin: 18px 0 10px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
     .services-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -233,13 +261,12 @@
       border-radius: var(--radius);
       overflow: hidden;
       cursor: pointer;
-      text-align: right;
+      text-align: start;
       padding: 0;
       color: inherit;
       font: inherit;
       transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
     }
-
     .service-card:hover { border-color: rgba(148, 163, 184, 0.3); background: var(--surface-hover); }
     .service-card:active { transform: scale(0.98); }
 
@@ -250,17 +277,12 @@
       background: linear-gradient(145deg, #0D1424, #172338);
       overflow: hidden;
     }
-
     .service-media img {
       width: 100%;
       height: 100%;
       object-fit: cover;
       display: block;
-      transition: transform 0.25s ease;
     }
-
-    .service-card:hover .service-media img { transform: scale(1.03); }
-
     .service-media::after {
       content: "";
       position: absolute;
@@ -274,28 +296,24 @@
       display: flex;
       flex-direction: column;
       gap: 4px;
+      width: 100%;
     }
-
     .service-kicker {
       font-size: 11px;
       font-weight: 600;
       color: var(--accent);
-      letter-spacing: 0.01em;
     }
-
     .service-title {
-      font-size: 15px;
+      font-size: 14.5px;
       font-weight: 700;
       color: var(--text);
       line-height: 1.3;
     }
-
     .service-meta {
-      font-size: 12px;
+      font-size: 11.5px;
       color: var(--muted);
       line-height: 1.4;
     }
-
     .service-footer {
       margin-top: 6px;
       display: flex;
@@ -306,49 +324,52 @@
       color: var(--sapphire);
     }
 
-    /* Quick strip for Telegram Ready */
-    .quick-banner {
-      margin-top: 16px;
-      padding: 14px 16px;
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      background: var(--bg-soft);
+    .quick-tiles {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .quick-tile {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .quick-banner-title { font-size: 14px; font-weight: 700; }
-    .quick-banner-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-
-    .btn-secondary {
-      min-height: 44px;
-      padding: 0 16px;
-      border-radius: 12px;
-      border: 1px solid var(--border-strong);
-      background: var(--sapphire-soft);
-      color: #BAE6FD;
+      gap: 11px;
+      padding: 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: inherit;
       font: inherit;
-      font-size: 13px;
-      font-weight: 600;
+      text-align: start;
       cursor: pointer;
-      white-space: nowrap;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .quick-tile:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+    .quick-tile:active { transform: scale(0.98); }
+    .quick-tile-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      font-size: 19px;
       flex-shrink: 0;
     }
+    .quick-tile-title { font-size: 13.5px; font-weight: 700; color: var(--text); }
+    .quick-tile-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
 
-    /* Category Detail View */
     .view-header {
       display: flex;
       align-items: center;
       gap: 12px;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
 
     .back-btn {
-      min-height: 44px;
-      min-width: 44px;
-      padding: 0 14px;
+      min-height: 42px;
+      padding: 0 13px;
       border-radius: 12px;
       border: 1px solid var(--border);
       background: var(--surface);
@@ -360,10 +381,79 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      flex-shrink: 0;
     }
 
-    .view-title-block h2 { margin: 0; font-size: 18px; font-weight: 700; }
+    .view-title-block h2 { margin: 0; font-size: 17px; font-weight: 700; }
     .view-title-block p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+
+    .panel-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 13px;
+      margin-bottom: 12px;
+    }
+    .panel-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+
+    /* Strictly 1 server per row vertically */
+    .server-stack {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    .server-btn {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg-soft);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      text-align: start;
+    }
+    .server-btn.active {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: var(--accent);
+      color: #A7F3D0;
+    }
+
+    .chip-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .chip-btn {
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-soft);
+      color: var(--muted);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: var(--sapphire);
+      color: var(--text);
+    }
 
     .items-grid {
       display: grid;
@@ -377,71 +467,82 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 14px 16px;
+      padding: 13px 14px;
       border-radius: var(--radius-sm);
       background: var(--surface);
       border: 1px solid var(--border);
       color: inherit;
       font: inherit;
-      text-align: right;
+      text-align: start;
       cursor: pointer;
-      min-height: 68px;
+      min-height: 66px;
       transition: border-color 0.15s ease, background 0.15s ease;
     }
-
     .item-card:hover { border-color: rgba(148, 163, 184, 0.3); background: var(--surface-hover); }
     .item-card:active { transform: scale(0.99); }
 
     .item-lead {
-      width: 44px;
-      height: 44px;
-      border-radius: 12px;
+      width: 42px;
+      height: 42px;
+      border-radius: 11px;
       background: var(--bg-soft);
       border: 1px solid var(--border);
       display: grid;
       place-items: center;
-      font-size: 20px;
+      font-size: 19px;
       flex-shrink: 0;
     }
 
     .item-info { flex: 1; min-width: 0; }
-    .item-name { font-size: 14px; font-weight: 700; color: var(--text); }
-    .item-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .item-name { font-size: 13.5px; font-weight: 700; color: var(--text); }
+    .item-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.35; }
 
-    .item-price-col { text-align: left; flex-shrink: 0; }
-    .item-price { font-size: 14px; font-weight: 700; color: var(--accent); }
+    .item-price-col { text-align: end; flex-shrink: 0; }
+    .item-price { font-size: 13.5px; font-weight: 700; color: var(--accent); }
     .item-action { font-size: 11px; color: var(--subtle); margin-top: 2px; }
 
+    .custom-box {
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(56, 189, 248, 0.08));
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: var(--radius);
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .custom-box-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-top: 8px;
+    }
+
     .empty-state {
-      padding: 36px 20px;
+      padding: 32px 18px;
       text-align: center;
       border-radius: var(--radius);
       border: 1px dashed var(--border);
       background: var(--bg-soft);
       color: var(--muted);
-      font-size: 14px;
+      font-size: 13.5px;
     }
 
     .skeleton {
-      height: 180px;
+      height: 150px;
       border-radius: var(--radius);
       background: linear-gradient(90deg, #111827 25%, #182235 50%, #111827 75%);
       background-size: 200% 100%;
       animation: shimmer 1.2s ease infinite;
       border: 1px solid var(--border);
     }
-
     @keyframes shimmer {
       0% { background-position: 200% 0; }
       100% { background-position: -200% 0; }
     }
 
-    /* Bottom Sheet Checkout */
     .backdrop {
       position: fixed;
       inset: 0;
       z-index: 60;
-      background: rgba(2, 6, 15, 0.72);
+      background: rgba(2, 6, 15, 0.76);
       backdrop-filter: blur(4px);
       display: none;
       align-items: flex-end;
@@ -452,12 +553,12 @@
     .sheet {
       width: 100%;
       max-width: 520px;
-      max-height: 88vh;
+      max-height: 90vh;
       overflow-y: auto;
       background: #0E1525;
-      border-top: 1px solid rgba(148, 163, 184, 0.22);
+      border-top: 1px solid rgba(148, 163, 184, 0.24);
       border-radius: 22px 22px 0 0;
-      padding: 10px 18px calc(20px + var(--safe-bottom));
+      padding: 10px 18px calc(22px + var(--safe-bottom));
     }
 
     .drag-handle {
@@ -469,15 +570,15 @@
     }
 
     .sheet-title { font-size: 17px; font-weight: 700; margin: 0 0 4px; }
-    .sheet-sub { font-size: 13px; color: var(--muted); margin: 0 0 16px; }
+    .sheet-sub { font-size: 12.5px; color: var(--muted); margin: 0 0 14px; line-height: 1.45; }
 
-    .field { margin-bottom: 14px; }
-    .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
 
-    .input, .select {
+    .input, .select, .textarea {
       width: 100%;
-      min-height: 46px;
-      padding: 10px 14px;
+      min-height: 44px;
+      padding: 10px 13px;
       border-radius: 12px;
       border: 1px solid var(--border);
       background: var(--bg);
@@ -486,7 +587,8 @@
       font-size: 14px;
       outline: none;
     }
-    .input:focus, .select:focus { border-color: var(--accent); }
+    .textarea { min-height: 94px; resize: vertical; }
+    .input:focus, .select:focus, .textarea:focus { border-color: var(--accent); }
 
     .summary-row {
       display: flex;
@@ -496,35 +598,62 @@
       border-radius: 12px;
       background: var(--bg);
       border: 1px solid var(--border);
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       font-size: 14px;
     }
 
     .btn-primary {
       width: 100%;
-      min-height: 48px;
+      min-height: 46px;
       border: none;
-      border-radius: 14px;
+      border-radius: 13px;
       background: var(--accent);
       color: #03150E;
       font: inherit;
-      font-size: 15px;
+      font-size: 14.5px;
       font-weight: 700;
       cursor: pointer;
-      transition: opacity 0.15s ease;
     }
     .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
 
+    .btn-secondary {
+      min-height: 42px;
+      padding: 0 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      background: var(--sapphire-soft);
+      color: #BAE6FD;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn-danger {
+      width: 100%;
+      min-height: 42px;
+      margin-top: 8px;
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      border-radius: 12px;
+      background: rgba(248, 113, 113, 0.12);
+      color: #FECACA;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
     .btn-ghost {
       width: 100%;
-      min-height: 44px;
+      min-height: 42px;
       margin-top: 8px;
       border: 1px solid var(--border);
       border-radius: 12px;
       background: transparent;
       color: var(--muted);
       font: inherit;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 600;
       cursor: pointer;
     }
@@ -535,12 +664,52 @@
       border-radius: 12px;
       font-size: 13px;
       line-height: 1.5;
+      white-space: pre-line;
       display: none;
     }
     .feedback.ok { display: block; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35); color: #A7F3D0; }
     .feedback.err { display: block; background: rgba(248, 113, 113, 0.12); border: 1px solid rgba(248, 113, 113, 0.35); color: #FECACA; }
 
-    /* Mobile Bottom Tab Bar */
+    .otp-console {
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .otp-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .otp-code-box {
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      text-align: center;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      color: #A7F3D0;
+    }
+    .copy-mini {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
     .bottom-nav {
       position: fixed;
       inset-inline: 0;
@@ -550,7 +719,7 @@
       grid-template-columns: repeat(5, 1fr);
       height: calc(64px + var(--safe-bottom));
       padding-bottom: var(--safe-bottom);
-      background: rgba(7, 11, 20, 0.94);
+      background: rgba(7, 11, 20, 0.95);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
       border-top: 1px solid var(--border);
@@ -571,12 +740,12 @@
       cursor: pointer;
       min-height: 44px;
     }
-
-    .nav-btn svg { width: 20px; height: 20px; }
+    .nav-btn svg { width: 19px; height: 19px; }
     .nav-btn.active { color: var(--accent); }
 
     @media (min-width: 720px) {
-      .services-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+      .services-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+      .quick-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .items-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
       .hero-bar { flex-direction: row; align-items: center; justify-content: space-between; }
       .search-row { width: 340px; }
@@ -598,38 +767,40 @@
       <div class="brand-mark">TS</div>
       <div class="brand-text">
         <div class="brand-title">TopSIM Store</div>
-        <div class="brand-sub">الخدمات الرقمية الفورية</div>
+        <div class="brand-sub" id="brandSub">متجر الخدمات الرقمية الموحد</div>
       </div>
     </div>
-    <div class="wallet-chip">
-      <span class="wallet-label">الرصيد</span>
-      <span class="wallet-val tabular" id="walletBalance">$0.00</span>
+    <div class="top-actions">
+      <button id="langToggleBtn" class="lang-btn" type="button">EN</button>
+      <div class="wallet-chip">
+        <span class="wallet-label" id="walletLabel">الرصيد</span>
+        <span class="wallet-val tabular" id="walletBalance">$0.00</span>
+      </div>
     </div>
   </header>
 
   <main class="shell">
     <div class="hero-bar">
       <div class="hero-headline">
-        <h1>متجر الخدمات الرقمية</h1>
-        <p>الأسعار بالدولار الأمريكي تلقائياً — تنفيذ فوري وحماية كاملة للرصيد</p>
+        <h1 id="heroTitle">جميع الخدمات الرقمية</h1>
+        <p id="heroSub">الأسعار بالدولار الأمريكي ($) فقط — تنفيذ فوري وحماية كاملة</p>
       </div>
       <div class="search-row">
         <div class="search-box">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input id="searchInput" class="search-input" type="search" placeholder="ابحث عن لعبة، تطبيق، باقة..." autocomplete="off" />
+          <input id="searchInput" class="search-input" type="search" placeholder="ابحث عن أي خدمة أو لعبة أو رقم..." autocomplete="off" />
         </div>
-        <button id="refreshBtn" class="icon-btn" type="button" aria-label="تحديث">
+        <button id="refreshBtn" class="icon-btn" type="button" aria-label="Refresh">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
         </button>
       </div>
     </div>
 
-    <nav class="cat-rail" id="catRail" aria-label="أقسام الخدمات"></nav>
-
+    <nav class="cat-rail" id="catRail"></nav>
     <section id="appView" aria-live="polite"></section>
   </main>
 
-  <nav class="bottom-nav" id="bottomNav" aria-label="التنقل السريع"></nav>
+  <nav class="bottom-nav" id="bottomNav"></nav>
 
   <div class="backdrop" id="sheetBackdrop" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <div class="sheet" id="sheetPanel">
@@ -654,23 +825,281 @@
       }
 
       const initData = tg && tg.initData ? tg.initData : "";
-      const CORE_SERVICES = [
-        { key: "stars", title: "نجوم تيليجرام", kicker: "تسليم تلقائي", desc: "شحن فوري للنجوم بالمعرّف", image: "/webapp/assets/svc_stars.jpg", emoji: "⭐" },
-        { key: "premium", title: "اشتراكات بريميوم", kicker: "رسمي 3 / 6 / 12 شهر", desc: "تفعيل مباشر بدون كلمة مرور", image: "/webapp/assets/svc_premium.jpg", emoji: "💎" },
-        { key: "games", title: "شحن الألعاب", kicker: "فوري بالآيدي", desc: "شدات وجواهر وباقات الألعاب", image: "/webapp/assets/svc_games.jpg", emoji: "🎮" },
-        { key: "apps", title: "شحن التطبيقات", kicker: "دردشة وبث مباشر", desc: "تيك توك، بيجو لايف، لايكي والمزيد", image: "/webapp/assets/svc_apps.jpg", emoji: "📱" },
-        { key: "software", title: "اشتراكات البرامج", kicker: "AI وتصميم وإنتاجية", desc: "خطط أصلية بضمان طوال المدة", image: "/webapp/assets/svc_software.jpg", emoji: "💻" },
-        { key: "cards", title: "شراء البطائق", kicker: "فيزا وهدايا رقمية", desc: "بطاقات افتراضية ومتاجر عالمية", image: "/webapp/assets/svc_cards.jpg", emoji: "💳" },
-      ];
+      const qs = new URLSearchParams(window.location.search || "");
+      const qsLang = String(qs.get("lang") || "").trim().toLowerCase();
+      const initialView = String(qs.get("view") || "home").trim();
+      const initialLang = qsLang === "en" || qsLang === "ar"
+        ? qsLang
+        : (String(tg?.initDataUnsafe?.user?.language_code || "").toLowerCase().startsWith("ar") ? "ar" : "ar");
+
+      const I18N = {
+        ar: {
+          pageTitle: "TopSIM — الخدمات الرقمية",
+          brandSub: "متجر الخدمات الرقمية الموحد",
+          walletLabel: "الرصيد",
+          heroTitle: "جميع الخدمات الرقمية",
+          heroSub: "جميع الأسعار بالدولار الأمريكي ($) فقط — تنفيذ فوري وحماية كاملة",
+          searchPlaceholder: "ابحث عن رقم، رشق، نجوم، لعبة، باقة...",
+          langToggle: "EN",
+          home: "الرئيسية",
+          moreServices: "خدمات فورية إضافية",
+          backHome: "→ الرئيسية",
+          fromPrice: "من",
+          optionsCount: "خيارات",
+          open: "فتح ←",
+          orderNow: "اطلب الآن",
+          instant: "فوري",
+          quote: "عرض سعر",
+          free: "مجاني",
+          confirmPay: "تأكيد والدفع من الرصيد",
+          submitRequest: "إرسال الطلب الآن",
+          submitting: "جاري التنفيذ...",
+          done: "تم التنفيذ ✓",
+          retry: "إعادة المحاولة",
+          cancel: "إغلاق",
+          totalDue: "الإجمالي المستحق",
+          selectServer: "اختر السيرفر (سيرفر واحد في كل صف)",
+          allServers: "⚡ الكل (الأرخص تلقائياً)",
+          filterCountries: "ابحث باسم الدولة أو المفتاح...",
+          noMatches: "لم يتم العثور على نتائج مطابقة.",
+          emptySection: "لا توجد عناصر متوفرة حالياً في هذا القسم.",
+          serverError: "تعذر الاتصال بالخادم حالياً.",
+          copy: "نسخ",
+          copied: "تم النسخ ✓",
+          usernameLabel: "معرّف تيليجرام (Username)",
+          usernamePh: "@username",
+          customStarsTitle: "⭐ طلب كمية نجوم مخصصة (50 – 100,000)",
+          customStarsPh: "أدخل عدد النجوم (مثلاً 250)",
+          orderCustomStars: "شراء كمية مخصصة",
+          playerIdLabel: "معرّف الحساب / Player ID",
+          playerIdPh: "أدخل ID الحساب بدقة",
+          zoneIdLabel: "السيرفر / Zone ID (اختياري)",
+          zoneIdPh: "اختياري",
+          packageLabel: "اختر الباقة",
+          customQtyLabel: "أو أدخل كمية مخصصة",
+          planLabel: "اختر الخطة",
+          durationLabel: "اختر المدة",
+          activationMethodLabel: "طريقة التفعيل",
+          methodNew: "حساب جديد جاهز",
+          methodPersonal: "تفعيل على حسابك الشخصي",
+          credentialsLabel: "بريد الحساب أو رابط البروفايل (اختياري للحساب الجديد)",
+          credentialsPh: "example@email.com",
+          cloudOsLabel: "نظام التشغيل",
+          cloudLocLabel: "موقع السيرفر",
+          cloudProtoLabel: "بروتوكول الاتصال",
+          domainLabel: "اسم النطاق (Domain)",
+          domainPh: "example.com",
+          holderLabel: "اسم حامل البطاقة (بالإنجليزية)",
+          holderPh: "ALI AHMED",
+          emailLabel: "البريد الإلكتروني لاستلام البطاقة",
+          emailPh: "you@example.com",
+          customEmailLabel: "اسم البريد المطلوب قبل @vaultx.net",
+          customEmailPh: "name (أحرف إنجليزية وأرقام فقط)",
+          subcatLabel: "التخصص المطلوب",
+          projectDetailsLabel: "اشرح تفاصيل مشروعك أو طلبك",
+          projectDetailsPh: "اكتب المواصفات، المنصة المستهدفة، وأي ملاحظات...",
+          smmPlatform: "اختر المنصة",
+          smmCategory: "اختر التصنيف",
+          smmSearchPh: "ابحث باسم الخدمة أو رقم ID...",
+          smmLinkLabel: "رابط الحساب أو المنشور",
+          smmLinkPh: "https://t.me/...",
+          smmQtyLabel: "الكمية المطلوبة",
+          smmPer1k: "/ 1000",
+          orderIdLabel: "رقم الطلب",
+          numberLabel: "الرقم",
+          twoFaLabel: "كلمة مرور 2FA",
+          statusLabel: "الحالة",
+          waitingSms: "⏳ بانتظار وصول كود التفعيل تلقائياً...",
+          codeReceived: "✅ تم استلام الكود:",
+          checkNow: "🔄 فحص الكود الآن",
+          resendCode: "🔁 إعادة إرسال الكود",
+          logoutSession: "🚪 إنهاء جلسة الرقم",
+          cancelRefund: "❌ إلغاء واسترجاع الرصيد",
+          deliveredInbox: "البريد المُسلّم",
+          deliveredPass: "كلمة المرور",
+          serviceList: [
+            { key: "stars", title: "نجوم تيليجرام", kicker: "تسليم تلقائي", desc: "شحن فوري للنجوم بالمعرّف أو كمية مخصصة", image: "/webapp/assets/svc_stars.jpg", emoji: "⭐", featured: true },
+            { key: "premium", title: "اشتراكات بريميوم", kicker: "رسمي 3 / 6 / 12 شهر", desc: "تفعيل مباشر بدون كلمة مرور", image: "/webapp/assets/svc_premium.jpg", emoji: "💎", featured: true },
+            { key: "games", title: "شحن الألعاب", kicker: "فوري بالآيدي", desc: "شدات وجواهر وباقات الألعاب", image: "/webapp/assets/svc_games.jpg", emoji: "🎮", featured: true },
+            { key: "apps", title: "شحن التطبيقات", kicker: "دردشة وبث مباشر", desc: "تيك توك، بيجو لايف، لايكي والمزيد", image: "/webapp/assets/svc_apps.jpg", emoji: "📱", featured: true },
+            { key: "software", title: "اشتراكات البرامج", kicker: "AI وتصميم وإنتاجية", desc: "خطط أصلية بضمان طوال المدة", image: "/webapp/assets/svc_software.jpg", emoji: "💻", featured: true },
+            { key: "cards", title: "شراء البطائق", kicker: "فيزا وهدايا رقمية", desc: "بطاقات افتراضية ومتاجر عالمية", image: "/webapp/assets/svc_cards.jpg", emoji: "💳", featured: true },
+            { key: "tg_ready", title: "تيليجرام جاهز", kicker: "أرقام فورية", desc: "سيرفرات متعددة وكود SMS فوري", emoji: "✈️", featured: false },
+            { key: "wa_ready", title: "واتساب جاهز", kicker: "أرقام فورية", desc: "أرقام واتساب مع استرجاع تلقائي", emoji: "🟢", featured: false },
+            { key: "social_boost", title: "الرشق والنمو", kicker: "سيرفر 1 وسيرفر 2", desc: "متابعين ومشاهدات وتفاعل لجميع المنصات", emoji: "🚀", featured: false },
+            { key: "cloud", title: "الخدمات السحابية", kicker: "VPS • VPN • دومين", desc: "خوادم خاصة ونطاقات واستضافة", emoji: "☁️", featured: false },
+            { key: "temp_email", title: "الإيميلات الجاهزة", kicker: "مجاني ومدفوع", desc: "صناديق بريد فورية ومخصصة @vaultx.net", emoji: "📧", featured: false },
+            { key: "custom_digital", title: "خدمات رقمية خاصة", kicker: "برمجة وتصميم وأتمتة", desc: "اطلب عرض سعر وتنفيذ مخصص", emoji: "🧩", featured: false },
+          ],
+          navMobile: [
+            { key: "home", label: "الرئيسية", paths: ["M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "M9 22V12h6v10"] },
+            { key: "tg_ready", label: "تيليجرام", paths: ["M22 2L11 13", "M22 2l-7 20-4-9-9-4 20-7z"] },
+            { key: "social_boost", label: "الرشق", paths: ["M13 2L3 14h9l-1 8 10-12h-9l1-8z"] },
+            { key: "stars", label: "النجوم", paths: ["M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"] },
+            { key: "games", label: "الألعاب", paths: ["M6 12h4m-2-2v4m7-2h.01M18 10h.01M4 8h16a2 2 0 0 1 2 2v4a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6v-4a2 2 0 0 1 2-2z"] },
+          ],
+        },
+        en: {
+          pageTitle: "TopSIM — All Digital Services",
+          brandSub: "Unified Digital Services Hub",
+          walletLabel: "Balance",
+          heroTitle: "All Digital Services",
+          heroSub: "All prices in USD ($) only — Instant fulfillment & full protection",
+          searchPlaceholder: "Search numbers, boost, stars, games, apps...",
+          langToggle: "عربي",
+          home: "Home",
+          moreServices: "More Instant Services",
+          backHome: "← Home",
+          fromPrice: "From",
+          optionsCount: "options",
+          open: "Open →",
+          orderNow: "Order",
+          instant: "Instant",
+          quote: "Quote",
+          free: "Free",
+          confirmPay: "Confirm & Pay in USD",
+          submitRequest: "Submit Request",
+          submitting: "Processing...",
+          done: "Completed ✓",
+          retry: "Try Again",
+          cancel: "Close",
+          totalDue: "Total Due",
+          selectServer: "Select Server (1 per row)",
+          allServers: "⚡ All Servers (Cheapest Auto)",
+          filterCountries: "Search country or dial code...",
+          noMatches: "No matching results found.",
+          emptySection: "No items currently available in this section.",
+          serverError: "Unable to reach the server right now.",
+          copy: "Copy",
+          copied: "Copied ✓",
+          usernameLabel: "Telegram Username",
+          usernamePh: "@username",
+          customStarsTitle: "⭐ Custom Stars Quantity (50 – 100,000)",
+          customStarsPh: "Enter Stars quantity (e.g. 250)",
+          orderCustomStars: "Buy Custom Amount",
+          playerIdLabel: "Account / Player ID",
+          playerIdPh: "Enter Player / Account ID accurately",
+          zoneIdLabel: "Server / Zone ID (Optional)",
+          zoneIdPh: "Optional",
+          packageLabel: "Select Package",
+          customQtyLabel: "Or enter custom quantity",
+          planLabel: "Select Plan",
+          durationLabel: "Select Duration",
+          activationMethodLabel: "Activation Method",
+          methodNew: "New Ready Account",
+          methodPersonal: "Upgrade Personal Account",
+          credentialsLabel: "Account Email or Profile URL (optional for New)",
+          credentialsPh: "example@email.com",
+          cloudOsLabel: "Operating System",
+          cloudLocLabel: "Server Location",
+          cloudProtoLabel: "VPN Protocol",
+          domainLabel: "Domain Name",
+          domainPh: "example.com",
+          holderLabel: "Cardholder Name (English)",
+          holderPh: "JOHN DOE",
+          emailLabel: "Delivery Email",
+          emailPh: "you@example.com",
+          customEmailLabel: "Desired username before @vaultx.net",
+          customEmailPh: "name (English letters & digits only)",
+          subcatLabel: "Service Specialty",
+          projectDetailsLabel: "Describe your project requirements",
+          projectDetailsPh: "Include target platform, specs, and notes...",
+          smmPlatform: "Select Platform",
+          smmCategory: "Select Category",
+          smmSearchPh: "Search service name or ID...",
+          smmLinkLabel: "Target Account / Post Link",
+          smmLinkPh: "https://t.me/...",
+          smmQtyLabel: "Quantity",
+          smmPer1k: "/ 1k",
+          orderIdLabel: "Order ID",
+          numberLabel: "Number",
+          twoFaLabel: "2FA Password",
+          statusLabel: "Status",
+          waitingSms: "⏳ Waiting for SMS code automatically...",
+          codeReceived: "✅ SMS Code Received:",
+          checkNow: "🔄 Check Code Now",
+          resendCode: "🔁 Resend Code",
+          logoutSession: "🚪 Logout Session",
+          cancelRefund: "❌ Cancel & Refund",
+          deliveredInbox: "Delivered Email",
+          deliveredPass: "Password",
+          serviceList: [
+            { key: "stars", title: "Telegram Stars", kicker: "Auto Delivery", desc: "Instant Stars by @username or custom amount", image: "/webapp/assets/svc_stars.jpg", emoji: "⭐", featured: true },
+            { key: "premium", title: "Telegram Premium", kicker: "Official 3 / 6 / 12 Mo", desc: "Direct activation without password", image: "/webapp/assets/svc_premium.jpg", emoji: "💎", featured: true },
+            { key: "games", title: "Games Top-Up", kicker: "Instant by ID", desc: "UC, Diamonds, and game bundles", image: "/webapp/assets/svc_games.jpg", emoji: "🎮", featured: true },
+            { key: "apps", title: "Apps Top-Up", kicker: "Chat & Live Streams", desc: "TikTok, Bigo Live, Likee & more", image: "/webapp/assets/svc_apps.jpg", emoji: "📱", featured: true },
+            { key: "software", title: "Software Pro", kicker: "AI, Design & Productivity", desc: "Official plans with full warranty", image: "/webapp/assets/svc_software.jpg", emoji: "💻", featured: true },
+            { key: "cards", title: "Cards & Visa", kicker: "Virtual Visa & Gift Cards", desc: "Virtual Visa cards & digital store cards", image: "/webapp/assets/svc_cards.jpg", emoji: "💳", featured: true },
+            { key: "tg_ready", title: "Ready Telegram", kicker: "Instant Numbers", desc: "Multi-server TG accounts with live OTP", emoji: "✈️", featured: false },
+            { key: "wa_ready", title: "Ready WhatsApp", kicker: "Instant Numbers", desc: "WhatsApp numbers with auto refund", emoji: "🟢", featured: false },
+            { key: "social_boost", title: "Social Boost", kicker: "Server 1 & Server 2", desc: "Followers, views & engagement worldwide", emoji: "🚀", featured: false },
+            { key: "cloud", title: "Cloud Services", kicker: "VPS • VPN • Domains", desc: "Dedicated VPS, Domains, Hosting & VPN", emoji: "☁️", featured: false },
+            { key: "temp_email", title: "Temp & Ready Emails", kicker: "Free & Custom", desc: "Instant disposable & @vaultx.net inboxes", emoji: "📧", featured: false },
+            { key: "custom_digital", title: "Custom Digital", kicker: "Dev, Design & Bots", desc: "Request a tailored digital solution", emoji: "🧩", featured: false },
+          ],
+          navMobile: [
+            { key: "home", label: "Home", paths: ["M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "M9 22V12h6v10"] },
+            { key: "tg_ready", label: "Telegram", paths: ["M22 2L11 13", "M22 2l-7 20-4-9-9-4 20-7z"] },
+            { key: "social_boost", label: "Boost", paths: ["M13 2L3 14h9l-1 8 10-12h-9l1-8z"] },
+            { key: "stars", label: "Stars", paths: ["M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"] },
+            { key: "games", label: "Games", paths: ["M6 12h4m-2-2v4m7-2h.01M18 10h.01M4 8h16a2 2 0 0 1 2 2v4a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6v-4a2 2 0 0 1 2-2z"] },
+          ],
+        },
+      };
 
       const state = {
-        view: "home",
+        lang: initialLang,
+        view: initialView || "home",
         query: "",
+        readyQuery: "",
+        tgServer: "all",
+        waServer: "all",
         loading: true,
-        currency: { code: "USD", symbol: "$", prefix: true, decimals: 2, perUsd: 1 },
         balanceDisplay: "$0.00",
         tgReadyStatus: "",
-        catalog: { stars: [], premium: [], games: [], apps: [], software: [], cards: [], tg_ready: [] },
+        tgReadyServers: [],
+        waReadyStatus: "",
+        waReadyServers: [],
+        smmMeta: { servers: [], platforms: [] },
+        smm: {
+          server: "",
+          platform: "",
+          categories: [],
+          category: "",
+          services: [],
+          query: "",
+          loading: false,
+        },
+        catalog: {
+          tg_ready: [],
+          wa_ready: [],
+          social_boost: [],
+          stars: [],
+          premium: [],
+          games: [],
+          apps: [],
+          cards: [],
+          software: [],
+          cloud: [],
+          temp_email: [],
+          custom_digital: [],
+        },
+        activePollTimer: null,
+      };
+
+      const t = () => I18N[state.lang === "en" ? "en" : "ar"];
+
+      const applyDirection = () => {
+        const isEn = state.lang === "en";
+        document.documentElement.lang = isEn ? "en" : "ar";
+        document.documentElement.dir = isEn ? "ltr" : "rtl";
+        document.title = t().pageTitle;
+        document.getElementById("brandSub").textContent = t().brandSub;
+        document.getElementById("walletLabel").textContent = t().walletLabel;
+        document.getElementById("heroTitle").textContent = t().heroTitle;
+        document.getElementById("heroSub").textContent = t().heroSub;
+        document.getElementById("searchInput").placeholder = t().searchPlaceholder;
+        document.getElementById("langToggleBtn").textContent = t().langToggle;
       };
 
       const el = (tag, cls, text) => {
@@ -678,6 +1107,28 @@
         if (cls) node.className = cls;
         if (text !== undefined && text !== null) node.textContent = String(text);
         return node;
+      };
+
+      const copyText = async (text, btnEl) => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(String(text));
+          } else {
+            const ta = document.createElement("textarea");
+            ta.value = String(text);
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            ta.remove();
+          }
+          if (btnEl) {
+            const old = btnEl.textContent;
+            btnEl.textContent = t().copied;
+            setTimeout(() => { btnEl.textContent = old; }, 1400);
+          }
+        } catch (_) {}
       };
 
       const makeIdempotencyKey = () => {
@@ -689,13 +1140,12 @@
         return "ts_" + Date.now().toString(36);
       };
 
-      const formatPrice = (usd) => {
+      const formatPrice = (usd, item) => {
         const num = Number(usd || 0);
-        if (!Number.isFinite(num) || num <= 0) return "داخل البوت";
-        const cur = state.currency || { code: "USD", symbol: "$", prefix: true, decimals: 2, perUsd: 1 };
-        const converted = num * Number(cur.perUsd || 1);
-        const formatted = converted.toFixed(Number(cur.decimals ?? 2));
-        return cur.prefix ? `${cur.symbol}${formatted}` : `${formatted} ${cur.symbol}`;
+        if (item?.isFree) return t().free;
+        if (item?.isQuote) return t().quote;
+        if (!Number.isFinite(num) || num <= 0) return "$0.00";
+        return "$" + (num < 0.01 ? num.toFixed(4) : num.toFixed(2));
       };
 
       const svgIcon = (paths) => {
@@ -718,37 +1168,81 @@
       const renderNav = () => {
         const rail = document.getElementById("catRail");
         rail.replaceChildren();
-        const railItems = [{ key: "home", title: "الرئيسية" }, ...CORE_SERVICES];
+        const railItems = [{ key: "home", title: t().home }, ...t().serviceList];
         railItems.forEach((item) => {
           const btn = el("button", "cat-tab" + (state.view === item.key ? " active" : ""), item.title);
           btn.type = "button";
           btn.addEventListener("click", () => {
-            state.view = item.key;
-            renderAll();
+            openView(item.key);
           });
           rail.appendChild(btn);
         });
 
         const bottom = document.getElementById("bottomNav");
         bottom.replaceChildren();
-        const mobileTabs = [
-          { key: "home", label: "الرئيسية", paths: ["M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "M9 22V12h6v10"] },
-          { key: "stars", label: "النجوم", paths: ["M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"] },
-          { key: "premium", label: "بريميوم", paths: ["M6 3h12l4 6-10 13L2 9l4-6z"] },
-          { key: "games", label: "الألعاب", paths: ["M6 12h4m-2-2v4m7-2h.01M18 10h.01M4 8h16a2 2 0 0 1 2 2v4a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6v-4a2 2 0 0 1 2-2z"] },
-          { key: "cards", label: "البطائق", paths: ["M2 5h20v14H2z", "M2 10h20"] },
-        ];
-        mobileTabs.forEach((tab) => {
+        t().navMobile.forEach((tab) => {
           const btn = el("button", "nav-btn" + (state.view === tab.key ? " active" : ""));
           btn.type = "button";
           btn.appendChild(svgIcon(tab.paths));
           btn.appendChild(el("span", "", tab.label));
           btn.addEventListener("click", () => {
-            state.view = tab.key;
-            renderAll();
+            openView(tab.key);
           });
           bottom.appendChild(btn);
         });
+      };
+
+      const openView = async (viewKey) => {
+        state.view = viewKey;
+        renderAll();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        if (viewKey === "social_boost" && state.smm.services.length === 0) {
+          await initSmmBrowser();
+        }
+      };
+
+      const initSmmBrowser = async () => {
+        const servers = state.smmMeta.servers || [];
+        if (!state.smm.server && servers[0]) state.smm.server = servers[0].key;
+        const platforms = state.smmMeta.platforms || [];
+        if (!state.smm.platform && platforms[0]) state.smm.platform = platforms[0].key;
+        if (state.smm.platform) await loadSmmCategories(state.smm.platform);
+      };
+
+      const loadSmmCategories = async (platform) => {
+        state.smm.loading = true;
+        renderAll();
+        try {
+          const srv = state.smm.server ? "&server=" + encodeURIComponent(state.smm.server) : "";
+          const d = await fetch(`/webapp/social-boost/categories?lang=${state.lang}${srv}&platform=${encodeURIComponent(platform)}`).then((r) => r.json());
+          state.smm.categories = Array.isArray(d?.categories) ? d.categories : [];
+          state.smm.category = state.smm.categories[0]?.key || "";
+          if (state.smm.category) {
+            await loadSmmServices(platform, state.smm.category, "");
+            return;
+          }
+          state.smm.services = [];
+        } catch (_) {
+          state.smm.categories = [];
+          state.smm.services = [];
+        }
+        state.smm.loading = false;
+        renderAll();
+      };
+
+      const loadSmmServices = async (platform, category, q) => {
+        state.smm.loading = true;
+        renderAll();
+        try {
+          const srv = state.smm.server ? "&server=" + encodeURIComponent(state.smm.server) : "";
+          const qParam = q ? "&q=" + encodeURIComponent(q) : "";
+          const d = await fetch(`/webapp/social-boost/services?lang=${state.lang}${srv}&platform=${encodeURIComponent(platform || "")}&category=${encodeURIComponent(category || "")}${qParam}`).then((r) => r.json());
+          state.smm.services = Array.isArray(d?.services) ? d.services : [];
+        } catch (_) {
+          state.smm.services = [];
+        }
+        state.smm.loading = false;
+        renderAll();
       };
 
       const renderLoading = (root) => {
@@ -758,8 +1252,11 @@
       };
 
       const renderHome = (root) => {
+        const featured = t().serviceList.filter((s) => s.featured);
+        const others = t().serviceList.filter((s) => !s.featured);
+
         const grid = el("div", "services-grid");
-        CORE_SERVICES.forEach((svc) => {
+        featured.forEach((svc) => {
           const items = state.catalog[svc.key] || [];
           const card = el("button", "service-card");
           card.type = "button";
@@ -769,10 +1266,7 @@
           img.src = svc.image;
           img.alt = svc.title;
           img.loading = "lazy";
-          img.referrerPolicy = "no-referrer";
-          img.addEventListener("error", () => {
-            img.style.display = "none";
-          });
+          img.addEventListener("error", () => { img.style.display = "none"; });
           media.appendChild(img);
 
           const body = el("div", "service-body");
@@ -785,47 +1279,44 @@
             .map((x) => Number(x.priceUsd || 0))
             .filter((n) => Number.isFinite(n) && n > 0)
             .sort((a, b) => a - b)[0];
-          footer.appendChild(el("span", "tabular", minPrice ? `من ${formatPrice(minPrice)}` : `${items.length || 0} خيارات`));
-          footer.appendChild(el("span", "", "فتح ←"));
+          footer.appendChild(el("span", "tabular", minPrice ? `${t().fromPrice} $${minPrice.toFixed(2)}` : `${items.length} ${t().optionsCount}`));
+          footer.appendChild(el("span", "", t().open));
           body.appendChild(footer);
 
           card.appendChild(media);
           card.appendChild(body);
-          card.addEventListener("click", () => {
-            state.view = svc.key;
-            renderAll();
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          });
+          card.addEventListener("click", () => openView(svc.key));
           grid.appendChild(card);
         });
         root.appendChild(grid);
 
-        const banner = el("div", "quick-banner");
-        const left = el("div");
-        left.appendChild(el("div", "quick-banner-title", "أرقام تيليجرام جاهزة"));
-        const readyCount = (state.catalog.tg_ready || []).length;
-        left.appendChild(el("div", "quick-banner-sub", readyCount > 0 ? `${readyCount} دولة متوفرة حالياً للاستلام الفوري` : (state.tgReadyStatus || "افحص التوفر اللحظي للأرقام الجاهزة")));
-        const btn = el("button", "btn-secondary", "تصفح الأرقام");
-        btn.type = "button";
-        btn.addEventListener("click", () => {
-          state.view = "tg_ready";
-          renderAll();
+        root.appendChild(el("div", "section-title", t().moreServices));
+        const tiles = el("div", "quick-tiles");
+        others.forEach((svc) => {
+          const tile = el("button", "quick-tile");
+          tile.type = "button";
+          tile.appendChild(el("div", "quick-tile-icon", svc.emoji));
+          const info = el("div");
+          info.appendChild(el("div", "quick-tile-title", svc.title));
+          info.appendChild(el("div", "quick-tile-sub", svc.desc));
+          tile.appendChild(info);
+          tile.addEventListener("click", () => openView(svc.key));
+          tiles.appendChild(tile);
         });
-        banner.appendChild(left);
-        banner.appendChild(btn);
-        root.appendChild(banner);
+        root.appendChild(tiles);
       };
 
-      const renderItemsView = (root, key) => {
-        const meta = CORE_SERVICES.find((s) => s.key === key) || { title: "أرقام تيليجرام جاهزة", desc: "دول جاهزة للاستلام الفوري", emoji: "✈️" };
+      const renderReadyView = (root, isWa) => {
+        const key = isWa ? "wa_ready" : "tg_ready";
+        const meta = t().serviceList.find((s) => s.key === key);
+        const servers = isWa ? state.waReadyServers : state.tgReadyServers;
+        const activeSrv = isWa ? state.waServer : state.tgServer;
+        const statusMsg = isWa ? state.waReadyStatus : state.tgReadyStatus;
 
         const hdr = el("div", "view-header");
-        const backBtn = el("button", "back-btn", "→ الرئيسية");
+        const backBtn = el("button", "back-btn", t().backHome);
         backBtn.type = "button";
-        backBtn.addEventListener("click", () => {
-          state.view = "home";
-          renderAll();
-        });
+        backBtn.addEventListener("click", () => openView("home"));
         const tb = el("div", "view-title-block");
         tb.appendChild(el("h2", "", meta.title));
         tb.appendChild(el("p", "", meta.desc));
@@ -833,15 +1324,250 @@
         hdr.appendChild(tb);
         root.appendChild(hdr);
 
-        const q = state.query.trim().toLowerCase();
+        const srvBox = el("div", "panel-box");
+        srvBox.appendChild(el("div", "panel-label", t().selectServer));
+        const stack = el("div", "server-stack");
+
+        const allBtn = el("button", "server-btn" + (activeSrv === "all" ? " active" : ""));
+        allBtn.type = "button";
+        allBtn.appendChild(el("span", "", t().allServers));
+        allBtn.appendChild(el("span", "", activeSrv === "all" ? "✓" : ""));
+        allBtn.addEventListener("click", () => {
+          if (isWa) state.waServer = "all"; else state.tgServer = "all";
+          loadCatalog();
+        });
+        stack.appendChild(allBtn);
+
+        servers.forEach((sv, idx) => {
+          const btn = el("button", "server-btn" + (activeSrv === sv.id ? " active" : ""));
+          btn.type = "button";
+          btn.appendChild(el("span", "", `🖥️ ${sv.name || `Server ${idx + 1}`}`));
+          btn.appendChild(el("span", "", activeSrv === sv.id ? "✓" : ""));
+          btn.addEventListener("click", () => {
+            if (isWa) state.waServer = sv.id; else state.tgServer = sv.id;
+            loadCatalog();
+          });
+          stack.appendChild(btn);
+        });
+        srvBox.appendChild(stack);
+        root.appendChild(srvBox);
+
+        const filterBox = el("div", "panel-box");
+        const inp = el("input", "input");
+        inp.type = "search";
+        inp.placeholder = t().filterCountries;
+        inp.value = state.readyQuery;
+        inp.addEventListener("input", (e) => {
+          state.readyQuery = e.target.value || "";
+          renderAll();
+        });
+        filterBox.appendChild(inp);
+        root.appendChild(filterBox);
+
+        const q = (state.readyQuery || state.query).trim().toLowerCase().replace(/^\+/, "");
+        const items = (state.catalog[key] || []).filter((c) => {
+          if (!q) return true;
+          return `${c.title || ""} ${c.titleEn || ""} ${c.dialCode || ""}`.toLowerCase().includes(q);
+        });
+
+        if (!items.length) {
+          root.appendChild(el("div", "empty-state", statusMsg || t().emptySection));
+          return;
+        }
+
+        const grid = el("div", "items-grid");
+        items.forEach((item) => {
+          const card = el("button", "item-card");
+          card.type = "button";
+          card.appendChild(el("div", "item-lead", item.flag || meta.emoji));
+          const info = el("div", "item-info");
+          info.appendChild(el("div", "item-name", item.title));
+          info.appendChild(el("div", "item-sub", item.subtitle || ""));
+          const pCol = el("div", "item-price-col");
+          pCol.appendChild(el("div", "item-price tabular", formatPrice(item.priceUsd, item)));
+          pCol.appendChild(el("div", "item-action", t().orderNow));
+          card.appendChild(info);
+          card.appendChild(pCol);
+          card.addEventListener("click", () => openCheckout(item));
+          grid.appendChild(card);
+        });
+        root.appendChild(grid);
+      };
+
+      const renderSmmView = (root) => {
+        const meta = t().serviceList.find((s) => s.key === "social_boost");
+        const hdr = el("div", "view-header");
+        const backBtn = el("button", "back-btn", t().backHome);
+        backBtn.type = "button";
+        backBtn.addEventListener("click", () => openView("home"));
+        const tb = el("div", "view-title-block");
+        tb.appendChild(el("h2", "", meta.title));
+        tb.appendChild(el("p", "", meta.desc));
+        hdr.appendChild(backBtn);
+        hdr.appendChild(tb);
+        root.appendChild(hdr);
+
+        const servers = state.smmMeta.servers || [];
+        const srvBox = el("div", "panel-box");
+        srvBox.appendChild(el("div", "panel-label", t().selectServer));
+        const stack = el("div", "server-stack");
+        servers.forEach((sv) => {
+          const active = state.smm.server === sv.key;
+          const btn = el("button", "server-btn" + (active ? " active" : ""));
+          btn.type = "button";
+          btn.appendChild(el("span", "", `🖥️ ${sv.name}${sv.count ? ` (${sv.count})` : ""}`));
+          btn.appendChild(el("span", "", active ? "✓" : ""));
+          btn.addEventListener("click", async () => {
+            state.smm.server = sv.key;
+            state.smm.query = "";
+            if (state.smm.platform) await loadSmmCategories(state.smm.platform);
+          });
+          stack.appendChild(btn);
+        });
+        srvBox.appendChild(stack);
+        root.appendChild(srvBox);
+
+        const searchBox = el("div", "panel-box");
+        const row = el("div", "search-row");
+        const sInp = el("input", "input");
+        sInp.type = "search";
+        sInp.placeholder = t().smmSearchPh;
+        sInp.value = state.smm.query;
+        const sBtn = el("button", "btn-secondary", "🔍");
+        sBtn.type = "button";
+        sBtn.addEventListener("click", () => {
+          state.smm.query = sInp.value.trim();
+          if (state.smm.query) loadSmmServices("", "", state.smm.query);
+          else if (state.smm.platform && state.smm.category) loadSmmServices(state.smm.platform, state.smm.category, "");
+        });
+        row.appendChild(sInp);
+        row.appendChild(sBtn);
+        searchBox.appendChild(row);
+        root.appendChild(searchBox);
+
+        const platBox = el("div", "panel-box");
+        platBox.appendChild(el("div", "panel-label", t().smmPlatform));
+        const platWrap = el("div", "chip-wrap");
+        (state.smmMeta.platforms || []).forEach((p) => {
+          const btn = el("button", "chip-btn" + (state.smm.platform === p.key ? " active" : ""), `${p.icon || "🚀"} ${p.name}`);
+          btn.type = "button";
+          btn.addEventListener("click", () => {
+            state.smm.platform = p.key;
+            state.smm.query = "";
+            loadSmmCategories(p.key);
+          });
+          platWrap.appendChild(btn);
+        });
+        platBox.appendChild(platWrap);
+        root.appendChild(platBox);
+
+        if (state.smm.categories.length) {
+          const catBox = el("div", "panel-box");
+          catBox.appendChild(el("div", "panel-label", t().smmCategory));
+          const catWrap = el("div", "chip-wrap");
+          state.smm.categories.forEach((c) => {
+            const btn = el("button", "chip-btn" + (state.smm.category === c.key ? " active" : ""), c.name);
+            btn.type = "button";
+            btn.addEventListener("click", () => {
+              state.smm.category = c.key;
+              state.smm.query = "";
+              loadSmmServices(state.smm.platform, c.key, "");
+            });
+            catWrap.appendChild(btn);
+          });
+          catBox.appendChild(catWrap);
+          root.appendChild(catBox);
+        }
+
+        if (state.smm.loading) {
+          renderLoading(root);
+          return;
+        }
+        if (!state.smm.services.length) {
+          root.appendChild(el("div", "empty-state", t().emptySection));
+          return;
+        }
+
+        const grid = el("div", "items-grid");
+        state.smm.services.forEach((s) => {
+          const per1kUsd = Number(s.sellUsdPer1000 || 0);
+          const card = el("button", "item-card");
+          card.type = "button";
+          card.appendChild(el("div", "item-lead", s.isManual ? "🛠️" : "🚀"));
+          const info = el("div", "item-info");
+          info.appendChild(el("div", "item-name", `${s.name} (#${s.id})`));
+          info.appendChild(el("div", "item-sub", `Min ${s.min} • Max ${s.max} • ⏱ ${s.estimatedTime || "-"}`));
+          const pCol = el("div", "item-price-col");
+          pCol.appendChild(el("div", "item-price tabular", `$${per1kUsd.toFixed(3)} ${t().smmPer1k}`));
+          pCol.appendChild(el("div", "item-action", s.serverLabel || ""));
+          card.appendChild(info);
+          card.appendChild(pCol);
+          card.addEventListener("click", () => openSmmCheckout(s, per1kUsd));
+          grid.appendChild(card);
+        });
+        root.appendChild(grid);
+      };
+
+      const renderItemsView = (root, key) => {
+        if (key === "tg_ready") { renderReadyView(root, false); return; }
+        if (key === "wa_ready") { renderReadyView(root, true); return; }
+        if (key === "social_boost") { renderSmmView(root); return; }
+
+        const meta = t().serviceList.find((s) => s.key === key) || t().serviceList[0];
+        const hdr = el("div", "view-header");
+        const backBtn = el("button", "back-btn", t().backHome);
+        backBtn.type = "button";
+        backBtn.addEventListener("click", () => openView("home"));
+        const tb = el("div", "view-title-block");
+        tb.appendChild(el("h2", "", meta.title));
+        tb.appendChild(el("p", "", meta.desc));
+        hdr.appendChild(backBtn);
+        hdr.appendChild(tb);
+        root.appendChild(hdr);
+
         const rawList = state.catalog[key] || [];
+        if (key === "stars" && rawList.length > 0) {
+          const unitUsd = Number(rawList[0].unitUsd || (Number(rawList[0].priceUsd || 0) / Math.max(1, Number(rawList[0].quantity || 50))));
+          const box = el("div", "custom-box");
+          box.appendChild(el("div", "item-name", t().customStarsTitle));
+          const row = el("div", "custom-box-row");
+          const qInp = el("input", "input tabular");
+          qInp.type = "number";
+          qInp.min = "50";
+          qInp.max = "100000";
+          qInp.placeholder = t().customStarsPh;
+          const goBtn = el("button", "btn-secondary", t().orderCustomStars);
+          goBtn.type = "button";
+          const calcPreview = el("div", "item-sub", `$${(50 * unitUsd).toFixed(2)} USD @ 50 ⭐`);
+          qInp.addEventListener("input", () => {
+            const v = Math.floor(Number(qInp.value || 0));
+            const est = v >= 50 ? Math.max(0.01, v * unitUsd) : 0;
+            calcPreview.textContent = est > 0 ? `$${est.toFixed(2)} USD (${v.toLocaleString("en-US")} ⭐)` : "50 – 100,000 ⭐";
+          });
+          goBtn.addEventListener("click", () => {
+            const qty = Math.max(50, Math.min(100000, Math.floor(Number(qInp.value || 100))));
+            openCheckout({
+              kind: "stars",
+              quantity: qty,
+              title: state.lang === "en" ? `${qty.toLocaleString("en-US")} Telegram Stars` : `${qty.toLocaleString("en-US")} نجمة تيليجرام`,
+              subtitle: state.lang === "en" ? "Custom quantity via @username" : "كمية مخصصة عبر اليوزرنيم",
+              priceUsd: Math.max(0.01, Number((qty * unitUsd).toFixed(2))),
+            });
+          });
+          row.appendChild(qInp);
+          row.appendChild(goBtn);
+          box.appendChild(row);
+          box.appendChild(calcPreview);
+          root.appendChild(box);
+        }
+
+        const q = state.query.trim().toLowerCase();
         const filtered = q
           ? rawList.filter((it) => `${it.title || ""} ${it.titleEn || ""} ${it.subtitle || ""}`.toLowerCase().includes(q))
           : rawList;
 
         if (!filtered.length) {
-          const empty = el("div", "empty-state", key === "tg_ready" && state.tgReadyStatus ? state.tgReadyStatus : "لا توجد خدمات مطابقة حالياً.");
-          root.appendChild(empty);
+          root.appendChild(el("div", "empty-state", t().emptySection));
           return;
         }
 
@@ -849,17 +1575,13 @@
         filtered.forEach((item) => {
           const card = el("button", "item-card");
           card.type = "button";
-
-          const lead = el("div", "item-lead", item.flag || item.emoji || meta.emoji);
+          card.appendChild(el("div", "item-lead", item.flag || item.emoji || meta.emoji));
           const info = el("div", "item-info");
-          info.appendChild(el("div", "item-name", item.title || "خدمة رقمية"));
+          info.appendChild(el("div", "item-name", item.title || ""));
           info.appendChild(el("div", "item-sub", item.subtitle || ""));
-
           const pCol = el("div", "item-price-col");
-          pCol.appendChild(el("div", "item-price tabular", formatPrice(item.priceUsd)));
-          pCol.appendChild(el("div", "item-action", item.kind === "bot_redirect" ? "افتح في البوت" : "اطلب الآن"));
-
-          card.appendChild(lead);
+          pCol.appendChild(el("div", "item-price tabular", formatPrice(item.priceUsd, item)));
+          pCol.appendChild(el("div", "item-action", t().orderNow));
           card.appendChild(info);
           card.appendChild(pCol);
           card.addEventListener("click", () => openCheckout(item));
@@ -869,6 +1591,7 @@
       };
 
       const renderAll = () => {
+        applyDirection();
         document.getElementById("walletBalance").textContent = state.balanceDisplay || "$0.00";
         renderNav();
         const root = document.getElementById("appView");
@@ -878,21 +1601,22 @@
           return;
         }
         if (state.query.trim() && state.view === "home") {
+          const q = state.query.trim().toLowerCase();
           const matches = [];
-          Object.entries(state.catalog).forEach(([k, arr]) => {
+          Object.values(state.catalog).forEach((arr) => {
             if (!Array.isArray(arr)) return;
             arr.forEach((item) => {
-              if (`${item.title || ""} ${item.titleEn || ""} ${item.subtitle || ""}`.toLowerCase().includes(state.query.trim().toLowerCase())) {
+              if (`${item.title || ""} ${item.titleEn || ""} ${item.subtitle || ""}`.toLowerCase().includes(q)) {
                 matches.push(item);
               }
             });
           });
           if (!matches.length) {
-            root.appendChild(el("div", "empty-state", "لم يتم العثور على نتائج مطابقة لبحثك."));
+            root.appendChild(el("div", "empty-state", t().noMatches));
             return;
           }
           const grid = el("div", "items-grid");
-          matches.slice(0, 40).forEach((item) => {
+          matches.slice(0, 48).forEach((item) => {
             const card = el("button", "item-card");
             card.type = "button";
             card.appendChild(el("div", "item-lead", item.flag || item.emoji || "✨"));
@@ -900,8 +1624,8 @@
             info.appendChild(el("div", "item-name", item.title));
             info.appendChild(el("div", "item-sub", item.subtitle || ""));
             const pCol = el("div", "item-price-col");
-            pCol.appendChild(el("div", "item-price tabular", formatPrice(item.priceUsd)));
-            pCol.appendChild(el("div", "item-action", "فتح"));
+            pCol.appendChild(el("div", "item-price tabular", formatPrice(item.priceUsd, item)));
+            pCol.appendChild(el("div", "item-action", t().orderNow));
             card.appendChild(info);
             card.appendChild(pCol);
             card.addEventListener("click", () => openCheckout(item));
@@ -914,14 +1638,21 @@
         else renderItemsView(root, state.view);
       };
 
-      // Bottom Sheet Logic
       const backdrop = document.getElementById("sheetBackdrop");
       const sheetTitle = document.getElementById("sheetTitle");
       const sheetSub = document.getElementById("sheetSub");
       const sheetBody = document.getElementById("sheetBody");
       const sheetFeedback = document.getElementById("sheetFeedback");
 
+      const stopPoller = () => {
+        if (state.activePollTimer) {
+          clearInterval(state.activePollTimer);
+          state.activePollTimer = null;
+        }
+      };
+
       const closeSheet = () => {
+        stopPoller();
         backdrop.classList.remove("open");
         sheetFeedback.className = "feedback";
         sheetFeedback.textContent = "";
@@ -936,97 +1667,51 @@
         sheetFeedback.textContent = String(msg || "");
       };
 
-      const openCheckout = (item) => {
-        sheetTitle.textContent = item.title || "تأكيد الطلب";
-        sheetSub.textContent = item.subtitle || "";
+      const openSmmCheckout = (svc, per1kUsd) => {
+        stopPoller();
+        sheetTitle.textContent = `${svc.name} (#${svc.id})`;
+        sheetSub.textContent = `${svc.serverLabel || ""} • $${per1kUsd.toFixed(3)} ${t().smmPer1k}`;
         sheetBody.replaceChildren();
         sheetFeedback.className = "feedback";
-        sheetFeedback.textContent = "";
-
-        if (item.kind === "bot_redirect") {
-          const p = el("p", "sheet-sub", item.description || "هذا القسم يعمل مباشرة عبر محادثة البوت لاختيار الخطة المناسبة لك.");
-          sheetBody.appendChild(p);
-          const closeBtn = el("button", "btn-primary", "العودة إلى محادثة البوت");
-          closeBtn.type = "button";
-          closeBtn.addEventListener("click", () => {
-            if (tg && tg.close) tg.close();
-            else closeSheet();
-          });
-          sheetBody.appendChild(closeBtn);
-          const cancelBtn = el("button", "btn-ghost", "إغلاق");
-          cancelBtn.type = "button";
-          cancelBtn.addEventListener("click", closeSheet);
-          sheetBody.appendChild(cancelBtn);
-          backdrop.classList.add("open");
-          return;
-        }
 
         const form = el("form");
-        let targetInput = null;
-        let zoneInput = null;
-        let pkgSelect = null;
+        const f1 = el("div", "field");
+        f1.appendChild(el("label", "", t().smmLinkLabel));
+        const linkInp = el("input", "input");
+        linkInp.type = "url";
+        linkInp.placeholder = t().smmLinkPh;
+        linkInp.required = true;
+        f1.appendChild(linkInp);
+        form.appendChild(f1);
 
-        if (item.kind === "stars" || item.kind === "premium") {
-          const f = el("div", "field");
-          f.appendChild(el("label", "", "معرّف تيليجرام (Username)"));
-          targetInput = el("input", "input");
-          targetInput.type = "text";
-          targetInput.placeholder = "@username";
-          targetInput.required = true;
-          f.appendChild(targetInput);
-          form.appendChild(f);
-        } else if (item.kind === "game_topup") {
-          const f1 = el("div", "field");
-          f1.appendChild(el("label", "", "معرّف الحساب / Player ID"));
-          targetInput = el("input", "input");
-          targetInput.type = "text";
-          targetInput.placeholder = "أدخل ID الحساب بدقة";
-          targetInput.required = true;
-          f1.appendChild(targetInput);
-          form.appendChild(f1);
-
-          const fZone = el("div", "field");
-          fZone.appendChild(el("label", "", "السيرفر / Zone ID (إن وجد)"));
-          zoneInput = el("input", "input");
-          zoneInput.type = "text";
-          zoneInput.placeholder = "اختياري";
-          fZone.appendChild(zoneInput);
-          form.appendChild(fZone);
-
-          if (Array.isArray(item.packages) && item.packages.length > 0) {
-            const fPkg = el("div", "field");
-            fPkg.appendChild(el("label", "", "اختر الباقة"));
-            pkgSelect = el("select", "select");
-            item.packages.forEach((p, idx) => {
-              const opt = document.createElement("option");
-              opt.value = String(idx);
-              opt.textContent = `${p.label} — ${formatPrice(p.priceUsd)}`;
-              pkgSelect.appendChild(opt);
-            });
-            fPkg.appendChild(pkgSelect);
-            form.appendChild(fPkg);
-          }
-        }
+        const f2 = el("div", "field");
+        f2.appendChild(el("label", "", `${t().smmQtyLabel} (${svc.min} – ${svc.max})`));
+        const qtyInp = el("input", "input tabular");
+        qtyInp.type = "number";
+        qtyInp.min = String(svc.min || 1);
+        qtyInp.max = String(svc.max || 100000);
+        qtyInp.value = String(svc.min || 100);
+        qtyInp.required = true;
+        f2.appendChild(qtyInp);
+        form.appendChild(f2);
 
         const sum = el("div", "summary-row");
-        sum.appendChild(el("span", "", "الإجمالي المستحق"));
-        const priceEl = el("strong", "tabular", formatPrice(item.priceUsd));
+        sum.appendChild(el("span", "", t().totalDue));
+        const priceEl = el("strong", "tabular", "$" + Math.max(0.01, (per1kUsd / 1000) * Number(qtyInp.value || svc.min)).toFixed(2));
         priceEl.style.color = "var(--accent)";
         sum.appendChild(priceEl);
         form.appendChild(sum);
 
-        if (pkgSelect && Array.isArray(item.packages)) {
-          pkgSelect.addEventListener("change", () => {
-            const chosen = item.packages[Number(pkgSelect.value) || 0];
-            if (chosen) priceEl.textContent = formatPrice(chosen.priceUsd);
-          });
-        }
+        qtyInp.addEventListener("input", () => {
+          const q = Number(qtyInp.value || 0);
+          const total = q > 0 ? Math.max(0.01, (per1kUsd / 1000) * q) : 0;
+          priceEl.textContent = `$${total.toFixed(2)}`;
+        });
 
-        const submitBtn = el("button", "btn-primary", "تأكيد والدفع من الرصيد");
+        const submitBtn = el("button", "btn-primary", t().confirmPay);
         submitBtn.type = "submit";
         form.appendChild(submitBtn);
-
-        const cancelBtn = el("button", "btn-ghost", "إلغاء");
+        const cancelBtn = el("button", "btn-ghost", t().cancel);
         cancelBtn.type = "button";
         cancelBtn.addEventListener("click", closeSheet);
         form.appendChild(cancelBtn);
@@ -1034,55 +1719,509 @@
         form.addEventListener("submit", async (e) => {
           e.preventDefault();
           submitBtn.disabled = true;
-          submitBtn.textContent = "جاري التنفيذ...";
+          submitBtn.textContent = t().submitting;
           sheetFeedback.className = "feedback";
-
-          const body = {
-            initData,
-            kind: item.kind,
-            idempotencyKey: makeIdempotencyKey(),
-          };
-          if (item.kind === "stars") {
-            body.quantity = item.quantity;
-            body.username = targetInput.value.trim();
-          } else if (item.kind === "premium") {
-            body.months = item.months;
-            body.username = targetInput.value.trim();
-          } else if (item.kind === "game_topup") {
-            body.gameKey = item.gameKey;
-            body.playerId = targetInput.value.trim();
-            body.zoneId = zoneInput ? zoneInput.value.trim() : "";
-            body.packageIndex = pkgSelect ? Number(pkgSelect.value) || 0 : 0;
-          } else if (item.kind === "tg_ready") {
-            body.countryId = item.countryId;
+          try {
+            const res = await fetch("/webapp/social-boost/order", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-telegram-init-data": initData },
+              body: JSON.stringify({
+                initData,
+                lang: state.lang,
+                server_key: svc.serverKey || state.smm.server,
+                service_id: svc.id,
+                link: linkInp.value.trim(),
+                quantity: Math.floor(Number(qtyInp.value || 0)),
+              }),
+            });
+            const data = await res.json();
+            if (data?.balanceDisplay) {
+              state.balanceDisplay = data.balanceDisplay;
+              document.getElementById("walletBalance").textContent = data.balanceDisplay;
+            }
+            if (data?.ok) {
+              showFeedback(true, `${t().done} (${data.order_id || ""}) • $${Number(data.charged_usd || 0).toFixed(2)} USD`);
+              submitBtn.textContent = t().done;
+            } else {
+              showFeedback(false, data?.message || t().serverError);
+              submitBtn.disabled = false;
+              submitBtn.textContent = t().retry;
+            }
+          } catch (_) {
+            showFeedback(false, t().serverError);
+            submitBtn.disabled = false;
+            submitBtn.textContent = t().retry;
           }
+        });
+
+        sheetBody.appendChild(form);
+        backdrop.classList.add("open");
+      };
+
+      const renderReadyLiveConsole = (orderData) => {
+        stopPoller();
+        sheetTitle.textContent = `${orderData.flag || "📱"} ${orderData.countryName || ""}`;
+        sheetSub.textContent = `${t().orderIdLabel}: ${orderData.activationId}`;
+        sheetBody.replaceChildren();
+
+        const box = el("div", "otp-console");
+
+        const numRow = el("div", "otp-row");
+        numRow.appendChild(el("span", "", t().numberLabel));
+        const numVal = el("strong", "tabular", orderData.number || "-");
+        const cpNum = el("button", "copy-mini", t().copy);
+        cpNum.type = "button";
+        cpNum.addEventListener("click", () => copyText(orderData.number || "", cpNum));
+        numRow.appendChild(numVal);
+        numRow.appendChild(cpNum);
+        box.appendChild(numRow);
+
+        if (orderData.twoFactorPassword) {
+          const faRow = el("div", "otp-row");
+          faRow.appendChild(el("span", "", t().twoFaLabel));
+          const faVal = el("strong", "tabular", orderData.twoFactorPassword);
+          const cpFa = el("button", "copy-mini", t().copy);
+          cpFa.type = "button";
+          cpFa.addEventListener("click", () => copyText(orderData.twoFactorPassword, cpFa));
+          faRow.appendChild(faVal);
+          faRow.appendChild(cpFa);
+          box.appendChild(faRow);
+        }
+
+        const codeBox = el("div", "otp-code-box", t().waitingSms);
+        box.appendChild(codeBox);
+        sheetBody.appendChild(box);
+
+        const doAction = async (action) => {
+          try {
+            const res = await fetch("/webapp/services/order-status", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-telegram-init-data": initData },
+              body: JSON.stringify({ initData, activationId: orderData.activationId, action }),
+            });
+            const data = await res.json();
+            if (data?.balanceDisplay) {
+              state.balanceDisplay = data.balanceDisplay;
+              document.getElementById("walletBalance").textContent = data.balanceDisplay;
+            }
+            if (data?.code) {
+              stopPoller();
+              codeBox.textContent = `${t().codeReceived} ${data.code}`;
+              showFeedback(true, `${t().codeReceived} ${data.code}`);
+            } else if (action !== "check") {
+              showFeedback(Boolean(data?.ok), data?.message || t().serverError);
+              if (data?.status === "cancelled" || data?.status === "logged_out") stopPoller();
+            }
+          } catch (_) {
+            if (action !== "check") showFeedback(false, t().serverError);
+          }
+        };
+
+        const checkBtn = el("button", "btn-primary", t().checkNow);
+        checkBtn.type = "button";
+        checkBtn.addEventListener("click", () => doAction("check"));
+        sheetBody.appendChild(checkBtn);
+
+        if (orderData.canResend) {
+          const rsBtn = el("button", "btn-ghost", t().resendCode);
+          rsBtn.type = "button";
+          rsBtn.addEventListener("click", () => doAction("resend"));
+          sheetBody.appendChild(rsBtn);
+        }
+        if (orderData.canLogout) {
+          const loBtn = el("button", "btn-ghost", t().logoutSession);
+          loBtn.type = "button";
+          loBtn.addEventListener("click", () => doAction("logout"));
+          sheetBody.appendChild(loBtn);
+        }
+        if (orderData.canCancel) {
+          const caBtn = el("button", "btn-danger", t().cancelRefund);
+          caBtn.type = "button";
+          caBtn.addEventListener("click", () => doAction("cancel"));
+          sheetBody.appendChild(caBtn);
+        }
+
+        const closeBtn = el("button", "btn-ghost", t().cancel);
+        closeBtn.type = "button";
+        closeBtn.addEventListener("click", closeSheet);
+        sheetBody.appendChild(closeBtn);
+
+        state.activePollTimer = setInterval(() => doAction("check"), 4000);
+      };
+
+      const openCheckout = (item) => {
+        stopPoller();
+        sheetTitle.textContent = item.title || "";
+        sheetSub.textContent = item.subtitle || "";
+        sheetBody.replaceChildren();
+        sheetFeedback.className = "feedback";
+        sheetFeedback.textContent = "";
+
+        const form = el("form");
+        let computedPriceUsd = Number(item.priceUsd || 0);
+        const priceEl = el("strong", "tabular", formatPrice(computedPriceUsd, item));
+        priceEl.style.color = "var(--accent)";
+
+        let getPayload = () => ({});
+
+        if (item.kind === "stars" || item.kind === "premium") {
+          const f = el("div", "field");
+          f.appendChild(el("label", "", t().usernameLabel));
+          const uInp = el("input", "input");
+          uInp.type = "text";
+          uInp.placeholder = t().usernamePh;
+          uInp.required = true;
+          f.appendChild(uInp);
+          form.appendChild(f);
+          getPayload = () => (item.kind === "stars"
+            ? { quantity: item.quantity, username: uInp.value.trim() }
+            : { months: item.months, username: uInp.value.trim() });
+        } else if (item.kind === "game_topup") {
+          const f1 = el("div", "field");
+          f1.appendChild(el("label", "", t().playerIdLabel));
+          const pInp = el("input", "input");
+          pInp.type = "text";
+          pInp.placeholder = t().playerIdPh;
+          pInp.required = true;
+          f1.appendChild(pInp);
+          form.appendChild(f1);
+
+          const fZone = el("div", "field");
+          fZone.appendChild(el("label", "", t().zoneIdLabel));
+          const zInp = el("input", "input");
+          zInp.type = "text";
+          zInp.placeholder = t().zoneIdPh;
+          fZone.appendChild(zInp);
+          form.appendChild(fZone);
+
+          let pkgSelect = null;
+          let customInp = null;
+          if (Array.isArray(item.packages) && item.packages.length > 0) {
+            const fPkg = el("div", "field");
+            fPkg.appendChild(el("label", "", t().packageLabel));
+            pkgSelect = el("select", "select");
+            item.packages.forEach((p, idx) => {
+              const opt = document.createElement("option");
+              opt.value = String(idx);
+              opt.textContent = `${p.label} — $${Number(p.priceUsd || 0).toFixed(2)}`;
+              pkgSelect.appendChild(opt);
+            });
+            fPkg.appendChild(pkgSelect);
+            form.appendChild(fPkg);
+            pkgSelect.addEventListener("change", () => {
+              if (customInp && Number(customInp.value || 0) > 0) return;
+              const ch = item.packages[Number(pkgSelect.value) || 0];
+              if (ch) priceEl.textContent = formatPrice(ch.priceUsd);
+            });
+          }
+          if (item.custom) {
+            const fC = el("div", "field");
+            fC.appendChild(el("label", "", `${t().customQtyLabel} (${item.custom.min}–${item.custom.max})`));
+            customInp = el("input", "input tabular");
+            customInp.type = "number";
+            customInp.min = String(item.custom.min);
+            customInp.max = String(item.custom.max);
+            customInp.placeholder = `${item.custom.min} – ${item.custom.max}`;
+            customInp.addEventListener("input", () => {
+              const q = Number(customInp.value || 0);
+              if (q > 0) {
+                priceEl.textContent = formatPrice(Math.max(0.01, q * Number(item.custom.unitPriceUsd || 0)));
+              } else if (pkgSelect && item.packages?.length) {
+                const ch = item.packages[Number(pkgSelect.value) || 0];
+                if (ch) priceEl.textContent = formatPrice(ch.priceUsd);
+              }
+            });
+            fC.appendChild(customInp);
+            form.appendChild(fC);
+          }
+          getPayload = () => {
+            const cq = customInp ? Number(customInp.value || 0) : 0;
+            return {
+              gameKey: item.gameKey,
+              playerId: pInp.value.trim(),
+              zoneId: zInp.value.trim(),
+              ...(cq > 0 ? { customQuantity: cq } : { packageIndex: pkgSelect ? Number(pkgSelect.value) || 0 : 0 }),
+            };
+          };
+        } else if (item.kind === "tg_ready" || item.kind === "wa_ready") {
+          getPayload = () => ({ countryId: item.countryId, server: item.server || "all" });
+        } else if (item.kind === "software_pro") {
+          const fPlan = el("div", "field");
+          fPlan.appendChild(el("label", "", t().planLabel));
+          const planSel = el("select", "select");
+          (item.plans || []).forEach((p) => {
+            const opt = document.createElement("option");
+            opt.value = p.key;
+            opt.textContent = p.name;
+            planSel.appendChild(opt);
+          });
+          fPlan.appendChild(planSel);
+          form.appendChild(fPlan);
+
+          const fDur = el("div", "field");
+          fDur.appendChild(el("label", "", t().durationLabel));
+          const durSel = el("select", "select");
+          fDur.appendChild(durSel);
+          form.appendChild(fDur);
+
+          const syncDurations = () => {
+            durSel.replaceChildren();
+            const pl = (item.plans || []).find((p) => p.key === planSel.value) || (item.plans || [])[0];
+            (pl?.durations || []).forEach((d) => {
+              const opt = document.createElement("option");
+              opt.value = d.key;
+              opt.textContent = `${d.label} — $${Number(d.priceUsd || 0).toFixed(2)}`;
+              durSel.appendChild(opt);
+            });
+            const fd = pl?.durations?.[0];
+            if (fd) priceEl.textContent = `$${Number(fd.priceUsd || 0).toFixed(2)}`;
+          };
+          planSel.addEventListener("change", syncDurations);
+          durSel.addEventListener("change", () => {
+            const pl = (item.plans || []).find((p) => p.key === planSel.value);
+            const d = (pl?.durations || []).find((x) => x.key === durSel.value);
+            if (d) priceEl.textContent = `$${Number(d.priceUsd || 0).toFixed(2)}`;
+          });
+          syncDurations();
+
+          const fMethod = el("div", "field");
+          fMethod.appendChild(el("label", "", t().activationMethodLabel));
+          const mSel = el("select", "select");
+          [
+            { v: "new", l: t().methodNew },
+            { v: "personal", l: t().methodPersonal },
+          ].forEach((m) => {
+            const opt = document.createElement("option");
+            opt.value = m.v;
+            opt.textContent = m.l;
+            mSel.appendChild(opt);
+          });
+          fMethod.appendChild(mSel);
+          form.appendChild(fMethod);
+
+          const fCred = el("div", "field");
+          fCred.appendChild(el("label", "", t().credentialsLabel));
+          const cInp = el("input", "input");
+          cInp.type = "text";
+          cInp.placeholder = t().credentialsPh;
+          fCred.appendChild(cInp);
+          form.appendChild(fCred);
+
+          getPayload = () => ({
+            categoryKey: item.categoryKey,
+            appKey: item.appKey,
+            planKey: planSel.value,
+            durationKey: durSel.value,
+            method: mSel.value,
+            credentials: cInp.value.trim(),
+          });
+        } else if (item.kind === "cloud_service") {
+          let osSel = null, locSel = null, protoSel = null, domInp = null;
+          if (item.osOptions) {
+            const f = el("div", "field");
+            f.appendChild(el("label", "", t().cloudOsLabel));
+            osSel = el("select", "select");
+            item.osOptions.forEach((o) => {
+              const opt = document.createElement("option");
+              opt.value = o.key;
+              opt.textContent = o.label;
+              osSel.appendChild(opt);
+            });
+            f.appendChild(osSel);
+            form.appendChild(f);
+          }
+          if (item.locationOptions) {
+            const f = el("div", "field");
+            f.appendChild(el("label", "", t().cloudLocLabel));
+            locSel = el("select", "select");
+            item.locationOptions.forEach((o) => {
+              const opt = document.createElement("option");
+              opt.value = o.key;
+              opt.textContent = o.label;
+              locSel.appendChild(opt);
+            });
+            f.appendChild(locSel);
+            form.appendChild(f);
+          }
+          if (item.protocols) {
+            const f = el("div", "field");
+            f.appendChild(el("label", "", t().cloudProtoLabel));
+            protoSel = el("select", "select");
+            item.protocols.forEach((o) => {
+              const opt = document.createElement("option");
+              opt.value = o.key;
+              opt.textContent = o.label;
+              protoSel.appendChild(opt);
+            });
+            f.appendChild(protoSel);
+            form.appendChild(f);
+          }
+          if (item.cloudType === "domain" || item.cloudType === "hosting") {
+            const f = el("div", "field");
+            f.appendChild(el("label", "", t().domainLabel));
+            domInp = el("input", "input");
+            domInp.type = "text";
+            domInp.placeholder = t().domainPh;
+            domInp.required = true;
+            f.appendChild(domInp);
+            form.appendChild(f);
+          }
+          const fPlan = el("div", "field");
+          fPlan.appendChild(el("label", "", t().planLabel));
+          const planSel = el("select", "select");
+          (item.plans || []).forEach((p) => {
+            const opt = document.createElement("option");
+            opt.value = p.key;
+            opt.textContent = `${p.label} — $${Number(p.priceUsd || 0).toFixed(2)}`;
+            planSel.appendChild(opt);
+          });
+          planSel.addEventListener("change", () => {
+            const pl = (item.plans || []).find((p) => p.key === planSel.value);
+            if (pl) priceEl.textContent = `$${Number(pl.priceUsd || 0).toFixed(2)}`;
+          });
+          fPlan.appendChild(planSel);
+          form.appendChild(fPlan);
+          if (item.plans?.[0]) priceEl.textContent = `$${Number(item.plans[0].priceUsd || 0).toFixed(2)}`;
+
+          getPayload = () => ({
+            cloudType: item.cloudType,
+            planKey: planSel.value,
+            os: osSel ? osSel.value : "",
+            location: locSel ? locSel.value : "",
+            protocol: protoSel ? protoSel.value : "",
+            domain: domInp ? domInp.value.trim() : "",
+          });
+        } else if (item.kind === "virtual_visa") {
+          const f1 = el("div", "field");
+          f1.appendChild(el("label", "", t().holderLabel));
+          const hInp = el("input", "input");
+          hInp.type = "text";
+          hInp.placeholder = t().holderPh;
+          hInp.required = true;
+          f1.appendChild(hInp);
+          form.appendChild(f1);
+
+          const f2 = el("div", "field");
+          f2.appendChild(el("label", "", t().emailLabel));
+          const eInp = el("input", "input");
+          eInp.type = "email";
+          eInp.placeholder = t().emailPh;
+          eInp.required = true;
+          f2.appendChild(eInp);
+          form.appendChild(f2);
+          getPayload = () => ({ visaKey: item.visaKey, holderName: hInp.value.trim(), email: eInp.value.trim() });
+        } else if (item.kind === "temp_email_buy") {
+          let cInp = null;
+          if (item.custom) {
+            const f = el("div", "field");
+            f.appendChild(el("label", "", t().customEmailLabel));
+            cInp = el("input", "input");
+            cInp.type = "text";
+            cInp.placeholder = t().customEmailPh;
+            cInp.required = true;
+            f.appendChild(cInp);
+            form.appendChild(f);
+          }
+          getPayload = () => ({ sku: item.sku, ...(cInp ? { customName: cInp.value.trim() } : {}) });
+        } else if (item.kind === "custom_digital") {
+          const fSub = el("div", "field");
+          fSub.appendChild(el("label", "", t().subcatLabel));
+          const subSel = el("select", "select");
+          (item.subcategories || []).forEach((s) => {
+            const opt = document.createElement("option");
+            opt.value = s.key;
+            opt.textContent = s.label;
+            subSel.appendChild(opt);
+          });
+          fSub.appendChild(subSel);
+          form.appendChild(fSub);
+
+          const fDet = el("div", "field");
+          fDet.appendChild(el("label", "", t().projectDetailsLabel));
+          const dTa = el("textarea", "textarea");
+          dTa.placeholder = t().projectDetailsPh;
+          dTa.required = true;
+          fDet.appendChild(dTa);
+          form.appendChild(fDet);
+          getPayload = () => ({ categoryKey: item.categoryKey, subKey: subSel.value, details: dTa.value.trim() });
+        }
+
+        const sum = el("div", "summary-row");
+        sum.appendChild(el("span", "", t().totalDue));
+        sum.appendChild(priceEl);
+        form.appendChild(sum);
+
+        const submitBtn = el("button", "btn-primary", item.isQuote || item.isFree ? t().submitRequest : t().confirmPay);
+        submitBtn.type = "submit";
+        form.appendChild(submitBtn);
+
+        const cancelBtn = el("button", "btn-ghost", t().cancel);
+        cancelBtn.type = "button";
+        cancelBtn.addEventListener("click", closeSheet);
+        form.appendChild(cancelBtn);
+
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          submitBtn.disabled = true;
+          submitBtn.textContent = t().submitting;
+          sheetFeedback.className = "feedback";
 
           try {
             const res = await fetch("/webapp/services/order", {
               method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "x-telegram-init-data": initData,
-              },
-              body: JSON.stringify(body),
+              headers: { "Content-Type": "application/json", "x-telegram-init-data": initData },
+              body: JSON.stringify({
+                initData,
+                lang: state.lang,
+                kind: item.kind,
+                idempotencyKey: makeIdempotencyKey(),
+                ...getPayload(),
+              }),
             });
             const data = await res.json();
-            if (data && data.balanceDisplay) {
+            if (data?.balanceDisplay) {
               state.balanceDisplay = data.balanceDisplay;
               document.getElementById("walletBalance").textContent = data.balanceDisplay;
             }
-            if (data && data.ok) {
-              showFeedback(true, data.message || "تم تنفيذ الطلب بنجاح.");
-              submitBtn.textContent = "تم التنفيذ ✓";
+            if (data?.ok) {
+              if ((item.kind === "tg_ready" || item.kind === "wa_ready") && data.activationId) {
+                renderReadyLiveConsole(data);
+                showFeedback(true, data.message || t().done);
+                return;
+              }
+              if (data.email) {
+                const credsBox = el("div", "otp-console");
+                const r1 = el("div", "otp-row");
+                r1.appendChild(el("span", "", t().deliveredInbox));
+                r1.appendChild(el("strong", "tabular", data.email));
+                const b1 = el("button", "copy-mini", t().copy);
+                b1.type = "button";
+                b1.addEventListener("click", () => copyText(data.email, b1));
+                r1.appendChild(b1);
+                credsBox.appendChild(r1);
+                if (data.password) {
+                  const r2 = el("div", "otp-row");
+                  r2.appendChild(el("span", "", t().deliveredPass));
+                  r2.appendChild(el("strong", "tabular", data.password));
+                  const b2 = el("button", "copy-mini", t().copy);
+                  b2.type = "button";
+                  b2.addEventListener("click", () => copyText(data.password, b2));
+                  r2.appendChild(b2);
+                  credsBox.appendChild(r2);
+                }
+                form.insertBefore(credsBox, form.firstChild);
+              }
+              showFeedback(true, data.message || t().done);
+              submitBtn.textContent = t().done;
             } else {
-              showFeedback(false, (data && data.message) || "تعذر إتمام الطلب، لم يتم خصم أي مبلغ.");
+              showFeedback(false, data?.message || t().serverError);
               submitBtn.disabled = false;
-              submitBtn.textContent = "إعادة المحاولة";
+              submitBtn.textContent = t().retry;
             }
           } catch (_) {
-            showFeedback(false, "تعذر الاتصال بالخادم حالياً.");
+            showFeedback(false, t().serverError);
             submitBtn.disabled = false;
-            submitBtn.textContent = "إعادة المحاولة";
+            submitBtn.textContent = t().retry;
           }
         });
 
@@ -1094,20 +2233,36 @@
         state.loading = true;
         renderAll();
         try {
-          const res = await fetch("/webapp/services/catalog", {
-            headers: { "x-telegram-init-data": initData },
-          });
+          const url = `/webapp/services/catalog?lang=${encodeURIComponent(state.lang)}&tg_server=${encodeURIComponent(state.tgServer)}&wa_server=${encodeURIComponent(state.waServer)}`;
+          const res = await fetch(url, { headers: { "x-telegram-init-data": initData } });
           const data = await res.json();
           if (data && data.ok) {
-            state.currency = data.currency || state.currency;
+            if (!qsLang && data.lang && (data.lang === "en" || data.lang === "ar") && !state._userToggledLang) {
+              state.lang = data.lang;
+            }
             state.balanceDisplay = data.balanceDisplay || state.balanceDisplay;
             state.tgReadyStatus = data.tgReadyStatus || "";
+            state.tgReadyServers = Array.isArray(data.tgReadyServers) ? data.tgReadyServers : [];
+            state.waReadyStatus = data.waReadyStatus || "";
+            state.waReadyServers = Array.isArray(data.waReadyServers) ? data.waReadyServers : [];
+            state.smmMeta = data.socialBoostMeta || { servers: [], platforms: [] };
             state.catalog = data.catalog || state.catalog;
           }
         } catch (_) {}
         state.loading = false;
         renderAll();
+        if (state.view === "social_boost") {
+          await initSmmBrowser();
+        }
       };
+
+      document.getElementById("langToggleBtn").addEventListener("click", () => {
+        state._userToggledLang = true;
+        state.lang = state.lang === "en" ? "ar" : "en";
+        state.smm.services = [];
+        state.smm.categories = [];
+        loadCatalog();
+      });
 
       document.getElementById("searchInput").addEventListener("input", (e) => {
         state.query = e.target.value || "";

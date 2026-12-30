@@ -14,8 +14,12 @@ const {
   escapeHtml,
   getUserDisplayCurrency,
   formatUsdInCurrency,
+  formatRubInCurrency,
   formatUserBalance,
+  formatUsd,
+  getUserUsdBalance,
 } = require("../utils/formatters");
+const { getUserLang } = require("../locales");
 
 const READY_SERVICES = {
   tg: {
@@ -23,26 +27,40 @@ const READY_SERVICES = {
     prefix: "tg_ready",
     searchState: "TG_READY_SEARCH",
     titleAr: "أرقام تيليجرام جاهزة مع كود فوري ومضمون",
+    titleEn: "Ready Telegram Numbers with Instant Guaranteed Code",
     itemAr: "رقم تيليجرام",
+    itemEn: "Telegram number",
     appNameAr: "تيليجرام (Telegram) ✈️",
+    appNameEn: "Telegram ✈️",
     appShortAr: "تيليجرام",
+    appShortEn: "Telegram",
     bannerAr: "𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  |  𝐓𝐆 𝐑𝐞𝐚𝐝𝐲",
+    bannerEn: "𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  |  𝐓𝐆 𝐑𝐞𝐚𝐝𝐲",
     buyMoreTextAr: "⚡ شراء رقم تيليجرام آخر",
+    buyMoreTextEn: "⚡ Buy Another Telegram Number",
     txType: "tg_ready_purchase",
     headerBadgeAr: "شراء رقم تيليجرام جاهز ومضمون",
+    headerBadgeEn: "Buy Ready Guaranteed Telegram Number",
   },
   wa: {
     code: "wa",
     prefix: "wa_ready",
     searchState: "WA_READY_SEARCH",
     titleAr: "أرقام واتساب جاهزة مع كود فوري ومضمون",
+    titleEn: "Ready WhatsApp Numbers with Instant Guaranteed Code",
     itemAr: "رقم واتساب",
+    itemEn: "WhatsApp number",
     appNameAr: "واتساب (WhatsApp) 🟢",
+    appNameEn: "WhatsApp 🟢",
     appShortAr: "واتساب",
+    appShortEn: "WhatsApp",
     bannerAr: "𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  |  𝐖𝐀 𝐑𝐞𝐚𝐝𝐲",
+    bannerEn: "𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  |  𝐖𝐀 𝐑𝐞𝐚𝐝𝐲",
     buyMoreTextAr: "⚡ شراء رقم واتساب آخر",
+    buyMoreTextEn: "⚡ Buy Another WhatsApp Number",
     txType: "wa_ready_purchase",
     headerBadgeAr: "شراء رقم واتساب جاهز ومضمون",
+    headerBadgeEn: "Buy Ready Guaranteed WhatsApp Number",
   },
 };
 
@@ -437,15 +455,17 @@ async function getReadyTelegramCountries(appStore = null, options = {}) {
 /**
  * Build the Inline Keyboard for Ready Numbers (Telegram or WhatsApp)
  */
-function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode = "tg", displayCurrency = "USD", backCallback = "menu:main") {
+function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode = "tg", displayCurrency = "USD", backCallback = "menu:main", lang = "ar") {
   const meta = getReadyServiceMeta(serviceCode);
+  const isEn = lang === "en";
   const keyboard = [];
 
   const formatBtnLabel = (c) => {
     const stockTag = c.isLive ? (c.stock > 0 ? ` (${c.stock})` : " (0)") : "";
-    const p = formatUsdInCurrency(c.priceUsd, displayCurrency);
+    const p = formatUsdInCurrency(c.priceUsd, "USD");
+    const cName = isEn ? (c.name_en || c.name_ar) : (c.name_ar || c.name_en);
     if (c.isStorm || !c.dialCode) {
-      return `${c.flag} ${c.name_ar} ¦ ${p}${stockTag}`;
+      return `${c.flag} ${cName} ¦ ${p}${stockTag}`;
     }
     return `${c.flag}${c.code}+${c.dialCode} ¦ ${p}${stockTag}`;
   };
@@ -481,16 +501,21 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
   }
 
   keyboard.push([
-    { text: "🔄 تحديث الأسعار والكميات", callback_data: `${meta.prefix}:refresh:${page}` },
+    { text: isEn ? "🔄 Refresh Prices & Stock" : "🔄 تحديث الأسعار والكميات", callback_data: `${meta.prefix}:refresh:${page}` },
   ]);
 
   keyboard.push([
-    { text: "🖥️ تغيير السيرفر", callback_data: `${meta.prefix}:servers` },
-    { text: "🔍 بحث", callback_data: `${meta.prefix}:search` },
+    { text: isEn ? "🖥️ Switch Server" : "🖥️ تغيير السيرفر", callback_data: `${meta.prefix}:servers` },
+    { text: isEn ? "🔍 Search" : "🔍 بحث", callback_data: `${meta.prefix}:search` },
   ]);
 
   keyboard.push([
-    { text: backCallback === "menu:digital_hub" ? "🔙 رجوع إلى الرشق والخدمات" : "🔙 القائمة الرئيسية", callback_data: backCallback },
+    {
+      text: backCallback === "menu:digital_hub"
+        ? (isEn ? "🔙 Back to Digital Hub" : "🔙 رجوع إلى الرشق والخدمات")
+        : (isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية"),
+      callback_data: backCallback,
+    },
   ]);
 
   return { inline_keyboard: keyboard };
@@ -498,20 +523,29 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
 
 /**
  * Send the Server Selection Menu FIRST when user taps Ready Telegram (or Ready WhatsApp servers button).
- * Matches the exact TopSIM card design and dynamically displays all enabled providers.
+ * Servers are stacked vertically (1 per row).
  */
 async function sendReadyServersMenu(bot, chatId, user, options = {}, serviceCode = "tg") {
+  const lang = getUserLang(user);
+  const isEn = lang === "en";
   const meta = getReadyServiceMeta(serviceCode);
   const svcConfig = getReadyServiceConfig(meta.code, options.appStore || null);
+  const appNameLabel = isEn ? meta.appNameEn : meta.appNameAr;
 
   if (svcConfig.enabled === false) {
-    const pausedText = [
-      `⏸️ <b>قسم ${meta.appNameAr} متوقف مؤقتاً للصيانة</b>`,
-      `━━━━━━━━━━━━━━━━━━━━`,
-      svcConfig.maintenanceMessage || `نعمل على تحديث هذا القسم وسيعود للعمل قريباً.`,
-    ].join("\n");
+    const pausedText = isEn
+      ? [
+          `⏸️ <b>${appNameLabel} is temporarily paused for maintenance</b>`,
+          `━━━━━━━━━━━━━━━━━━━━`,
+          svcConfig.maintenanceMessage || "We are updating this section and will be back shortly.",
+        ].join("\n")
+      : [
+          `⏸️ <b>قسم ${appNameLabel} متوقف مؤقتاً للصيانة</b>`,
+          `━━━━━━━━━━━━━━━━━━━━`,
+          svcConfig.maintenanceMessage || `نعمل على تحديث هذا القسم وسيعود للعمل قريباً.`,
+        ].join("\n");
     const pausedMarkup = {
-      inline_keyboard: [[{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }]],
+      inline_keyboard: [[{ text: isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية", callback_data: "menu:main" }]],
     };
     if (options.messageId) {
       try {
@@ -527,55 +561,78 @@ async function sendReadyServersMenu(bot, chatId, user, options = {}, serviceCode
   }
 
   const providers = getReadyProvidersMeta(meta.code, options.appStore || null);
-  const RLM = "\u200F";
+  const RLM = isEn ? "" : "\u200F";
   const displayBal = formatUserBalance(user);
   const isWa = meta.code === "wa";
 
-  const textLines = isWa
-    ? [
-        `${RLM}<b>شراء أرقام واتساب جاهزة.</b>`,
-        ``,
-        `${RLM}ضمان استلام الكود والتفعيل.`,
-        `${RLM}أرقام عالية الجودة ومضمونة.`,
-        `${RLM}استرجاع الرصيد تلقائياً عند عدم وصول الكود.`,
-        ``,
-        `${RLM}إجمالي رصيدك = <code>${escapeHtml(displayBal)}</code>`,
-      ]
-    : [
-        `${RLM}<b>شراء حسابات تيليجرام جاهزة.</b>`,
-        ``,
-        `${RLM}ضمان استلام الكود والتفعيل.`,
-        `${RLM}حسابات عالية الجودة [No Spam].`,
-        `${RLM}يمكنك الحصول على الرمز مرة أخرى.`,
-        ``,
-        `${RLM}إجمالي رصيدك = <code>${escapeHtml(displayBal)}</code>`,
-      ];
+  const textLines = isEn
+    ? (isWa
+        ? [
+            "<b>Buy Ready WhatsApp Numbers</b>",
+            "",
+            "• Guaranteed OTP delivery & activation.",
+            "• High quality & verified numbers.",
+            "• Automatic balance refund if code doesn't arrive.",
+            "",
+            `Your Balance = <code>${escapeHtml(displayBal)} USD</code>`,
+            "",
+            "⬇️ Choose a server below:",
+          ]
+        : [
+            "<b>Buy Ready Telegram Accounts</b>",
+            "",
+            "• Guaranteed OTP delivery & activation.",
+            "• High quality accounts [No Spam].",
+            "• Instant resend code support.",
+            "",
+            `Your Balance = <code>${escapeHtml(displayBal)} USD</code>`,
+            "",
+            "⬇️ Choose a server below:",
+          ])
+    : (isWa
+        ? [
+            `${RLM}<b>شراء أرقام واتساب جاهزة.</b>`,
+            ``,
+            `${RLM}ضمان استلام الكود والتفعيل.`,
+            `${RLM}أرقام عالية الجودة ومضمونة.`,
+            `${RLM}استرجاع الرصيد تلقائياً عند عدم وصول الكود.`,
+            ``,
+            `${RLM}إجمالي رصيدك = <code>${escapeHtml(displayBal)} USD</code>`,
+          ]
+        : [
+            `${RLM}<b>شراء حسابات تيليجرام جاهزة.</b>`,
+            ``,
+            `${RLM}ضمان استلام الكود والتفعيل.`,
+            `${RLM}حسابات عالية الجودة [No Spam].`,
+            `${RLM}يمكنك الحصول على الرمز مرة أخرى.`,
+            ``,
+            `${RLM}إجمالي رصيدك = <code>${escapeHtml(displayBal)} USD</code>`,
+          ]);
 
   const rows = [];
   if (providers.length > 0) {
-    for (let i = 0; i < providers.length; i += 2) {
-      const row = [];
-      const p1 = providers[i];
-      row.push({
-        text: p1.name,
-        callback_data: `${meta.prefix}:server:${p1.publicId}`,
-      });
-      if (i + 1 < providers.length) {
-        const p2 = providers[i + 1];
-        row.push({
-          text: p2.name,
-          callback_data: `${meta.prefix}:server:${p2.publicId}`,
-        });
-      }
-      rows.push(row);
-    }
+    providers.forEach((p, idx) => {
+      rows.push([
+        {
+          text: isEn ? `🖥️ Server ${idx + 1}` : `🖥️ سيرفر ${idx + 1}`,
+          callback_data: `${meta.prefix}:server:${p.publicId}`,
+        },
+      ]);
+    });
   } else {
-    textLines.push(``, `${RLM}⚠️ لا توجد سيرفرات متوفرة حالياً.`);
+    textLines.push("", isEn ? "⚠️ No servers available right now." : `${RLM}⚠️ لا توجد سيرفرات متوفرة حالياً.`);
   }
   const backCb = options.returnTo === "menu:digital_hub"
     ? "menu:digital_hub"
     : getReadyOrigin(user?.userId || chatId, meta.code);
-  rows.push([{ text: backCb === "menu:digital_hub" ? "🔙 رجوع إلى الرشق والخدمات" : "رجوع .", callback_data: backCb }]);
+  rows.push([
+    {
+      text: backCb === "menu:digital_hub"
+        ? (isEn ? "🔙 Back to Digital Hub" : "🔙 رجوع إلى الرشق والخدمات")
+        : (isEn ? "🔙 Back" : "🔙 رجوع"),
+      callback_data: backCb,
+    },
+  ]);
 
   const reply_markup = { inline_keyboard: rows };
   const text = textLines.join("\n");
@@ -601,17 +658,30 @@ async function sendReadyServersMenu(bot, chatId, user, options = {}, serviceCode
  * Send the main Ready Numbers catalog for Telegram or WhatsApp
  */
 async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceCode = "tg") {
+  const lang = getUserLang(user);
+  const isEn = lang === "en";
   const meta = getReadyServiceMeta(serviceCode);
   const svcConfig = getReadyServiceConfig(meta.code, options.appStore || null);
+  const appNameLabel = isEn ? meta.appNameEn : meta.appNameAr;
+  const appShortLabel = isEn ? meta.appShortEn : meta.appShortAr;
+  const bannerLabel = isEn ? meta.bannerEn : meta.bannerAr;
+  const titleLabel = isEn ? meta.titleEn : meta.titleAr;
+  const itemLabel = isEn ? meta.itemEn : meta.itemAr;
 
   if (svcConfig.enabled === false) {
-    const pausedText = [
-      `⏸️ <b>قسم ${meta.appNameAr} متوقف مؤقتاً للصيانة</b>`,
-      `━━━━━━━━━━━━━━━━━━━━`,
-      svcConfig.maintenanceMessage || `نعمل على تحديث هذا القسم وسيعود للعمل قريباً.`,
-    ].join("\n");
+    const pausedText = isEn
+      ? [
+          `⏸️ <b>${appNameLabel} is temporarily paused for maintenance</b>`,
+          `━━━━━━━━━━━━━━━━━━━━`,
+          svcConfig.maintenanceMessage || "We are updating this section and will be back shortly.",
+        ].join("\n")
+      : [
+          `⏸️ <b>قسم ${appNameLabel} متوقف مؤقتاً للصيانة</b>`,
+          `━━━━━━━━━━━━━━━━━━━━`,
+          svcConfig.maintenanceMessage || `نعمل على تحديث هذا القسم وسيعود للعمل قريباً.`,
+        ].join("\n");
     const pausedMarkup = {
-      inline_keyboard: [[{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }]],
+      inline_keyboard: [[{ text: isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية", callback_data: "menu:main" }]],
     };
     if (options.messageId) {
       try {
@@ -652,20 +722,36 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
         }
       }
     }
-    const emptyText = [
-      `💠  <b>${meta.bannerAr}</b>  💠`,
-      `• ⚡ <b>${meta.titleAr}</b> ⚡ •`,
-      `━━━━━━━━━━━━━━━━━━━━`,
-      catalog.configuredProvidersCount === 0
-        ? `⚠️ <b>لم يتم ربط أي مزود API لقسم ${meta.appShortAr} حالياً.</b>\n\n<i>للحفاظ على دقة الأسعار ومنع أي خسارة، لا يتم عرض أسعار تقديرية أو عشوائية.</i>${isAdmin ? "\n\n🔧 <i>للمالك: أضف <code>TGSTOREX_API_KEY</code> في متغيرات البيئة على Render أو أضف المزود من لوحة الإدارة.</i>" : ""}`
-        : `🟡 <b>لا تتوفر أرقام حية حالياً أو تعذر جلب الأسعار من المزود.</b>\n\nاضغط «🔄 تحديث» للمحاولة مرة أخرى أو راجع إعدادات المزود من لوحة الإدارة.`,
-      ...(adminErrLines.length ? [`\n🔧 <b>سبب الخطأ (ظاهر للمالك فقط):</b>\n${adminErrLines.join("\n")}`] : []),
-      `━━━━━━━━━━━━━━━━━━━━`,
-    ].join("\n");
+    const emptyText = isEn
+      ? [
+          `💠  <b>${bannerLabel}</b>  💠`,
+          `• ⚡ <b>${titleLabel}</b> ⚡ •`,
+          `━━━━━━━━━━━━━━━━━━━━`,
+          catalog.configuredProvidersCount === 0
+            ? `⚠️ <b>No API provider is configured for ${appShortLabel} right now.</b>`
+            : `🟡 <b>No live numbers available right now.</b>\n\nTap «🔄 Refresh» to retry.`,
+          ...(adminErrLines.length ? [`\n🔧 <b>Error (Admin only):</b>\n${adminErrLines.join("\n")}`] : []),
+          `━━━━━━━━━━━━━━━━━━━━`,
+        ].join("\n")
+      : [
+          `💠  <b>${bannerLabel}</b>  💠`,
+          `• ⚡ <b>${titleLabel}</b> ⚡ •`,
+          `━━━━━━━━━━━━━━━━━━━━`,
+          catalog.configuredProvidersCount === 0
+            ? `⚠️ <b>لم يتم ربط أي مزود API لقسم ${appShortLabel} حالياً.</b>\n\n<i>للحفاظ على دقة الأسعار ومنع أي خسارة، لا يتم عرض أسعار تقديرية أو عشوائية.</i>${isAdmin ? "\n\n🔧 <i>للمالك: أضف <code>TGSTOREX_API_KEY</code> في متغيرات البيئة على Render أو أضف المزود من لوحة الإدارة.</i>" : ""}`
+            : `🟡 <b>لا تتوفر أرقام حية حالياً أو تعذر جلب الأسعار من المزود.</b>\n\nاضغط «🔄 تحديث» للمحاولة مرة أخرى أو راجع إعدادات المزود من لوحة الإدارة.`,
+          ...(adminErrLines.length ? [`\n🔧 <b>سبب الخطأ (ظاهر للمالك فقط):</b>\n${adminErrLines.join("\n")}`] : []),
+          `━━━━━━━━━━━━━━━━━━━━`,
+        ].join("\n");
     const emptyMarkup = {
       inline_keyboard: [
-        [{ text: "🔄 تحديث الأسعار والكميات", callback_data: `${meta.prefix}:refresh:0` }],
-        [{ text: backCb === "menu:digital_hub" ? "🔙 رجوع إلى الرشق والخدمات" : "🔙 القائمة الرئيسية", callback_data: backCb }],
+        [{ text: isEn ? "🔄 Refresh Prices & Stock" : "🔄 تحديث الأسعار والكميات", callback_data: `${meta.prefix}:refresh:0` }],
+        [{
+          text: backCb === "menu:digital_hub"
+            ? (isEn ? "🔙 Back to Digital Hub" : "🔙 رجوع إلى الرشق والخدمات")
+            : (isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية"),
+          callback_data: backCb,
+        }],
       ],
     };
     if (options.messageId) {
@@ -685,21 +771,29 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
   const slice = allCountries.slice(safePage * ITEMS_PER_PAGE, (safePage + 1) * ITEMS_PER_PAGE);
 
-  const liveLine = `🟢 <b>أسعار وكميات حقيقية 100%</b> من <code>${catalog.liveProvidersCount}</code> موقع (<code>${allCountries.length}</code> دولة متوفرة)`;
+  const text = isEn
+    ? [
+        `💠  <b>${bannerLabel}</b>  💠`,
+        `• ⚡ <b>${titleLabel}</b> ⚡ •`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `✦ <b>Instant Delivery:</b> Code arrives immediately upon request`,
+        `✦ <b>Full Protection:</b> Automatic refund if code fails to arrive`,
+        `✦ 🟢 <b>100% Live Stock & USD Prices</b> (${allCountries.length} countries available)`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `👇 <b>Choose a country to buy your ${itemLabel}:</b>`,
+      ].join("\n")
+    : [
+        `💠  <b>${bannerLabel}</b>  💠`,
+        `• ⚡ <b>${titleLabel}</b> ⚡ •`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `✦ <b>تسليم فوري:</b> الكود يصل مباشرة عند الطلب`,
+        `✦ <b>ضمان كامل:</b> إمكانية الإلغاء واسترجاع الرصيد قبل وصول الكود`,
+        `✦ 🟢 <b>أسعار وكميات حقيقية 100%</b> من <code>${catalog.liveProvidersCount}</code> موقع (<code>${allCountries.length}</code> دولة متوفرة)`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `👇 <b>اختر الدولة التي تريد شراء ${itemLabel} لها:</b>`,
+      ].join("\n");
 
-  const text = [
-    `💠  <b>${meta.bannerAr}</b>  💠`,
-    `• ⚡ <b>${meta.titleAr}</b> ⚡ •`,
-    `━━━━━━━━━━━━━━━━━━━━`,
-    `✦ <b>تسليم فوري:</b> الكود يصل مباشرة عند الطلب`,
-    `✦ <b>ضمان كامل:</b> إمكانية الإلغاء واسترجاع الرصيد قبل وصول الكود`,
-    `✦ ${liveLine}`,
-    `━━━━━━━━━━━━━━━━━━━━`,
-    `👇 <b>اختر الدولة التي تريد شراء ${meta.itemAr} لها:</b>`,
-  ].join("\n");
-
-  const displayCurrency = getUserDisplayCurrency(user);
-  const reply_markup = buildReadyKeyboard(slice, safePage, totalPages, meta.code, displayCurrency, getReadyOrigin(user?.userId || chatId, meta.code));
+  const reply_markup = buildReadyKeyboard(slice, safePage, totalPages, meta.code, "USD", getReadyOrigin(user?.userId || chatId, meta.code), lang);
 
   if (options.messageId) {
     try {
@@ -730,6 +824,8 @@ async function sendReadyWhatsAppMenu(bot, chatId, user, page = 0, options = {}) 
  * Send Details for a specific country
  */
 async function sendReadyCountryDetails(bot, chatId, user, countryId, page = 0, options = {}, serviceCode = "tg") {
+  const lang = getUserLang(user);
+  const isEn = lang === "en";
   const meta = getReadyServiceMeta(serviceCode);
   const activeServer = String(options.providerKey || getSelectedReadyServer(user?.userId || chatId, meta.code) || "all");
   const allCountries = await getReadyCountries(meta.code, options.appStore || null, {
@@ -738,14 +834,13 @@ async function sendReadyCountryDetails(bot, chatId, user, countryId, page = 0, o
   const country = allCountries.find((c) => String(c.id) === String(countryId));
 
   if (!country) {
-    const oosText = [
-      `⚠️ <b>نفد المخزون الحي لهذه الدولة حالياً أو لم يعد السعر متوفراً.</b>`,
-      `اضغط «🔄 تحديث القائمة» لعرض الدول المتاحة بالأسعار الحقيقية.`,
-    ].join("\n");
+    const oosText = isEn
+      ? "⚠️ <b>Live stock for this country just sold out or price is unavailable.</b>\nTap «🔄 Refresh List» to load available countries."
+      : `⚠️ <b>نفد المخزون الحي لهذه الدولة حالياً أو لم يعد السعر متوفراً.</b>\nاضغط «🔄 تحديث القائمة» لعرض الدول المتاحة بالأسعار الحقيقية.`;
     const oosMarkup = {
       inline_keyboard: [
-        [{ text: "🔄 تحديث القائمة", callback_data: `${meta.prefix}:refresh:${page}` }],
-        [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
+        [{ text: isEn ? "🔄 Refresh List" : "🔄 تحديث القائمة", callback_data: `${meta.prefix}:refresh:${page}` }],
+        [{ text: isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
       ],
     };
     if (options.messageId) {
@@ -761,28 +856,37 @@ async function sendReadyCountryDetails(bot, chatId, user, countryId, page = 0, o
     return await bot.sendMessage(chatId, oosText, { parse_mode: "HTML", reply_markup: oosMarkup });
   }
 
-  const userBal = Number(user.balance || 0);
-  const displayCurrency = getUserDisplayCurrency(user);
   const displayBal = formatUserBalance(user);
-  const displayPrice = formatUsdInCurrency(country.priceUsd, displayCurrency);
+  const displayPrice = formatUsdInCurrency(country.priceUsd, "USD");
+  const countryName = isEn ? (country.name_en || country.name_ar) : (country.name_ar || country.name_en);
+  const appNameLabel = isEn ? meta.appNameEn : meta.appNameAr;
 
-  const text = [
-    `<b>${meta.appNameAr}</b>`,
-    `━━━━━━━━━━━━━━━━━━━`,
-    `الدولة: ${country.flag} ${country.name_ar} (<code>+${country.dialCode}</code>)`,
-    `السعر: <code>${displayPrice}</code>`,
-    `المتاح: <code>${country.stock}</code>`,
-    `رصيدك: <code>${displayBal}</code>`,
-  ].join("\n");
+  const text = isEn
+    ? [
+        `<b>${appNameLabel}</b>`,
+        `━━━━━━━━━━━━━━━━━━━`,
+        `Country: ${country.flag} ${countryName} (<code>+${country.dialCode}</code>)`,
+        `Price: <code>${displayPrice} USD</code>`,
+        `Available Stock: <code>${country.stock}</code>`,
+        `Your Balance: <code>${displayBal} USD</code>`,
+      ].join("\n")
+    : [
+        `<b>${appNameLabel}</b>`,
+        `━━━━━━━━━━━━━━━━━━━`,
+        `الدولة: ${country.flag} ${countryName} (<code>+${country.dialCode}</code>)`,
+        `السعر: <code>${displayPrice} USD</code>`,
+        `المتاح: <code>${country.stock}</code>`,
+        `رصيدك: <code>${displayBal} USD</code>`,
+      ].join("\n");
 
   const keyboard = [
     [
       {
-        text: `شراء (${displayPrice})`,
+        text: isEn ? `Buy (${displayPrice})` : `شراء (${displayPrice})`,
         callback_data: `${meta.prefix}:buy:${country.id}:${page}`,
       },
     ],
-    [{ text: "رجوع", callback_data: `${meta.prefix}:page:${page}` }],
+    [{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: `${meta.prefix}:page:${page}` }],
   ];
 
   const reply_markup = { inline_keyboard: keyboard };
@@ -812,6 +916,8 @@ async function sendCountryDetails(bot, chatId, user, countryId, page = 0, option
  * Handle Country Search for tg or wa
  */
 async function handleReadyServiceSearch(bot, chatId, user, queryText, serviceCode = "tg", appStore = null) {
+  const lang = getUserLang(user);
+  const isEn = lang === "en";
   const meta = getReadyServiceMeta(serviceCode);
   const activeServer = getSelectedReadyServer(user?.userId || chatId, meta.code);
   const allCountries = await getReadyCountries(meta.code, appStore, {
@@ -830,23 +936,32 @@ async function handleReadyServiceSearch(bot, chatId, user, queryText, serviceCod
   if (!filtered.length) {
     return await bot.sendMessage(
       chatId,
-      `❌ لم يتم العثور على أي دولة تطابق: <b>${queryText}</b>\nيرجى المحاولة باسم الدولة (مثل: السعودية أو مصر) أو كود الاتصال (مثل: 966 أو 20).`,
+      isEn
+        ? `❌ No country matched: <b>${escapeHtml(queryText)}</b>\nTry a country name (e.g. Saudi Arabia, Egypt) or dial code (e.g. 966, 20).`
+        : `❌ لم يتم العثور على أي دولة تطابق: <b>${escapeHtml(queryText)}</b>\nيرجى المحاولة باسم الدولة (مثل: السعودية أو مصر) أو كود الاتصال (مثل: 966 أو 20).`,
       {
         parse_mode: "HTML",
         reply_markup: {
-          inline_keyboard: [[{ text: "🔙 عودة لقائمة الأرقام", callback_data: `${meta.prefix}:page:0` }]],
+          inline_keyboard: [[{ text: isEn ? "🔙 Back to Numbers" : "🔙 عودة لقائمة الأرقام", callback_data: `${meta.prefix}:page:0` }]],
         },
       }
     );
   }
 
-  const text = [
-    `💠  <b>نتائج البحث (${meta.appShortAr}) عن:</b> <i>${queryText}</i>`,
-    `━━━━━━━━━━━━━━━━━━━━`,
-    `اختر الدولة للشراء مباشرة:`,
-  ].join("\n");
+  const appShort = isEn ? meta.appShortEn : meta.appShortAr;
+  const text = isEn
+    ? [
+        `💠  <b>Search Results (${appShort}):</b> <i>${escapeHtml(queryText)}</i>`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `Choose a country to buy immediately:`,
+      ].join("\n")
+    : [
+        `💠  <b>نتائج البحث (${appShort}) عن:</b> <i>${escapeHtml(queryText)}</i>`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `اختر الدولة للشراء مباشرة:`,
+      ].join("\n");
 
-  const reply_markup = buildReadyKeyboard(filtered.slice(0, 20), 0, 1, meta.code, getUserDisplayCurrency(user), getReadyOrigin(user?.userId || chatId, meta.code));
+  const reply_markup = buildReadyKeyboard(filtered.slice(0, 20), 0, 1, meta.code, "USD", getReadyOrigin(user?.userId || chatId, meta.code), lang);
   return await bot.sendMessage(chatId, text, {
     parse_mode: "HTML",
     reply_markup,
@@ -861,8 +976,13 @@ async function handleReadySearch(bot, chatId, user, queryText) {
  * Execute Purchase of a Ready Number (Telegram or WhatsApp)
  */
 async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, serviceCode = "tg", appContext = null, queryId = null) {
+  const lang = getUserLang(user);
+  const isEn = lang === "en";
   const meta = getReadyServiceMeta(serviceCode);
   const svcConfig = getReadyServiceConfig(meta.code, appStore);
+  const appNameLabel = isEn ? meta.appNameEn : meta.appNameAr;
+  const appShortLabel = isEn ? meta.appShortEn : meta.appShortAr;
+  const itemLabel = isEn ? meta.itemEn : meta.itemAr;
   const alertPopup = async (msgText) => {
     if (!queryId || !bot || typeof bot.answerCallbackQuery !== "function") return false;
     try {
@@ -874,26 +994,26 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   };
 
   if (svcConfig.enabled === false) {
-    if (await alertPopup(`قسم ${meta.appNameAr} متوقف مؤقتاً للصيانة.`)) return false;
+    if (await alertPopup(isEn ? `${appNameLabel} is temporarily paused for maintenance.` : `قسم ${appNameLabel} متوقف مؤقتاً للصيانة.`)) return false;
     return await bot.sendMessage(
       chatId,
-      `⏸️ <b>قسم ${meta.appNameAr} متوقف مؤقتاً للصيانة.</b>`,
+      isEn ? `⏸️ <b>${appNameLabel} is temporarily paused for maintenance.</b>` : `⏸️ <b>قسم ${appNameLabel} متوقف مؤقتاً للصيانة.</b>`,
       {
         parse_mode: "HTML",
-        reply_markup: { inline_keyboard: [[{ text: "رجوع", callback_data: "menu:main" }]] },
+        reply_markup: { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:main" }]] },
       }
     );
   }
 
   const providerCandidates = getReadyProviderCandidates(meta.code, appStore);
   if (!providerCandidates.length) {
-    if (await alertPopup("الخدمة غير متاحة حالياً.")) return false;
+    if (await alertPopup(isEn ? "Service is currently unavailable." : "الخدمة غير متاحة حالياً.")) return false;
     return await bot.sendMessage(
       chatId,
-      `⚠️ <b>الخدمة غير متاحة حالياً.</b>`,
+      isEn ? "⚠️ <b>Service is currently unavailable.</b>" : `⚠️ <b>الخدمة غير متاحة حالياً.</b>`,
       {
         parse_mode: "HTML",
-        reply_markup: { inline_keyboard: [[{ text: "رجوع", callback_data: "menu:main" }]] },
+        reply_markup: { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:main" }]] },
       }
     );
   }
@@ -901,24 +1021,23 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   const currentUser = appStore && typeof appStore.findUserById === "function"
     ? (appStore.findUserById(user.userId) || user)
     : user;
-  const currentBal = Number(currentUser.balance || 0);
-  const displayCurrency = getUserDisplayCurrency(currentUser);
+  const currentBalUsd = getUserUsdBalance(currentUser);
   const displayBal = formatUserBalance(currentUser);
 
   const activeServer = getSelectedReadyServer(user?.userId || chatId, meta.code);
-  // Fast pre-check against cached price so insufficient balance pops up immediately without delay
   const cachedCountries = await getReadyCountries(meta.code, appStore, {
     forceRefresh: false,
     providerKey: activeServer !== "all" ? activeServer : undefined,
   });
   const cachedCountry = cachedCountries.find((c) => String(c.id) === String(countryId));
-  if (queryId && cachedCountry && Number(cachedCountry.priceRub || 0) > 0 && currentBal < cachedCountry.priceRub) {
-    const cachedPriceLabel = formatUsdInCurrency(cachedCountry.priceUsd, displayCurrency);
-    await alertPopup(`رصيدك غير كافٍ.\nالسعر: ${cachedPriceLabel}\nرصيدك: ${displayBal}`);
+  if (queryId && cachedCountry && Number(cachedCountry.priceUsd || 0) > 0 && currentBalUsd + 0.0001 < Number(cachedCountry.priceUsd || 0)) {
+    const cachedPriceLabel = formatUsdInCurrency(cachedCountry.priceUsd, "USD");
+    await alertPopup(isEn
+      ? `Insufficient balance.\nPrice: ${cachedPriceLabel} USD\nYour Balance: ${displayBal} USD`
+      : `رصيدك غير كافٍ.\nالسعر: ${cachedPriceLabel}\nرصيدك: ${displayBal}`);
     return false;
   }
 
-  // STRICT ANTI-LOSS GUARD: always force-refresh the live supplier price & stock right before buying
   const allCountries = await getReadyCountries(meta.code, appStore, {
     forceRefresh: true,
     providerKey: activeServer !== "all" ? activeServer : undefined,
@@ -926,35 +1045,38 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   const country = allCountries.find((c) => String(c.id) === String(countryId));
 
   if (!country || !country.isLive || !(country.stock > 0) || !(country.supplierUsd > 0) || country.priceUsd < country.supplierUsd) {
-    if (await alertPopup("نفد المخزون أو تغيّر السعر حالياً. لم يتم خصم أي مبلغ.")) return false;
+    if (await alertPopup(isEn ? "Out of stock or price changed. No balance was deducted." : "نفد المخزون أو تغيّر السعر حالياً. لم يتم خصم أي مبلغ.")) return false;
     return await bot.sendMessage(
       chatId,
-      `⚠️ <b>نفد المخزون أو تغيّر السعر حالياً. لم يتم خصم أي مبلغ.</b>`,
+      isEn ? "⚠️ <b>Out of stock or price changed. No balance was deducted.</b>" : `⚠️ <b>نفد المخزون أو تغيّر السعر حالياً. لم يتم خصم أي مبلغ.</b>`,
       {
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [{ text: "تحديث القائمة", callback_data: `${meta.prefix}:refresh:${page}` }],
-            [{ text: "رجوع", callback_data: "menu:main" }],
+            [{ text: isEn ? "🔄 Refresh List" : "تحديث القائمة", callback_data: `${meta.prefix}:refresh:${page}` }],
+            [{ text: isEn ? "🔙 Back" : "رجوع", callback_data: "menu:main" }],
           ],
         },
       }
     );
   }
 
-  const displayPrice = formatUsdInCurrency(country.priceUsd, displayCurrency);
+  const displayPrice = formatUsdInCurrency(country.priceUsd, "USD");
+  const countryName = isEn ? (country.name_en || country.name_ar) : (country.name_ar || country.name_en);
 
-  if (currentBal < country.priceRub) {
-    if (await alertPopup(`رصيدك غير كافٍ.\nالسعر: ${displayPrice}\nرصيدك: ${displayBal}`)) return false;
+  if (currentBalUsd + 0.0001 < Number(country.priceUsd || 0)) {
+    if (await alertPopup(isEn
+      ? `Insufficient balance.\nPrice: ${displayPrice} USD\nBalance: ${displayBal} USD`
+      : `رصيدك غير كافٍ.\nالسعر: ${displayPrice}\nرصيدك: ${displayBal}`)) return false;
     return await bot.sendMessage(
       chatId,
-      `⚠️ <b>رصيدك غير كافٍ.</b> (${displayPrice})`,
+      isEn ? `⚠️ <b>Insufficient balance.</b> (${displayPrice} USD)` : `⚠️ <b>رصيدك غير كافٍ.</b> (${displayPrice})`,
       {
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [{ text: "شحن الرصيد", callback_data: "service:balance_topup", style: "primary" }],
-            [{ text: "رجوع", callback_data: `${meta.prefix}:page:${page}` }],
+            [{ text: isEn ? "💳 Add Funds" : "شحن الرصيد", callback_data: "service:balance_topup", style: "primary" }],
+            [{ text: isEn ? "🔙 Back" : "رجوع", callback_data: `${meta.prefix}:page:${page}` }],
           ],
         },
       }
@@ -963,7 +1085,9 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
 
   const waitMsg = await bot.sendMessage(
     chatId,
-    `⏳ <b>جاري استخراج وتجهيز ${meta.itemAr} لدولة ${country.flag} ${country.name_ar}...</b>`,
+    isEn
+      ? `⏳ <b>Fetching & preparing ${itemLabel} for ${country.flag} ${countryName}...</b>`
+      : `⏳ <b>جاري استخراج وتجهيز ${itemLabel} لدولة ${country.flag} ${countryName}...</b>`,
     { parse_mode: "HTML" }
   );
 
@@ -1030,7 +1154,6 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
         break;
       }
       stormError = buyRes;
-      // Stop immediately on non-stock business errors
       if (["INSUFFICIENT_BALANCE", "PRICE_CHANGED", "SERVICE_DISABLED", "ORDERS_PAUSED", "RATE_LIMITED"].includes(buyRes.code)) {
         break;
       }
@@ -1056,17 +1179,29 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
       } catch (_) {}
     }
 
-    let errMessage = `⚠️ <b>عذراً، نفد المخزون المؤقت لـ ${meta.itemAr} في دولة ${country.flag} ${country.name_ar}!</b>`;
+    let errMessage = isEn
+      ? `⚠️ <b>Sorry, stock temporarily ran out for ${itemLabel} in ${country.flag} ${countryName}.</b>`
+      : `⚠️ <b>عذراً، نفد المخزون المؤقت لـ ${itemLabel} في دولة ${country.flag} ${countryName}!</b>`;
     if (stormError?.code === "INSUFFICIENT_BALANCE") {
-      errMessage = `⚠️ <b>عذراً، الخدمة غير متاحة مؤقتاً حالياً.</b>\n${isAdminUser(user.userId) ? `\n🔧 <i>للمالك فقط: رصيد حساب المزود غير كافٍ لشراء هذا الرقم.</i>` : "يرجى المحاولة لاحقاً أو التواصل مع الدعم."}`;
+      errMessage = isEn
+        ? `⚠️ <b>Sorry, this service is temporarily unavailable.</b>`
+        : `⚠️ <b>عذراً، الخدمة غير متاحة مؤقتاً حالياً.</b>\n${isAdminUser(user.userId) ? `\n🔧 <i>للمالك فقط: رصيد حساب المزود غير كافٍ لشراء هذا الرقم.</i>` : "يرجى المحاولة لاحقاً أو التواصل مع الدعم."}`;
     } else if (stormError?.code === "PRICE_CHANGED") {
-      errMessage = `⚠️ <b>تغيّر سعر الرقم للتو!</b>\nتم إيقاف الشراء تلقائياً لحمايتك ولم يتم خصم أي مبلغ. اضغط «تحديث القائمة» لعرض السعر الجديد.`;
+      errMessage = isEn
+        ? `⚠️ <b>Number price just changed!</b>\nPurchase stopped to protect your balance. Tap Refresh.`
+        : `⚠️ <b>تغيّر سعر الرقم للتو!</b>\nتم إيقاف الشراء تلقائياً لحمايتك ولم يتم خصم أي مبلغ. اضغط «تحديث القائمة» لعرض السعر الجديد.`;
     } else if (stormError?.code === "ORDERS_PAUSED" || stormError?.code === "SERVICE_UNAVAILABLE") {
-      errMessage = `⏸️ <b>استقبال الطلبات متوقف مؤقتاً.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد قليل.`;
+      errMessage = isEn
+        ? `⏸️ <b>Orders are temporarily paused.</b> Please try again shortly.`
+        : `⏸️ <b>استقبال الطلبات متوقف مؤقتاً.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد قليل.`;
     } else if (stormError?.code === "RATE_LIMITED") {
-      errMessage = `⏳ <b>ضغط طلبات مؤقت على الخادم.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد دقيقة.`;
+      errMessage = isEn
+        ? `⏳ <b>Server is busy right now.</b> Please try again in a minute.`
+        : `⏳ <b>ضغط طلبات مؤقت على الخادم.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد دقيقة.`;
     } else if (stormError?.code === "SERVICE_DISABLED") {
-      errMessage = `⚠️ <b>هذه الخدمة غير مفعّلة حالياً.</b>\n${isAdminUser(user.userId) ? `🔧 <i>للمالك فقط: فعّل خدمة ${meta.appShortAr} في إعدادات API للمزود.</i>` : ""}`;
+      errMessage = isEn
+        ? `⚠️ <b>This service is currently disabled.</b>`
+        : `⚠️ <b>هذه الخدمة غير مفعّلة حالياً.</b>\n${isAdminUser(user.userId) ? `🔧 <i>للمالك فقط: فعّل خدمة ${appShortLabel} في إعدادات API للمزود.</i>` : ""}`;
     }
 
     return await bot.sendMessage(
@@ -1074,21 +1209,25 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
       [
         errMessage,
         `━━━━━━━━━━━━━━━━━━━━`,
-        `لم يتم خصم أي مبلغ من رصيدك.`,
+        isEn ? "No balance was deducted from your account." : `لم يتم خصم أي مبلغ من رصيدك.`,
       ].join("\n"),
       {
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [{ text: "🔄 تحديث واختيار دولة أخرى", callback_data: `${meta.prefix}:refresh:${page}` }],
-            [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
+            [{ text: isEn ? "🔄 Refresh & Choose Another Country" : "🔄 تحديث واختيار دولة أخرى", callback_data: `${meta.prefix}:refresh:${page}` }],
+            [{ text: isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
           ],
         },
       }
     );
   }
 
-  appStore.deductBalance(user.userId, country.priceRub);
+  if (typeof appStore.spendUsdEquivalent === "function") {
+    appStore.spendUsdEquivalent(user.userId, country.priceUsd, Math.max(1, Number(svcConfig.exchangeRateRubPerUsd || RUB_PER_USD)));
+  } else {
+    appStore.deductBalance(user.userId, country.priceRub);
+  }
   appStore.incrementTransactions(user.userId);
   const actualMargin = Math.max(0, Number(svcConfig.profitMarginPercent ?? 30));
   const profitRub = actualMargin > 0
@@ -1133,46 +1272,68 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   }
 
   const dialSuffix = country.dialCode ? ` (<code>+${country.dialCode}</code>)` : "";
-  const phoneDisplay = phoneNumber ? `<code>+${phoneNumber}</code>` : `⏳ قيد التجهيز (طلب <code>${escapeHtml(activationId)}</code>)`;
+  const phoneDisplay = phoneNumber
+    ? `<code>+${phoneNumber}</code>`
+    : (isEn ? `⏳ Preparing (Order <code>${escapeHtml(activationId)}</code>)` : `⏳ قيد التجهيز (طلب <code>${escapeHtml(activationId)}</code>)`);
   const isReview = stormOrderStatus === "review";
+  const bannerLabel = isEn ? meta.bannerEn : meta.bannerAr;
 
-  const successText = [
-    `💠  <b>${meta.bannerAr}</b>  💠`,
-    isReview
-      ? `⏳ <b>طلبك قيد المراجعة والتجهيز لدى المزود</b>`
-      : `✅ <b>تم استخراج ${meta.itemAr} جاهز بنجاح!</b>`,
-    `━━━━━━━━━━━━━━━━━━━━`,
-    `🧾 <b>رقم الطلب:</b> <code>${escapeHtml(activationId)}</code>`,
-    `🌍 <b>الدولة:</b> ${country.flag} ${country.name_ar}${dialSuffix}`,
-    `📞 <b>الرقم:</b> ${phoneDisplay}`,
-    `🔑 <b>كود التفعيل:</b> ⏳ <b>في انتظار وصول الكود...</b>`,
-    ...(stormTwoFa ? [`🔐 <b>كلمة مرور التحقق بخطوتين (2FA):</b> <code>${escapeHtml(stormTwoFa)}</code>`] : []),
-    `💰 <b>السعر:</b> <code>${displayPrice}</code>`,
-    `⏱️ <b>الصلاحية:</b> ${isStormOrder && meta.code === "wa" ? "25 دقيقة" : "20 دقيقة"}`,
-    `━━━━━━━━━━━━━━━━━━━━`,
-    isReview
-      ? `💡 <i>الطلب قيد التحقق لدى المزود والمبلغ محجوز — لا تعِد الشراء واضغط «جلب الكود الآن» للمتابعة.</i>`
-      : `💡 <i>قم بنسخ الرقم وأدخله في تطبيق ${meta.appShortAr} لطلب كود الـ SMS. الكود سيصلك هنا تلقائياً!</i>`,
-  ].join("\n");
+  const successText = isEn
+    ? [
+        `💠  <b>${bannerLabel}</b>  💠`,
+        isReview
+          ? "⏳ <b>Order under provider verification</b>"
+          : `✅ <b>Your ready ${itemLabel} is generated!</b>`,
+        "━━━━━━━━━━━━━━━━━━━━",
+        `🧾 <b>Order ID:</b> <code>${escapeHtml(activationId)}</code>`,
+        `🌍 <b>Country:</b> ${country.flag} ${countryName}${dialSuffix}`,
+        `📞 <b>Number:</b> ${phoneDisplay}`,
+        `🔑 <b>Activation Code:</b> ⏳ <b>Waiting for SMS code...</b>`,
+        ...(stormTwoFa ? [`🔐 <b>2FA Password:</b> <code>${escapeHtml(stormTwoFa)}</code>`] : []),
+        `💰 <b>Price:</b> <code>${displayPrice} USD</code>`,
+        `⏱️ <b>Validity:</b> ${isStormOrder && meta.code === "wa" ? "25 minutes" : "20 minutes"}`,
+        "━━━━━━━━━━━━━━━━━━━━",
+        isReview
+          ? "💡 <i>Please wait and tap «Check Code Now» to continue.</i>"
+          : `💡 <i>Copy the number and enter it inside ${appShortLabel} to request the SMS code. It will appear here automatically!</i>`,
+      ].join("\n")
+    : [
+        `💠  <b>${bannerLabel}</b>  💠`,
+        isReview
+          ? `⏳ <b>طلبك قيد المراجعة والتجهيز لدى المزود</b>`
+          : `✅ <b>تم استخراج ${itemLabel} جاهز بنجاح!</b>`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        `🧾 <b>رقم الطلب:</b> <code>${escapeHtml(activationId)}</code>`,
+        `🌍 <b>الدولة:</b> ${country.flag} ${countryName}${dialSuffix}`,
+        `📞 <b>الرقم:</b> ${phoneDisplay}`,
+        `🔑 <b>كود التفعيل:</b> ⏳ <b>في انتظار وصول الكود...</b>`,
+        ...(stormTwoFa ? [`🔐 <b>كلمة مرور التحقق بخطوتين (2FA):</b> <code>${escapeHtml(stormTwoFa)}</code>`] : []),
+        `💰 <b>السعر:</b> <code>${displayPrice} USD</code>`,
+        `⏱️ <b>الصلاحية:</b> ${isStormOrder && meta.code === "wa" ? "25 دقيقة" : "20 دقيقة"}`,
+        `━━━━━━━━━━━━━━━━━━━━`,
+        isReview
+          ? `💡 <i>الطلب قيد التحقق لدى المزود والمبلغ محجوز — لا تعِد الشراء واضغط «جلب الكود الآن» للمتابعة.</i>`
+          : `💡 <i>قم بنسخ الرقم وأدخله في تطبيق ${appShortLabel} لطلب كود الـ SMS. الكود سيصلك هنا تلقائياً!</i>`,
+      ].join("\n");
 
   const actionRow = phoneNumber
     ? [
-      { text: "📋 نسخ الرقم", callback_data: `${meta.prefix}:copy:${phoneNumber}` },
-      { text: "🔄 جلب الكود الآن", callback_data: `${meta.prefix}:check:${chosenProvider}:${activationId}:${country.priceRub}` },
+      { text: isEn ? "📋 Copy Number" : "📋 نسخ الرقم", callback_data: `${meta.prefix}:copy:${phoneNumber}` },
+      { text: isEn ? "🔄 Check Code Now" : "🔄 جلب الكود الآن", callback_data: `${meta.prefix}:check:${chosenProvider}:${activationId}:${country.priceRub}` },
     ]
-    : [{ text: "🔄 تحديث الحالة والكود", callback_data: `${meta.prefix}:check:${chosenProvider}:${activationId}:${country.priceRub}` }];
+    : [{ text: isEn ? "🔄 Refresh Status & Code" : "🔄 تحديث الحالة والكود", callback_data: `${meta.prefix}:check:${chosenProvider}:${activationId}:${country.priceRub}` }];
 
   const secondaryRow = isTgstorexOrder
-    ? [{ text: "🔁 إعادة إرسال الكود", callback_data: `tg_ready:resend:${chosenProvider}:${activationId}` }]
+    ? [{ text: isEn ? "🔁 Resend Code" : "🔁 إعادة إرسال الكود", callback_data: `tg_ready:resend:${chosenProvider}:${activationId}` }]
     : (isStormOrder && meta.code === "tg"
-      ? [{ text: "🚪 إنهاء جلسة الرقم (Logout)", callback_data: `tg_ready:logout:${chosenProvider}:${activationId}` }]
-      : [{ text: "❌ إلغاء واسترجاع الرصيد", callback_data: `${meta.prefix}:cancel:${chosenProvider}:${activationId}:${country.priceRub}` }]);
+      ? [{ text: isEn ? "🚪 Logout Number Session" : "🚪 إنهاء جلسة الرقم (Logout)", callback_data: `tg_ready:logout:${chosenProvider}:${activationId}` }]
+      : [{ text: isEn ? "❌ Cancel & Refund" : "❌ إلغاء واسترجاع الرصيد", callback_data: `${meta.prefix}:cancel:${chosenProvider}:${activationId}:${country.priceRub}` }]);
 
   const orderMarkup = {
     inline_keyboard: [
       actionRow,
       secondaryRow,
-      [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
+      [{ text: isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
     ],
   };
 
@@ -1211,6 +1372,10 @@ async function executeReadyTelegramBuy(bot, chatId, user, countryId, page, appSt
  * Helper to finalize & notify when an activation code arrives
  */
 async function finalizeCodeReceived(bot, chatId, userId, providerKey, activationId, phoneNumber, country, messageId, appStore, meta, txId, appContext, priceLabel, code, createdAt, twoFactorPassword = null, isStormOrder = false) {
+  const userObj = appStore && typeof appStore.findUserById === "function" ? appStore.findUserById(userId) : null;
+  const lang = getUserLang(userObj);
+  const isEn = lang === "en";
+
   if (appStore) {
     const updatePayload = {
       status: "completed",
@@ -1236,7 +1401,7 @@ async function finalizeCodeReceived(bot, chatId, userId, providerKey, activation
     countryName: country?.name_ar || "غير محدد",
     countryFlag: country?.flag || "🌍",
     userId,
-    priceLabel: priceLabel || `${country?.priceRub || 0} ₽`,
+    priceLabel: priceLabel || formatUsdInCurrency(country?.priceUsd || 0, "USD"),
     code,
     createdAt,
     finishedAt: new Date(),
@@ -1245,23 +1410,37 @@ async function finalizeCodeReceived(bot, chatId, userId, providerKey, activation
 
   const afterButtons = [
     ...(isStormOrder && meta.code === "tg"
-      ? [[{ text: "🚪 إنهاء جلسة الرقم (Logout)", callback_data: `tg_ready:logout:${providerKey}:${activationId}` }]]
+      ? [[{ text: isEn ? "🚪 Logout Number Session" : "🚪 إنهاء جلسة الرقم (Logout)", callback_data: `tg_ready:logout:${providerKey}:${activationId}` }]]
       : []),
-    [{ text: meta.buyMoreTextAr, callback_data: `${meta.prefix}:page:0` }],
-    [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
+    [{ text: isEn ? meta.buyMoreTextEn : meta.buyMoreTextAr, callback_data: `${meta.prefix}:page:0` }],
+    [{ text: isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
   ];
+
+  const appShortLabel = isEn ? meta.appShortEn : meta.appShortAr;
+  const bannerLabel = isEn ? meta.bannerEn : meta.bannerAr;
+  const cName = isEn ? (country?.name_en || country?.name_ar || "") : (country?.name_ar || country?.name_en || "");
 
   await bot.sendMessage(
     chatId,
-    [
-      `🎉 <b>وصل كود تفعيل ${meta.appShortAr} بنجاح!</b> ⚡`,
-      `━━━━━━━━━━━━━━━━━━━━`,
-      `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
-      `🔑 <b>كود التفعيل:</b> <code>${escapeHtml(code)}</code>`,
-      ...(twoFactorPassword ? [`🔐 <b>كلمة مرور التحقق بخطوتين (2FA):</b> <code>${escapeHtml(twoFactorPassword)}</code>`] : []),
-      `━━━━━━━━━━━━━━━━━━━━`,
-      `✅ <i>تم تفعيل الحساب بنجاح! شكراً لاستخدامك خدمات TopSIM.</i>`,
-    ].join("\n"),
+    isEn
+      ? [
+          `🎉 <b>${appShortLabel} Activation Code Received!</b> ⚡`,
+          "━━━━━━━━━━━━━━━━━━━━",
+          `📞 <b>Number:</b> <code>+${phoneNumber}</code>`,
+          `🔑 <b>Code:</b> <code>${escapeHtml(code)}</code>`,
+          ...(twoFactorPassword ? [`🔐 <b>2FA Password:</b> <code>${escapeHtml(twoFactorPassword)}</code>`] : []),
+          "━━━━━━━━━━━━━━━━━━━━",
+          "✅ <i>Account activated successfully! Thank you for choosing TopSIM.</i>",
+        ].join("\n")
+      : [
+          `🎉 <b>وصل كود تفعيل ${appShortLabel} بنجاح!</b> ⚡`,
+          `━━━━━━━━━━━━━━━━━━━━`,
+          `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
+          `🔑 <b>كود التفعيل:</b> <code>${escapeHtml(code)}</code>`,
+          ...(twoFactorPassword ? [`🔐 <b>كلمة مرور التحقق بخطوتين (2FA):</b> <code>${escapeHtml(twoFactorPassword)}</code>`] : []),
+          `━━━━━━━━━━━━━━━━━━━━`,
+          `✅ <i>تم تفعيل الحساب بنجاح! شكراً لاستخدامك خدمات TopSIM.</i>`,
+        ].join("\n"),
     {
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: afterButtons },
@@ -1271,17 +1450,29 @@ async function finalizeCodeReceived(bot, chatId, userId, providerKey, activation
   if (messageId) {
     try {
       await bot.editMessageText(
-        [
-          `💠  <b>${meta.bannerAr}</b>  💠`,
-          `✅ <b>تم استلام كود التفعيل بنجاح!</b>`,
-          `━━━━━━━━━━━━━━━━━━━━`,
-          `🌍 <b>الدولة:</b> ${country?.flag || "🌍"} ${country?.name_ar || ""}`,
-          `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
-          `🔑 <b>الكود:</b> <code>${escapeHtml(code)}</code> ✅`,
-          ...(twoFactorPassword ? [`🔐 <b>كلمة مرور 2FA:</b> <code>${escapeHtml(twoFactorPassword)}</code>`] : []),
-          `━━━━━━━━━━━━━━━━━━━━`,
-          `<i>الحساب مفعل وجاهز للاستخدام.</i>`,
-        ].join("\n"),
+        isEn
+          ? [
+              `💠  <b>${bannerLabel}</b>  💠`,
+              "✅ <b>Activation code received!</b>",
+              "━━━━━━━━━━━━━━━━━━━━",
+              `🌍 <b>Country:</b> ${country?.flag || "🌍"} ${cName}`,
+              `📞 <b>Number:</b> <code>+${phoneNumber}</code>`,
+              `🔑 <b>Code:</b> <code>${escapeHtml(code)}</code> ✅`,
+              ...(twoFactorPassword ? [`🔐 <b>2FA Password:</b> <code>${escapeHtml(twoFactorPassword)}</code>`] : []),
+              "━━━━━━━━━━━━━━━━━━━━",
+              "<i>Account is active and ready.</i>",
+            ].join("\n")
+          : [
+              `💠  <b>${bannerLabel}</b>  💠`,
+              `✅ <b>تم استلام كود التفعيل بنجاح!</b>`,
+              `━━━━━━━━━━━━━━━━━━━━`,
+              `🌍 <b>الدولة:</b> ${country?.flag || "🌍"} ${cName}`,
+              `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
+              `🔑 <b>الكود:</b> <code>${escapeHtml(code)}</code> ✅`,
+              ...(twoFactorPassword ? [`🔐 <b>كلمة مرور 2FA:</b> <code>${escapeHtml(twoFactorPassword)}</code>`] : []),
+              `━━━━━━━━━━━━━━━━━━━━`,
+              `<i>الحساب مفعل وجاهز للاستخدام.</i>`,
+            ].join("\n"),
         {
           chat_id: chatId,
           message_id: messageId,
@@ -1318,10 +1509,13 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
       : (appStore?.getLatestTransactionByActivationId ? appStore.getLatestTransactionByActivationId(activationId) : null);
 
     if (latestTx && ["cancelled", "refunded", "completed"].includes(String(latestTx.status || "").toLowerCase())) {
-      return false; // Already finalized or refunded — prevent double refund
+      return false;
     }
 
     const refundAmount = Number(latestTx?.amount || country?.priceRub || 0);
+    const refundUsdText = latestTx?.details?.priceUsd
+      ? `$${formatUsd(latestTx.details.priceUsd)}`
+      : formatRubInCurrency(refundAmount, "USD", RUB_PER_USD);
     const targetTxId = latestTx?.id || txId;
     if (targetTxId && appStore?.updateTransactionById) {
       appStore.updateTransactionById(targetTxId, {
@@ -1340,23 +1534,36 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
       appStore.decrementTransactions(userId);
     }
 
+    const userObj = appStore?.findUserById ? appStore.findUserById(userId) : null;
+    const lang = getUserLang(userObj);
+    const isEn = lang === "en";
+
     await safeTelegramCall("startSmsPoller.autoRefund", () =>
       bot.sendMessage(
         chatId,
-        [
-          `⏱️ <b>انتهت مهلة انتظار كود التفعيل (${timeoutMinutes} دقيقة)</b>`,
-          `━━━━━━━━━━━━━━━━━━━━`,
-          `🧾 <b>رقم الطلب:</b> <code>${escapeHtml(activationId)}</code>`,
-          `💰 <b>تم استرجاع المبلغ تلقائياً:</b> <code>${refundAmount} ₽</code>`,
-          `━━━━━━━━━━━━━━━━━━━━`,
-          `<i>يمكنك طلب رقم جديد في أي وقت.</i>`,
-        ].join("\n"),
+        isEn
+          ? [
+              `⏱️ <b>Verification timeout expired (${timeoutMinutes} min)</b>`,
+              "━━━━━━━━━━━━━━━━━━━━",
+              `🧾 <b>Order ID:</b> <code>${escapeHtml(activationId)}</code>`,
+              `💰 <b>Automatically Refunded:</b> <code>${refundUsdText} USD</code>`,
+              "━━━━━━━━━━━━━━━━━━━━",
+              "<i>You can request a new number anytime.</i>",
+            ].join("\n")
+          : [
+              `⏱️ <b>انتهت مهلة انتظار كود التفعيل (${timeoutMinutes} دقيقة)</b>`,
+              `━━━━━━━━━━━━━━━━━━━━`,
+              `🧾 <b>رقم الطلب:</b> <code>${escapeHtml(activationId)}</code>`,
+              `💰 <b>تم استرجاع المبلغ تلقائياً:</b> <code>${refundUsdText} USD</code>`,
+              `━━━━━━━━━━━━━━━━━━━━`,
+              `<i>يمكنك طلب رقم جديد في أي وقت.</i>`,
+            ].join("\n"),
         {
           parse_mode: "HTML",
           reply_markup: {
             inline_keyboard: [
-              [{ text: meta.buyMoreTextAr, callback_data: `${meta.prefix}:page:0` }],
-              [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
+              [{ text: isEn ? meta.buyMoreTextEn : meta.buyMoreTextAr, callback_data: `${meta.prefix}:page:0` }],
+              [{ text: isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
             ],
           },
         }
@@ -1527,6 +1734,11 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
  */
 async function handleCheckSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, serviceCode = "tg", appContext = null) {
   const meta = getReadyServiceMeta(serviceCode);
+  const userObj = appStore && typeof appStore.findUserById === "function" ? appStore.findUserById(query.from?.id) : null;
+  const lang = getUserLang(userObj);
+  const isEn = lang === "en";
+  const appShortLabel = isEn ? meta.appShortEn : meta.appShortAr;
+
   try {
     const provObj = getSmsProvider(providerKey) || {};
     const tx = appStore && typeof appStore.getLatestTransactionByActivationId === "function"
@@ -1543,7 +1755,9 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
       if (!st.ok) {
         await safeTelegramCall("handleCheckSms.stormErr", () =>
           bot.answerCallbackQuery(query.id, {
-            text: st.message ? `⏳ ${st.message.slice(0, 120)}` : "تعذر التحقق حالياً، جاري المحاولة تلقائياً.",
+            text: st.message
+              ? `⏳ ${st.message.slice(0, 120)}`
+              : (isEn ? "Checking automatically, please wait..." : "تعذر التحقق حالياً، جاري المحاولة تلقائياً."),
             show_alert: false,
           })
         );
@@ -1563,7 +1777,8 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
           countryName: tx?.details?.countryName || "غير محدد",
           countryFlag: tx?.details?.flag || "🌍",
           userId: tx?.userId || query.from?.id || 0,
-          priceLabel: `${Number(tx?.amount || priceRub || 0)} ₽`,
+          priceUsd: tx?.details?.priceUsd,
+          priceRub: tx?.amount || priceRub || 0,
           code: st.code || "",
           createdAt: tx?.createdAt || new Date(),
           finishedAt: new Date(),
@@ -1571,14 +1786,19 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
         }, appContext).catch(() => {});
 
         await safeTelegramCall("handleCheckSms.stormOk", () =>
-          bot.answerCallbackQuery(query.id, { text: `🎉 وصل الكود: ${st.code || "مكتمل"}`, show_alert: true })
+          bot.answerCallbackQuery(query.id, {
+            text: isEn ? `🎉 Code arrived: ${st.code || "Completed"}` : `🎉 وصل الكود: ${st.code || "مكتمل"}`,
+            show_alert: true,
+          })
         );
         await bot.sendMessage(
           chatId,
           [
-            `🔔 <b>كود التفعيل (${meta.appShortAr}):</b> <code>${escapeHtml(st.code || "")}</code>`,
-            ...(st.phoneNumber ? [`📞 <b>الرقم:</b> <code>+${st.phoneNumber}</code>`] : []),
-            ...(st.twoFactorPassword ? [`🔐 <b>كلمة مرور التحقق بخطوتين (2FA):</b> <code>${escapeHtml(st.twoFactorPassword)}</code>`] : []),
+            isEn
+              ? `🔔 <b>Activation Code (${appShortLabel}):</b> <code>${escapeHtml(st.code || "")}</code>`
+              : `🔔 <b>كود التفعيل (${appShortLabel}):</b> <code>${escapeHtml(st.code || "")}</code>`,
+            ...(st.phoneNumber ? [`📞 <b>${isEn ? "Number" : "الرقم"}:</b> <code>+${st.phoneNumber}</code>`] : []),
+            ...(st.twoFactorPassword ? [`🔐 <b>${isEn ? "2FA Password" : "كلمة مرور التحقق بخطوتين (2FA)"}:</b> <code>${escapeHtml(st.twoFactorPassword)}</code>`] : []),
           ].join("\n"),
           { parse_mode: "HTML" }
         );
@@ -1586,12 +1806,16 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
       }
 
       if (["waiting", "pending", "settling", "review"].includes(st.orderStatus)) {
-        const statusAr = st.orderStatus === "review"
-          ? "قيد التحقق لدى المزود (لا تعِد الشراء)"
-          : (st.orderStatus === "settling" ? "جارٍ التحقق النهائي" : "لم يصل الكود بعد");
+        const statusMsg = isEn
+          ? (st.orderStatus === "review"
+              ? "Under provider verification"
+              : (st.orderStatus === "settling" ? "Finalizing" : "Code has not arrived yet"))
+          : (st.orderStatus === "review"
+              ? "قيد التحقق لدى المزود (لا تعِد الشراء)"
+              : (st.orderStatus === "settling" ? "جارٍ التحقق النهائي" : "لم يصل الكود بعد"));
         await safeTelegramCall("handleCheckSms.stormWait", () =>
           bot.answerCallbackQuery(query.id, {
-            text: `⏳ ${statusAr}${st.secondsLeft ? ` — المتبقي: ${Math.ceil(st.secondsLeft / 60)} د` : ""}`,
+            text: `⏳ ${statusMsg}${st.secondsLeft ? ` — ${Math.ceil(st.secondsLeft / 60)}m` : ""}`,
             show_alert: true,
           })
         );
@@ -1599,7 +1823,7 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
       }
 
       await safeTelegramCall("handleCheckSms.stormOther", () =>
-        bot.answerCallbackQuery(query.id, { text: `الحالة: ${st.orderStatus}`, show_alert: false })
+        bot.answerCallbackQuery(query.id, { text: isEn ? `Status: ${st.orderStatus}` : `الحالة: ${st.orderStatus}`, show_alert: false })
       );
       return true;
     }
@@ -1621,7 +1845,8 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
         countryName: tx?.details?.countryName || "غير محدد",
         countryFlag: tx?.details?.flag || "🌍",
         userId: tx?.userId || query.from?.id || 0,
-        priceLabel: `${Number(tx?.amount || priceRub || 0)} ₽`,
+        priceUsd: tx?.details?.priceUsd,
+        priceRub: tx?.amount || priceRub || 0,
         code,
         createdAt: tx?.createdAt || new Date(),
         finishedAt: new Date(),
@@ -1629,13 +1854,15 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
       }, appContext).catch(() => {});
       await safeTelegramCall("handleCheckSms.ok", () =>
         bot.answerCallbackQuery(query.id, {
-          text: `🎉 وصل الكود: ${code}`,
+          text: isEn ? `🎉 Code received: ${code}` : `🎉 وصل الكود: ${code}`,
           show_alert: true,
         })
       );
       await bot.sendMessage(
         chatId,
-        `🔔 <b>كود التفعيل (${meta.appShortAr}):</b> <code>${code}</code>`,
+        isEn
+          ? `🔔 <b>Activation Code (${appShortLabel}):</b> <code>${escapeHtml(code)}</code>`
+          : `🔔 <b>كود التفعيل (${appShortLabel}):</b> <code>${escapeHtml(code)}</code>`,
         { parse_mode: "HTML" }
       );
       return true;
@@ -1644,7 +1871,9 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
     if (resText === "STATUS_WAIT_CODE") {
       await safeTelegramCall("handleCheckSms.wait", () =>
         bot.answerCallbackQuery(query.id, {
-          text: `⏳ لم يصل الكود بعد، يرجى طلب الكود من داخل ${meta.appShortAr} والانتظار ثوانٍ.`,
+          text: isEn
+            ? `⏳ Code hasn't arrived yet. Request it in ${appShortLabel} and wait a few seconds.`
+            : `⏳ لم يصل الكود بعد، يرجى طلب الكود من داخل ${appShortLabel} والانتظار ثوانٍ.`,
           show_alert: true,
         })
       );
@@ -1653,7 +1882,7 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
 
     await safeTelegramCall("handleCheckSms.other", () =>
       bot.answerCallbackQuery(query.id, {
-        text: `الحالة: ${resText}`,
+        text: isEn ? `Status: ${resText}` : `الحالة: ${resText}`,
         show_alert: false,
       })
     );
@@ -1661,7 +1890,7 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
   } catch (err) {
     await safeTelegramCall("handleCheckSms.err", () =>
       bot.answerCallbackQuery(query.id, {
-        text: "تعذر التحقق حالياً، جاري المحاولة تلقائياً.",
+        text: isEn ? "Checking automatically, please retry shortly." : "تعذر التحقق حالياً، جاري المحاولة تلقائياً.",
         show_alert: false,
       })
     );
@@ -1674,6 +1903,10 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
  */
 async function handleCancelSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, serviceCode = "tg") {
   const meta = getReadyServiceMeta(serviceCode);
+  const userObj = appStore && typeof appStore.findUserById === "function" ? appStore.findUserById(query.from?.id) : null;
+  const lang = getUserLang(userObj);
+  const isEn = lang === "en";
+
   try {
     const existingTx = appStore && typeof appStore.getLatestTransactionByActivationId === "function"
       ? appStore.getLatestTransactionByActivationId(activationId)
@@ -1681,7 +1914,7 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
 
     if (existingTx && Number(existingTx.userId) !== Number(query.from?.id)) {
       await safeTelegramCall("handleCancelSms.unauth", () =>
-        bot.answerCallbackQuery(query.id, { text: "⛔ هذا الطلب لا يخص حسابك.", show_alert: true })
+        bot.answerCallbackQuery(query.id, { text: isEn ? "⛔ This order does not belong to you." : "⛔ هذا الطلب لا يخص حسابك.", show_alert: true })
       );
       return true;
     }
@@ -1690,19 +1923,21 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
       await safeTelegramCall("handleCancelSms.already", () =>
         bot.answerCallbackQuery(query.id, {
           text: existingTx.status === "completed"
-            ? "✅ تم استلام كود هذا الرقم بالفعل، لا يمكن إلغاؤه."
-            : "ℹ️ تم إلغاء هذا الطلب واسترجاع رصيده مسبقاً.",
+            ? (isEn ? "✅ Code already received for this number, cancellation not allowed." : "✅ تم استلام كود هذا الرقم بالفعل، لا يمكن إلغاؤه.")
+            : (isEn ? "ℹ️ Order already canceled and refunded." : "ℹ️ تم إلغاء هذا الطلب واسترجاع رصيده مسبقاً."),
           show_alert: true,
         })
       );
       return true;
     }
 
-    // لا إلغاء ولا استرجاع بدون سجل شراء يخص هذا المستخدم
     const guard = require("./refundGuard");
     if (!guard.peekRefundable(appStore, activationId, query.from?.id)) {
       await safeTelegramCall("handleCancelSms.denied", () =>
-        bot.answerCallbackQuery(query.id, { text: guard.REFUND_DENIED_AR.slice(0, 190), show_alert: true })
+        bot.answerCallbackQuery(query.id, {
+          text: isEn ? "⛔ Cannot cancel or refund this order right now." : guard.REFUND_DENIED_AR.slice(0, 190),
+          show_alert: true,
+        })
       );
       return true;
     }
@@ -1719,7 +1954,9 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
       if (!st.ok || !st.refunded) {
         await safeTelegramCall("handleCancelSms.tgxNoCancel", () =>
           bot.answerCallbackQuery(query.id, {
-            text: "ℹ️ أرقام تيليجرام الجاهزة لا تدعم الإلغاء بعد استخراجها. استخدم زر «جلب الكود» أو «إعادة إرسال الكود».",
+            text: isEn
+              ? "ℹ️ Ready Telegram numbers do not support cancellation after issuance. Use Check Code or Resend Code."
+              : "ℹ️ أرقام تيليجرام الجاهزة لا تدعم الإلغاء بعد استخراجها. استخدم زر «جلب الكود» أو «إعادة إرسال الكود».",
             show_alert: true,
           })
         );
@@ -1730,7 +1967,9 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
     if (isStorm && meta.code === "tg") {
       await safeTelegramCall("handleCancelSms.stormTgNoCancel", () =>
         bot.answerCallbackQuery(query.id, {
-          text: "ℹ️ أرقام تيليجرام الجاهزة لا تدعم الإلغاء أو الاسترجاع بعد استخراجها، استخدم زر تسجيل الخروج بعد الدخول.",
+          text: isEn
+            ? "ℹ️ Ready Telegram numbers cannot be canceled after issuance. Use Logout after signing in."
+            : "ℹ️ أرقام تيليجرام الجاهزة لا تدعم الإلغاء أو الاسترجاع بعد استخراجها، استخدم زر تسجيل الخروج بعد الدخول.",
           show_alert: true,
         })
       );
@@ -1744,7 +1983,9 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
           const mins = Math.max(1, Math.ceil((cancelRes.secondsLeft || 60) / 60));
           await safeTelegramCall("handleCancelSms.waitCancel", () =>
             bot.answerCallbackQuery(query.id, {
-              text: `⏳ لا يمكن الإلغاء قبل انتهاء المهلة (متبقٍ حوالي ${mins} دقيقة).`,
+              text: isEn
+                ? `⏳ Cannot cancel before cooldown expires (~${mins} min remaining).`
+                : `⏳ لا يمكن الإلغاء قبل انتهاء المهلة (متبقٍ حوالي ${mins} دقيقة).`,
               show_alert: true,
             })
           );
@@ -1752,7 +1993,9 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
         }
         await safeTelegramCall("handleCancelSms.stormCancelErr", () =>
           bot.answerCallbackQuery(query.id, {
-            text: `⚠️ تعذر الإلغاء الآن: ${(cancelRes.message || cancelRes.code || "").slice(0, 110)}`,
+            text: isEn
+              ? `⚠️ Unable to cancel right now: ${(cancelRes.message || cancelRes.code || "").slice(0, 110)}`
+              : `⚠️ تعذر الإلغاء الآن: ${(cancelRes.message || cancelRes.code || "").slice(0, 110)}`,
             show_alert: true,
           })
         );
@@ -1765,13 +2008,15 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
         }
         await safeTelegramCall("handleCancelSms.lateCode", () =>
           bot.answerCallbackQuery(query.id, {
-            text: `🎉 وصل الكود في اللحظة الأخيرة: ${cancelRes.code}`,
+            text: isEn ? `🎉 Code just arrived: ${cancelRes.code}` : `🎉 وصل الكود في اللحظة الأخيرة: ${cancelRes.code}`,
             show_alert: true,
           })
         );
         await bot.sendMessage(
           chatId,
-          `🔔 <b>وصل كود التفعيل في اللحظة الأخيرة ولم يُلغَ الطلب:</b> <code>${escapeHtml(cancelRes.code || "")}</code>`,
+          isEn
+            ? `🔔 <b>Code arrived at the last moment (order completed):</b> <code>${escapeHtml(cancelRes.code || "")}</code>`
+            : `🔔 <b>وصل كود التفعيل في اللحظة الأخيرة ولم يُلغَ الطلب:</b> <code>${escapeHtml(cancelRes.code || "")}</code>`,
           { parse_mode: "HTML" }
         );
         return true;
@@ -1780,17 +2025,22 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
       if (!cancelRes.refunded && !["cancelled", "expired", "failed"].includes(cancelRes.orderStatus)) {
         await safeTelegramCall("handleCancelSms.notConfirmed", () =>
           bot.answerCallbackQuery(query.id, {
-            text: `ℹ️ حالة الطلب لدى المزود: ${cancelRes.orderStatus} — لم يتم الاسترجاع بعد.`,
+            text: isEn
+              ? `ℹ️ Provider order status: ${cancelRes.orderStatus} — not refunded yet.`
+              : `ℹ️ حالة الطلب لدى المزود: ${cancelRes.orderStatus} — لم يتم الاسترجاع بعد.`,
             show_alert: true,
           })
         );
         return true;
       }
     } else {
-      const cancelResponse = await setSmsStatus(activationId, 8, providerKey); // 8 = cancel at provider
+      const cancelResponse = await setSmsStatus(activationId, 8, providerKey);
       if (!guard.providerCancelAccepted(cancelResponse)) {
         await safeTelegramCall("handleCancelSms.providerRefused", () =>
-          bot.answerCallbackQuery(query.id, { text: guard.REFUND_DENIED_AR.slice(0, 190), show_alert: true })
+          bot.answerCallbackQuery(query.id, {
+            text: isEn ? "⛔ Cancellation refused by server." : guard.REFUND_DENIED_AR.slice(0, 190),
+            show_alert: true,
+          })
         );
         return true;
       }
@@ -1799,6 +2049,9 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
     const claimed = guard.claimRefund(appStore, activationId, query.from?.id);
     if (!claimed) return true;
     const refundAmount = claimed.amount;
+    const refundUsdText = existingTx?.details?.priceUsd
+      ? `$${formatUsd(existingTx.details.priceUsd)}`
+      : formatRubInCurrency(refundAmount, "USD", RUB_PER_USD);
     appStore.updateTransactionById(claimed.tx.id, { status: "cancelled" });
 
     if (appStore && typeof appStore.addBalance === "function" && refundAmount > 0) {
@@ -1813,20 +2066,24 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
 
     await safeTelegramCall("handleCancelSms.done", () =>
       bot.answerCallbackQuery(query.id, {
-        text: `✅ تم إلغاء الرقم واسترجاع ${refundAmount} ₽ لرصيدك بنجاح!`,
+        text: isEn
+          ? `✅ Canceled and ${refundUsdText} USD refunded to your balance!`
+          : `✅ تم إلغاء الرقم واسترجاع ${refundUsdText} USD لرصيدك بنجاح!`,
         show_alert: true,
       })
     );
 
     await bot.sendMessage(
       chatId,
-      `✅ <b>تم إلغاء الطلب واسترجاع المبلغ (${refundAmount} ₽) إلى رصيدك بنجاح.</b>`,
+      isEn
+        ? `✅ <b>Order canceled and ${refundUsdText} USD refunded to your balance.</b>`
+        : `✅ <b>تم إلغاء الطلب واسترجاع المبلغ (${refundUsdText} USD) إلى رصيدك بنجاح.</b>`,
       {
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [{ text: meta.buyMoreTextAr, callback_data: `${meta.prefix}:page:0` }],
-            [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
+            [{ text: isEn ? meta.buyMoreTextEn : meta.buyMoreTextAr, callback_data: `${meta.prefix}:page:0` }],
+            [{ text: isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
           ],
         },
       }
@@ -1842,11 +2099,13 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
  * Handle STORM Telegram session logout (tg_logout)
  */
 async function handleStormTgLogout(bot, chatId, query, providerKey, activationId, appStore) {
+  const userObj = appStore && typeof appStore.findUserById === "function" ? appStore.findUserById(query.from?.id) : null;
+  const isEn = getUserLang(userObj) === "en";
   try {
     const existingTx = appStore?.getLatestTransactionByActivationId?.(activationId) || null;
     if (existingTx && Number(existingTx.userId) !== Number(query.from?.id)) {
       await safeTelegramCall("tgLogout.unauth", () =>
-        bot.answerCallbackQuery(query.id, { text: "⛔ هذا الطلب لا يخص حسابك.", show_alert: true })
+        bot.answerCallbackQuery(query.id, { text: isEn ? "⛔ This order does not belong to you." : "⛔ هذا الطلب لا يخص حسابك.", show_alert: true })
       );
       return true;
     }
@@ -1855,7 +2114,9 @@ async function handleStormTgLogout(bot, chatId, query, providerKey, activationId
     if (!res.ok) {
       await safeTelegramCall("tgLogout.err", () =>
         bot.answerCallbackQuery(query.id, {
-          text: `⚠️ تعذر تسجيل الخروج: ${(res.message || res.code || "").slice(0, 120)}`,
+          text: isEn
+            ? `⚠️ Failed to logout: ${(res.message || res.code || "").slice(0, 120)}`
+            : `⚠️ تعذر تسجيل الخروج: ${(res.message || res.code || "").slice(0, 120)}`,
           show_alert: true,
         })
       );
@@ -1865,11 +2126,13 @@ async function handleStormTgLogout(bot, chatId, query, providerKey, activationId
       appStore.updateTransactionById(existingTx.id, { status: "logged_out" });
     }
     await safeTelegramCall("tgLogout.ok", () =>
-      bot.answerCallbackQuery(query.id, { text: "✅ تم إنهاء جلسة الرقم بنجاح!", show_alert: true })
+      bot.answerCallbackQuery(query.id, { text: isEn ? "✅ Session logged out successfully!" : "✅ تم إنهاء جلسة الرقم بنجاح!", show_alert: true })
     );
     await bot.sendMessage(
       chatId,
-      `✅ <b>تم إنهاء جلسة رقم تيليجرام (طلب <code>${escapeHtml(activationId)}</code>) بنجاح.</b>`,
+      isEn
+        ? `✅ <b>Telegram number session (Order <code>${escapeHtml(activationId)}</code>) logged out successfully.</b>`
+        : `✅ <b>تم إنهاء جلسة رقم تيليجرام (طلب <code>${escapeHtml(activationId)}</code>) بنجاح.</b>`,
       { parse_mode: "HTML" }
     );
     return true;
@@ -1880,11 +2143,13 @@ async function handleStormTgLogout(bot, chatId, query, providerKey, activationId
 }
 
 async function handleTgstorexResendCode(bot, chatId, query, providerKey, activationId, appStore) {
+  const userObj = appStore && typeof appStore.findUserById === "function" ? appStore.findUserById(query.from?.id) : null;
+  const isEn = getUserLang(userObj) === "en";
   try {
     const existingTx = appStore?.getLatestTransactionByActivationId?.(activationId) || null;
     if (existingTx && Number(existingTx.userId) !== Number(query.from?.id)) {
       await safeTelegramCall("tgxResend.unauth", () =>
-        bot.answerCallbackQuery(query.id, { text: "⛔ هذا الطلب لا يخص حسابك.", show_alert: true })
+        bot.answerCallbackQuery(query.id, { text: isEn ? "⛔ This order does not belong to you." : "⛔ هذا الطلب لا يخص حسابك.", show_alert: true })
       );
       return true;
     }
@@ -1895,7 +2160,7 @@ async function handleTgstorexResendCode(bot, chatId, query, providerKey, activat
     if (!res.ok) {
       await safeTelegramCall("tgxResend.err", () =>
         bot.answerCallbackQuery(query.id, {
-          text: `⚠️ ${(res.message || "تعذر إعادة إرسال الكود حالياً.").slice(0, 140)}`,
+          text: `⚠️ ${(res.message || (isEn ? "Failed to resend code right now." : "تعذر إعادة إرسال الكود حالياً.")).slice(0, 140)}`,
           show_alert: true,
         })
       );
@@ -1903,19 +2168,24 @@ async function handleTgstorexResendCode(bot, chatId, query, providerKey, activat
     }
     if (res.code) {
       await safeTelegramCall("tgxResend.okCode", () =>
-        bot.answerCallbackQuery(query.id, { text: `🎉 وصل الكود: ${res.code}`, show_alert: true })
+        bot.answerCallbackQuery(query.id, { text: isEn ? `🎉 Code received: ${res.code}` : `🎉 وصل الكود: ${res.code}`, show_alert: true })
       );
       await bot.sendMessage(
         chatId,
         [
-          `🔔 <b>كود التفعيل الجديد (تيليجرام):</b> <code>${escapeHtml(res.code)}</code>`,
-          ...(res.twoFactorPassword ? [`🔐 <b>كلمة مرور 2FA:</b> <code>${escapeHtml(res.twoFactorPassword)}</code>`] : []),
+          isEn
+            ? `🔔 <b>New Activation Code (Telegram):</b> <code>${escapeHtml(res.code)}</code>`
+            : `🔔 <b>كود التفعيل الجديد (تيليجرام):</b> <code>${escapeHtml(res.code)}</code>`,
+          ...(res.twoFactorPassword ? [`🔐 <b>${isEn ? "2FA Password" : "كلمة مرور 2FA"}:</b> <code>${escapeHtml(res.twoFactorPassword)}</code>`] : []),
         ].join("\n"),
         { parse_mode: "HTML" }
       );
     } else {
       await safeTelegramCall("tgxResend.okWait", () =>
-        bot.answerCallbackQuery(query.id, { text: "✅ تم طلب إعادة إرسال الكود، سيصلك خلال ثوانٍ.", show_alert: true })
+        bot.answerCallbackQuery(query.id, {
+          text: isEn ? "✅ Resend requested, code will arrive in seconds." : "✅ تم طلب إعادة إرسال الكود، سيصلك خلال ثوانٍ.",
+          show_alert: true,
+        })
       );
     }
     return true;

@@ -78,11 +78,11 @@ function getGlobalTopupKeyboard(lang = "ar") {
   };
 }
 
-function getStarsPayKeyboard(amountRub, lang = "ar") {
+function getStarsPayKeyboard(amountUsd, lang = "ar") {
   return {
     inline_keyboard: [
       [
-        { text: t(lang, "topup_pay_now"), callback_data: `topup:stars:pay:${amountRub}` },
+        { text: t(lang, "topup_pay_now"), callback_data: `topup:stars:pay:${amountUsd}` },
         { text: t(lang, "common_back"), callback_data: "topup:auto:stars" },
       ],
     ],

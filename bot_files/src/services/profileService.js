@@ -24,13 +24,12 @@ const { isAdminUser } = require("../config");
 const { getRecentErrors } = require("./errorLogger");
 const {
   escapeHtml,
-  formatRuble,
   formatUsd,
-  getUserUsdBalance,
-  getUserDisplayCurrency,
+  formatRubInCurrency,
   getCurrencyMeta,
   formatUserBalance,
   getDisplayName,
+  RUB_PER_USD,
 } = require("../utils/formatters");
 const { safeTelegramCall, isIgnorableTelegramError } = require("./telegramSafe");
 const { getUserLang, t } = require("../locales");
@@ -123,7 +122,7 @@ async function sendOrEditMessage(bot, chatId, text, replyMarkup, messageId, scop
 
 function buildMainMenuText(user) {
   const lang = getUserLang(user);
-  const name = escapeHtml(getDisplayName(user));
+  const name = escapeHtml(getDisplayName(user, lang));
   const formattedBal = formatUserBalance(user);
   const cfg = getRuntimeCustomEmojisConfig();
   const brandLabel = escapeHtml(cfg?.botBrandLabel || "TᴏᴘSɪᴍ | API");
@@ -163,16 +162,17 @@ function buildDigitalHubText(lang = "ar") {
     return [
       "🟢 <b>Boost & Digital Services</b>",
       FRAME,
-      "Fast, organized access to all digital services:",
+      "Fast, organized access to every service:",
       "",
-      "• 🌐 <b>Services Mini App</b> — Browse & order in one place",
-      "• 🚀 <b>Social Boost</b> (Server 1 / Server 2)",
-      "• ✈️ <b>Ready Telegram Numbers</b> • ⭐ <b>Telegram Stars</b>",
-      "• 💎 <b>Premium Subscriptions</b> • 💻 <b>Software Plans</b>",
-      "• 📱 <b>App Top-up</b> • 🎮 <b>Game Top-up</b>",
-      "• 💳 <b>Buy Cards</b> • 📧 <b>Temp Emails</b> • ☁️ <b>Cloud Services</b>",
+      "• 🌐 <b>All-in-One Mini App</b> — Full store inside Telegram",
+      "• 🚀 <b>Social Media Boost</b> (Server 1 / Server 2)",
+      "• ✈️ <b>Ready Telegram</b> • 🟢 <b>Ready WhatsApp</b>",
+      "• ⭐ <b>Telegram Stars</b> • 💎 <b>Telegram Premium</b>",
+      "• 🎮 <b>Game Top-up</b> • 📱 <b>App Top-up</b>",
+      "• 💳 <b>Buy Cards</b> • 💻 <b>Software Plans</b>",
+      "• ☁️ <b>Cloud Services</b> • 📧 <b>Temp Emails</b>",
       "",
-      "<i>💲 Prices are shown in USD ($) by default and only change if you update your currency in Account Settings.</i>",
+      "<i>💵 All prices are unified in US Dollars ($ USD).</i>",
       FRAME,
       "⬇️ Choose a service below:",
     ].join("\n");
@@ -183,14 +183,15 @@ function buildDigitalHubText(lang = "ar") {
     FRAME,
     "وصول سريع ومنظم لجميع الخدمات الرقمية:",
     "",
-    "• 🌐 <b>تطبيق الخدمات المصغر</b> — تصفح وطلب فوري",
-    "• 🚀 <b>رشق الحسابات والتطبيقات</b> (سيرفر 1 / سيرفر 2)",
-    "• ✈️ <b>أرقام تيليجرام جاهزة</b> • ⭐ <b>نجوم تيليجرام</b>",
-    "• 💎 <b>اشتراكات بريميوم</b> • 💻 <b>اشتراكات برامج</b>",
-    "• 📱 <b>شحن التطبيقات</b> • 🎮 <b>شحن الألعاب</b>",
-    "• 💳 <b>شراء بطاقات</b> • 📧 <b>إيميلات مؤقتة</b> • ☁️ <b>خدمات سحابية</b>",
+    "• 🌐 <b>تطبيق الخدمات الشامل</b> — متجر متكامل داخل تيليجرام",
+    "• 🚀 <b>الرشق والخدمات الاجتماعية</b> (سيرفر 1 / سيرفر 2)",
+    "• ✈️ <b>أرقام تيليجرام جاهزة</b> • 🟢 <b>أرقام واتساب جاهزة</b>",
+    "• ⭐ <b>نجوم تيليجرام</b> • 💎 <b>اشتراكات بريميوم</b>",
+    "• 🎮 <b>شحن الألعاب</b> • 📱 <b>شحن التطبيقات</b>",
+    "• 💳 <b>شراء بطاقات</b> • 💻 <b>اشتراكات برامج</b>",
+    "• ☁️ <b>خدمات سحابية</b> • 📧 <b>إيميلات مؤقتة</b>",
     "",
-    "<i>💲 الأسعار معروضة بالدولار ($) افتراضياً، وتتغير فقط إذا غيّرت العملة من إعدادات الحساب.</i>",
+    "<i>💵 جميع الأسعار موحدة بالدولار الأمريكي ($ USD) فقط.</i>",
     FRAME,
     "⬇️ اختر الخدمة المطلوبة من الأزرار أدناه:",
   ].join("\n");
@@ -198,13 +199,15 @@ function buildDigitalHubText(lang = "ar") {
 
 function buildApiKeyText(user, appStore = null) {
   const lang = getUserLang(user);
-  const name = escapeHtml(getDisplayName(user));
+  const name = escapeHtml(getDisplayName(user, lang));
   const plainKey = appStore && typeof appStore.getUserPlainApiKey === "function"
     ? appStore.getUserPlainApiKey(user?.userId)
     : revealUserApiKey(user);
   const stats = getUserApiStats(user, appStore);
+  const balanceUsdLabel = formatUserBalance(user || { balance: stats.balance });
+  const todaySpentUsdLabel = formatRubInCurrency(stats.todaySpent, "USD", RUB_PER_USD);
   const limitLabel = stats.dailyLimitRub > 0
-    ? (lang === "en" ? `${formatRuble(stats.dailyLimitRub)} RUB` : `${formatRuble(stats.dailyLimitRub)} ₽`)
+    ? `${formatRubInCurrency(stats.dailyLimitRub, "USD", RUB_PER_USD)} USD`
     : (lang === "en" ? "Unlimited" : "غير محدود");
   const ipLabel = stats.allowedIps.length > 0
     ? stats.allowedIps.map((ip) => escapeHtml(ip)).join(", ")
@@ -229,10 +232,10 @@ function buildApiKeyText(user, appStore = null) {
       `⚡ <b>Status:</b> ${statusLabel}`,
       FRAME,
       "📊 <b>Account & Usage Summary</b>",
-      `• 💰 <b>Balance:</b> <code>${formatRuble(stats.balance)} ₽</code>`,
+      `• 💰 <b>Balance:</b> <code>${balanceUsdLabel} USD</code>`,
       `• 🏷 <b>API Discount:</b> <code>${stats.discountPercent}%</code>`,
       `• 📦 <b>Total Orders:</b> <code>${stats.totalOrders}</code>`,
-      `• 🗓 <b>Today:</b> <code>${stats.todayOrders}</code> orders | <code>${formatRuble(stats.todaySpent)} ₽</code>`,
+      `• 🗓 <b>Today:</b> <code>${stats.todayOrders}</code> orders | <code>${todaySpentUsdLabel} USD</code>`,
       `• 📈 <b>Daily Limit:</b> <code>${escapeHtml(limitLabel)}</code>`,
       `• 🛡 <b>IP Restriction:</b> <code>${ipLabel}</code>`,
       FRAME,
@@ -253,10 +256,10 @@ function buildApiKeyText(user, appStore = null) {
     `⚡ <b>حالة المفتاح:</b> ${statusLabel}`,
     FRAME,
     "📊 <b>ملخص الإحصائيات والحدود</b>",
-    `• 💰 <b>الرصيد:</b> <code>${formatRuble(stats.balance)} ₽</code>`,
+    `• 💰 <b>الرصيد:</b> <code>${balanceUsdLabel} USD</code>`,
     `• 🏷 <b>الخصم:</b> <code>${stats.discountPercent}%</code>`,
     `• 📦 <b>الطلبات:</b> <code>${stats.totalOrders}</code>`,
-    `• 🗓 <b>اليوم:</b> <code>${stats.todayOrders}</code> عملية | <code>${formatRuble(stats.todaySpent)} ₽</code>`,
+    `• 🗓 <b>اليوم:</b> <code>${stats.todayOrders}</code> عملية | <code>${todaySpentUsdLabel} USD</code>`,
     `• 📈 <b>الحد اليومي:</b> <code>${escapeHtml(limitLabel)}</code>`,
     `• 🛡 <b>تقييد IP:</b> <code>${ipLabel}</code>`,
     FRAME,
@@ -337,36 +340,33 @@ function buildMoreText(lang) {
 function buildAccountText(user) {
   const lang = getUserLang(user);
   const username = user.username ? `@${escapeHtml(user.username)}` : (lang === "ar" ? "غير متوفر" : "Not set");
-  const curMeta = getCurrencyMeta(getUserDisplayCurrency(user));
+  const curMeta = getCurrencyMeta("USD");
   const displayBal = formatUserBalance(user);
-  const usdBalance = formatUsd(getUserUsdBalance(user));
 
   if (lang === "ar") {
     return vaultCard(
       "♦️ ❨ الـمـلـــف الـشـخـصـــي ❩ ♦️",
       [
-        `👤 الاسم: ${escapeHtml(getDisplayName(user))}`,
+        `👤 الاسم: ${escapeHtml(getDisplayName(user, lang))}`,
         `🔖 المعرف: ${username}`,
         `🆔 الآيدي: <code>${user.userId}</code>`,
-        `💱 عملة العرض: ${curMeta.flag} <b>${curMeta.name_ar}</b>`,
+        `💵 العملة المعتمدة: ${curMeta.flag} <b>${curMeta.name_ar}</b>`,
         `💰 رصيدك الحالي: <code>${displayBal}</code>`,
-        ...(curMeta.code !== "USD" ? [`💵 يعادل بالدولار: <code>$${usdBalance}</code>`] : []),
       ],
-      "⬇️ يمكنك تغيير العملة من الإعدادات في أي وقت ⬇️"
+      "⬇️ جميع الأسعار والأرصدة موحدة بالدولار ($ USD) ⬇️"
     );
   }
 
   return vaultCard(
     "♦️ ❨ P E R S O N A L  P R O F I L E ❩ ♦️",
     [
-      `👤 Name: ${escapeHtml(getDisplayName(user))}`,
+      `👤 Name: ${escapeHtml(getDisplayName(user, lang))}`,
       `🔖 Username: ${username}`,
       `🆔 ID: <code>${user.userId}</code>`,
-      `💱 Display Currency: ${curMeta.flag} <b>${curMeta.name_en}</b>`,
+      `💵 Currency: ${curMeta.flag} <b>${curMeta.name_en}</b>`,
       `💰 Balance: <code>${displayBal}</code>`,
-      ...(curMeta.code !== "USD" ? [`💵 USD Equivalent: <code>$${usdBalance}</code>`] : []),
     ],
-    "⬇️ You can change your currency anytime in Settings ⬇️"
+    "⬇️ All prices and balances are unified in US Dollars ($ USD) ⬇️"
   );
 }
 
@@ -377,8 +377,10 @@ function buildHistoryText(lang, transactions) {
       .map((tx, index) => {
         const status = String(tx.status || (lang === "ar" ? "مكتملة" : "Completed"));
         const service = String(tx.serviceKey || tx.type || "-");
-        const amount = Number(tx.amount || 0);
-        return `${index + 1}️⃣ ${escapeHtml(service)} - ${formatRuble(amount)} ${lang === "ar" ? "روبل" : "RUB"} - ${escapeHtml(status)}`;
+        const amountUsdText = String(tx.currency || "").toUpperCase() === "USD"
+          ? `$${formatUsd(Number(tx.amount || 0))}`
+          : formatRubInCurrency(Number(tx.amount || 0), "USD", RUB_PER_USD);
+        return `${index + 1}️⃣ ${escapeHtml(service)} - ${amountUsdText} - ${escapeHtml(status)}`;
       })
       .join("\n")
     : (lang === "ar" ? "لا توجد عمليات حالياً." : "No operations found yet.");
@@ -419,13 +421,14 @@ function buildVipInfoText(user) {
 
 function buildReferralText(lang, user, botUsername) {
   const link = `https://t.me/${botUsername}?start=${user.userId}`;
+  const bonusLabel = formatRubInCurrency(0.5, "USD", RUB_PER_USD, { precise: true });
 
   if (lang === "ar") {
     return [
       vaultCard(
         "♦️ ❨ نـظـــام الإحـالـــة والـربـــح ❩ ♦️",
         [
-          "💡 اربح (0.5 روبل) فور دخول أي شخص عبر رابطك.",
+          `💡 اربح (${bonusLabel}) فور دخول أي شخص عبر رابطك.`,
           "💡 ستحصل على (5%) من إجمالي مشترياته مدى الحياة.",
           "💡 ضاعف أرباحك بمشاركة الرابط في المجموعات والقنوات.",
         ],
@@ -441,7 +444,7 @@ function buildReferralText(lang, user, botUsername) {
     vaultCard(
       "♦️ ❨ R E F E R R A L  &  E A R N I N G S ❩ ♦️",
       [
-        "💡 Earn 0.5 RUB when someone joins via your link.",
+        `💡 Earn (${bonusLabel}) when someone joins via your link.`,
         "💡 Get 5% from their total purchases for life.",
         "💡 Share your link in groups/channels to grow profits.",
       ],
@@ -454,13 +457,14 @@ function buildReferralText(lang, user, botUsername) {
 }
 
 function buildReferralStatsText(lang, payload) {
+  const earningsUsd = formatRubInCurrency(payload.totalEarnings || 0, "USD", RUB_PER_USD);
   if (lang === "ar") {
     return vaultCard(
       "♦️ ❨ إحـصـائـيـــات فـريـقـــك ❩ ♦️",
       [
         `👥 إجمالي الدعوات: ${payload.totalInvites} مستخدم.`,
         `🛍️ المستخدمين النشطين (قاموا بالشراء): ${payload.activeUsers} مستخدم.`,
-        `💰 إجمالي الأرباح المكتسبة: ${payload.totalEarnings} روبل.`,
+        `💰 إجمالي الأرباح المكتسبة: ${earningsUsd}.`,
       ],
       "⬇️ استمر في النشر لزيادة أرباحك اليومية ⬇️"
     );
@@ -471,41 +475,41 @@ function buildReferralStatsText(lang, payload) {
     [
       `👥 Total invites: ${payload.totalInvites} users.`,
       `🛍️ Active users (purchased): ${payload.activeUsers} users.`,
-      `💰 Total earnings: ${payload.totalEarnings} RUB.`,
+      `💰 Total earnings: ${earningsUsd}.`,
     ],
     "⬇️ Keep sharing to increase your daily earnings ⬇️"
   );
 }
 
-function buildSettingsText(lang, currentCurrency = "USD") {
-  const curMeta = getCurrencyMeta(currentCurrency);
+function buildSettingsText(lang) {
+  const curMeta = getCurrencyMeta("USD");
   const curLine = lang === "ar"
-    ? `💱 <b>العملة الحالية:</b> ${curMeta.flag} ${curMeta.name_ar}`
-    : `💱 <b>Current Currency:</b> ${curMeta.flag} ${curMeta.name_en}`;
+    ? `💵 <b>العملة المعتمدة:</b> ${curMeta.flag} ${curMeta.name_ar}`
+    : `💵 <b>Active Currency:</b> ${curMeta.flag} ${curMeta.name_en}`;
   return [`<b>${t(lang, "settings_title")}</b>`, "", curLine, "", t(lang, "settings_body")].join("\n");
 }
 
-function buildCurrencyText(lang, currentCurrency = "USD") {
-  const curMeta = getCurrencyMeta(currentCurrency);
+function buildCurrencyText(lang) {
+  const curMeta = getCurrencyMeta("USD");
   if (lang === "en") {
     return vaultCard(
-      "💱 Choose Display Currency",
+      "💵 Bot Currency",
       [
-        `Current: ${curMeta.flag} <b>${curMeta.name_en}</b>`,
+        `Active Currency: ${curMeta.flag} <b>${curMeta.name_en}</b>`,
         "",
-        "Select any of the 5 supported currencies below. All balances and prices will update instantly.",
+        "All balances, numbers, boost packages, cards, and top-ups use US Dollars ($ USD) only.",
       ],
-      "Internal wallet security stays unchanged."
+      "USD pricing stays locked for consistent rates."
     );
   }
   return vaultCard(
-    "💱 اختيار عملة البوت",
+    "💵 عملة البوت المعتمدة",
     [
       `العملة الحالية: ${curMeta.flag} <b>${curMeta.name_ar}</b>`,
       "",
-      "اختر عملتك المفضلة من الخمس العملات بالأسفل ليظهر لك رصيدك وجميع الأسعار بها فوراً:",
+      "جميع الأرصدة والأسعار في البوت والخدمات والتطبيق المصغر موحدة بالدولار الأمريكي ($ USD) فقط.",
     ],
-    "يمكنك تغيير العملة في أي وقت من الإعدادات."
+    "تم اعتماد الدولار ($) لضمان ثبات ووضوح جميع الأسعار."
   );
 }
 
@@ -528,8 +532,8 @@ function buildTransferText(lang) {
     return vaultCard(
       "♦️ ❨ تـحـويـــل الـرصـيـــد ❩ ♦️",
       [
-        "💡 خدمة تتيح لك إرسال الرصيد لأصدقائك داخل البوت.",
-        "💡 التحويل فوري، والحد الأدنى للتحويل هو (10 روبل).",
+        "💡 خدمة تتيح لك إرسال الرصيد لأصدقائك داخل البوت بالدولار ($).",
+        "💡 التحويل فوري، والحد الأدنى للتحويل هو ($0.50 USD).",
         "💡 لا يمكن التراجع عن الحوالة بعد تأكيدها.",
       ],
       "⬇️ يرجى اختيار الإجراء المطلوب ⬇️"
@@ -539,8 +543,8 @@ function buildTransferText(lang) {
   return vaultCard(
     "♦️ ❨ B A L A N C E  T R A N S F E R ❩ ♦️",
     [
-      "💡 Send balance to your friends inside the bot.",
-      "💡 Transfer is instant. Minimum amount is 10 RUB.",
+      "💡 Send USD ($) balance to friends inside the bot.",
+      "💡 Transfer is instant. Minimum amount is $0.50 USD.",
       "💡 This operation cannot be reversed after confirmation.",
     ],
     "⬇️ Please choose the required action ⬇️"
@@ -556,9 +560,9 @@ function buildTransferPromptText(lang) {
         "💡 أي خطأ في الرقم قد يرسل الرصيد لشخص آخر.",
         "💡 الآيدي يتكون من أرقام فقط (مثال: 123456789).",
         "💡 السطر الأول: آيدي المستخدم",
-        "💡 السطر الثاني: عدد العملات",
+        "💡 السطر الثاني: المبلغ بالدولار ($)",
       ],
-      "⬇️ أرسل الآيدي الخاص بالمستلم والمبلغ في رسالة ⬇️"
+      "⬇️ أرسل الآيدي والمبلغ بالدولار في رسالة واحدة ⬇️"
     );
   }
 
@@ -569,20 +573,21 @@ function buildTransferPromptText(lang) {
       "💡 Any mistake may send balance to another user.",
       "💡 ID must contain digits only (example: 123456789).",
       "💡 Line 1: User ID",
-      "💡 Line 2: Amount",
+      "💡 Line 2: Amount in USD ($)",
     ],
-    "⬇️ Send receiver ID and amount in one message ⬇️"
+    "⬇️ Send receiver ID and USD amount in one message ⬇️"
   );
 }
 
 function buildTransferConfirmText(lang, payload) {
+  const amountUsd = formatUsd(payload.amountUsd ?? payload.amount ?? 0);
   if (lang === "ar") {
     return vaultCard(
       "♦️ ❨ تـأكـيـــد الـحـوالـــة ❩ ♦️",
       [
         `📤 من حسابك: ${escapeHtml(payload.senderName)}`,
         `📥 إلى حساب: ${escapeHtml(payload.receiverName)} (ID: ${payload.receiverId})`,
-        `💵 المبلغ المراد تحويله: ${payload.amount} روبل`,
+        `💵 المبلغ المراد تحويله: $${amountUsd} USD`,
       ],
       "⬇️ يرجى المراجعة والضغط على تأكيد لإرسال الحوالة ⬇️"
     );
@@ -593,7 +598,7 @@ function buildTransferConfirmText(lang, payload) {
     [
       `📤 From: ${escapeHtml(payload.senderName)}`,
       `📥 To: ${escapeHtml(payload.receiverName)} (ID: ${payload.receiverId})`,
-      `💵 Amount: ${payload.amount} RUB`,
+      `💵 Amount: $${amountUsd} USD`,
     ],
     "⬇️ Please review and confirm to send the transfer ⬇️"
   );
@@ -606,7 +611,10 @@ function buildTransferHistoryText(lang, transfers) {
       const directionEn = tx.type === "transfer_out" ? "Sent" : "Received";
       const direction = lang === "ar" ? directionAr : directionEn;
       const date = tx.createdAt || "-";
-      return `${index + 1}. ${direction} - ${formatRuble(tx.amount || 0)} ${lang === "ar" ? "روبل" : "RUB"} - ${date}`;
+      const amountLabel = String(tx.currency || "").toUpperCase() === "USD"
+        ? `$${formatUsd(tx.amount || 0)} USD`
+        : `${formatRubInCurrency(tx.amount || 0, "USD", RUB_PER_USD)} USD`;
+      return `${index + 1}. ${direction} - ${amountLabel} - ${date}`;
     }).join("\n")
     : (lang === "ar" ? "لا توجد حوالات حتى الآن." : "No transfer records yet.");
 
@@ -686,12 +694,14 @@ function buildAdminPanelText(lang, appStore = null) {
   const isMaintenance = typeof appStore.isMaintenanceMode === "function" ? appStore.isMaintenanceMode() : false;
   const maintenanceLabel = typeof appStore.getMaintenanceMessage === "function" ? appStore.getMaintenanceMessage() : "Bot stopped update";
 
+  const todayProfitsUsd = formatRubInCurrency(fin.todayProfitsRub || 0, "USD", RUB_PER_USD);
+
   return [
     "👑 <b>مركز قيادة المالك (سري للمالك فقط)</b>",
     FRAME,
     `🚦 <b>حالة البوت:</b> ${isMaintenance ? `🔴 <b>متوقف للصيانة</b> (<code>${maintenanceLabel}</code>)` : "🟢 <b>يعمل بشكل طبيعي</b>"}`,
-    `👥 <b>العملاء:</b> <code>${fin.totalUsers}</code> | <b>محافظ العملاء:</b> <code>$${formatUsd(fin.totalLiabilityUsd)}</code> (<code>${formatRuble(fin.totalRub)} ₽</code>)`,
-    `💹 <b>أرباح اليوم:</b> <code>${formatRuble(fin.todayProfitsRub)} ₽</code> | ⚠️ <b>أخطاء مسجلة:</b> <code>${errCount}</code>`,
+    `👥 <b>العملاء:</b> <code>${fin.totalUsers}</code> | <b>محافظ العملاء:</b> <code>$${formatUsd(fin.totalLiabilityUsd)}</code>`,
+    `💹 <b>أرباح اليوم:</b> <code>${todayProfitsUsd}</code> | ⚠️ <b>أخطاء مسجلة:</b> <code>${errCount}</code>`,
     FRAME,
     `${waCfg.enabled !== false ? "🟢" : "🔴"} <b>جاهز WhatsApp:</b> ${waCfg.enabled !== false ? "مفعّل" : "متوقف"} (${waCount} موقع | +${waCfg.profitMarginPercent ?? 30}%)`,
     `${tgCfg.enabled !== false ? "🟢" : "🔴"} <b>جاهز Telegram:</b> ${tgCfg.enabled !== false ? "مفعّل" : "متوقف"} (${tgCount} موقع | +${tgCfg.profitMarginPercent ?? 30}%)`,

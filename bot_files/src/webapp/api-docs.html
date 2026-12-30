@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>TopSIM API — مستندات الربط البرمجي</title>
+  <title>TopSIM API — Documentation</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
@@ -18,7 +18,6 @@
       --blue: #3b82f6;
       --blue-soft: rgba(59, 130, 246, 0.14);
       --amber: #f59e0b;
-      --danger: #ef4444;
       --code-bg: #060a13;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -41,6 +40,7 @@
       margin-bottom: 14px;
     }
     .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .hero-right { display: flex; align-items: center; gap: 8px; }
     .brand { display: flex; align-items: center; gap: 10px; }
     .logo {
       width: 40px; height: 40px; border-radius: 12px;
@@ -48,11 +48,16 @@
       display: grid; place-items: center; font-weight: 900; font-size: 18px; color: #06101b;
     }
     .hero h1 { font-size: 19px; font-weight: 800; }
-    .hero p { color: var(--muted); font-size: 13px; margin-top: 6px; }
+    .hero p { color: var(--muted); font-size: 13px; margin-top: 8px; }
     .badge {
       display: inline-flex; align-items: center; gap: 5px;
       padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
       background: var(--accent-soft); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+    .lang-toggle {
+      padding: 5px 11px; border-radius: 8px; font-size: 12px; font-weight: 800;
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--line);
+      cursor: pointer;
     }
     .nav {
       display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 14px;
@@ -74,7 +79,7 @@
     }
     .card h2 { font-size: 15px; font-weight: 800; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
     .card p, .card li { font-size: 13px; color: #cbd5e1; }
-    .card ul { padding-right: 18px; margin-top: 6px; }
+    .card ul { padding-inline-start: 18px; margin-top: 6px; }
     .base-box {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
       background: var(--code-bg); border: 1px solid var(--line); border-radius: 12px;
@@ -84,9 +89,8 @@
     .copy-btn {
       background: var(--surface-2); color: var(--text); border: 1px solid var(--line);
       border-radius: 8px; padding: 5px 10px; font-size: 11px; font-weight: 700;
-      cursor: pointer; white-space: nowrap; shrink: 0;
+      cursor: pointer; white-space: nowrap; flex-shrink: 0;
     }
-    .copy-btn:active { transform: scale(0.96); }
     .copy-btn.ok { background: var(--accent-soft); border-color: rgba(34, 197, 94, 0.5); color: #86efac; }
     .endpoint {
       background: var(--surface-2);
@@ -96,10 +100,7 @@
       margin-top: 10px;
     }
     .ep-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; direction: ltr; justify-content: flex-start; margin-bottom: 6px; }
-    .method {
-      font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 6px;
-      letter-spacing: 0.4px;
-    }
+    .method { font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 6px; letter-spacing: 0.4px; }
     .m-get { background: var(--blue-soft); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.4); }
     .m-post { background: var(--accent-soft); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.4); }
     .ep-path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 700; color: #f8fafc; }
@@ -126,7 +127,7 @@
     }
     .tab-btn.active { background: var(--blue); color: #fff; border-color: #60a5fa; }
     table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12px; }
-    th, td { text-align: right; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th, td { text-align: start; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
     th { color: var(--muted); font-weight: 700; font-size: 11.5px; }
     td code {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -157,88 +158,93 @@
           <div class="logo">T</div>
           <div>
             <h1>TopSIM Public API</h1>
-            <div style="font-size:12px;color:var(--muted);">مستندات الربط البرمجي الكاملة (v1)</div>
+            <div id="heroSubtitle" style="font-size:12px;color:var(--muted);">مستندات الربط البرمجي الكاملة (v1 • USD Only)</div>
           </div>
         </div>
-        <span class="badge">● REST JSON</span>
+        <div class="hero-right">
+          <button id="langToggle" class="lang-toggle" type="button">EN</button>
+          <span class="badge">● REST JSON (USD)</span>
+        </div>
       </div>
-      <p>اربط متجرك أو تطبيقك مباشرة بخدمات الرشق في TopSIM (سيرفر 1 وسيرفر 2) عبر مفتاحك الخاص مع حماية كاملة بالحد اليومي وتقييد IP.</p>
+      <p id="heroDesc">اربط متجرك أو تطبيقك مباشرة بخدمات الرشق في TopSIM (سيرفر 1 وسيرفر 2) عبر مفتاحك الخاص بالدولار الأمريكي ($) فقط مع حماية كاملة بالحد اليومي وتقييد IP.</p>
     </section>
 
     <nav class="nav">
-      <a href="#base">الرابط الأساسي</a>
-      <a href="#auth">المصادقة</a>
-      <a href="#endpoints">نقاط النهاية</a>
-      <a href="#examples">أمثلة الأكواد</a>
-      <a href="#errors">رموز الأخطاء</a>
+      <a href="#base" data-i18n="navBase">الرابط الأساسي</a>
+      <a href="#auth" data-i18n="navAuth">المصادقة</a>
+      <a href="#endpoints" data-i18n="navEndpoints">نقاط النهاية</a>
+      <a href="#examples" data-i18n="navExamples">أمثلة الأكواد</a>
+      <a href="#errors" data-i18n="navErrors">رموز الأخطاء</a>
     </nav>
 
     <section id="base" class="card">
-      <h2>🌐 الرابط الأساسي (Base URL)</h2>
-      <p>تُرسل جميع الطلبات عبر HTTPS وبصيغة JSON إلى الرابط التالي:</p>
+      <h2 data-i18n="baseTitle">🌐 الرابط الأساسي (Base URL)</h2>
+      <p data-i18n="baseDesc">تُرسل جميع الطلبات عبر HTTPS وبصيغة JSON إلى الرابط التالي:</p>
       <div class="base-box">
         <code id="baseUrlCode">https://your-domain.onrender.com/api/v1</code>
-        <button class="copy-btn" data-copy-target="baseUrlCode">نسخ</button>
+        <button class="copy-btn" data-copy-target="baseUrlCode" data-i18n="copy">نسخ</button>
       </div>
-      <div class="note">يدعم الـ API اختيار السيرفر عبر الحقل <code>server_key</code>: القيمة <code>s1</code> (سيرفر 1) أو <code>s2</code> (سيرفر 2).</div>
+      <div class="note" id="baseNote">يدعم الـ API اختيار السيرفر عبر الحقل <code>server_key</code>: القيمة <code>s1</code> (سيرفر 1) أو <code>s2</code> (سيرفر 2)، وتُحتسب جميع المبالغ بالدولار الأمريكي (<code>USD</code>).</div>
     </section>
 
     <section id="auth" class="card">
-      <h2>🔐 المصادقة (Authentication)</h2>
-      <p>أرسل مفتاح API الخاص بك (تحصل عليه من قسم <b>API</b> داخل البوت) بإحدى الطرق التالية:</p>
+      <h2 data-i18n="authTitle">🔐 المصادقة (Authentication)</h2>
+      <p id="authIntro">أرسل مفتاح API الخاص بك (من قسم <b>API</b> داخل البوت) بإحدى الطرق التالية:</p>
       <ul>
-        <li>الهيدر الموصى به: <code>Authorization: Bearer YOUR_API_KEY</code></li>
-        <li>أو عبر الهيدر: <code>X-API-Key: YOUR_API_KEY</code></li>
+        <li><span data-i18n="authRec">الهيدر الموصى به:</span> <code>Authorization: Bearer YOUR_API_KEY</code></li>
+        <li><span data-i18n="authAlt">أو عبر الهيدر:</span> <code>X-API-Key: YOUR_API_KEY</code></li>
       </ul>
-      <div class="warn">⚠️ احتفظ بالمفتاح سرياً داخل السيرفر فقط، ولا تضعه في كود الواجهة الأمامية أو مستودع عام. يمكنك إيقافه مؤقتاً أو تقييد عناوين IP المسموح بها أو تغييره في أي وقت من لوحة API في البوت.</div>
+      <div class="warn" data-i18n="authWarn">⚠️ احتفظ بالمفتاح سرياً داخل السيرفر فقط، ولا تضعه في الواجهة الأمامية. يمكنك إيقافه مؤقتاً أو تقييد عناوين IP المسموح بها أو تغييره من لوحة API في البوت.</div>
     </section>
 
     <section id="endpoints" class="card">
-      <h2>📡 نقاط النهاية (Endpoints)</h2>
+      <h2 data-i18n="epTitle">📡 نقاط النهاية (Endpoints)</h2>
 
       <div class="endpoint">
         <div class="ep-head">
           <span class="method m-get">GET</span>
           <span class="ep-path">/balance</span>
         </div>
-        <div class="ep-desc">عرض الرصيد الحالي، نسبة الخصم، الحد اليومي، والمصروف اليومي.</div>
-        <div class="code-label"><span>Response (JSON)</span><button class="copy-btn" data-copy-target="res-balance">نسخ</button></div>
+        <div class="ep-desc" data-i18n="epBalDesc">عرض الرصيد الحالي بالدولار الأمريكي ($)، نسبة الخصم، الحد اليومي، والمصروف اليومي.</div>
+        <div class="code-label"><span>Response (JSON)</span><button class="copy-btn" data-copy-target="res-balance" data-i18n="copy">نسخ</button></div>
         <pre id="res-balance">{
   "ok": true,
-  "balance_rub": 450.50,
+  "currency": "USD",
   "balance_usd": 5.30,
   "discount_percent": 0,
-  "daily_limit_rub": 1000,
-  "today_spent_rub": 120.25,
+  "daily_limit_usd": 25.00,
+  "today_spent_usd": 1.45,
   "today_orders": 4,
   "total_orders": 28,
-  "paused": false
+  "paused": false,
+  "ip_restricted": false
 }</pre>
       </div>
 
       <div class="endpoint">
         <div class="ep-head">
           <span class="method m-get">GET</span>
-          <span class="ep-path">/services?server=s1&amp;platform=telegram&amp;q=</span>
+          <span class="ep-path">/services?server=s1&amp;platform=telegram&amp;lang=en&amp;q=</span>
         </div>
-        <div class="ep-desc">جلب قائمة الخدمات المتاحة مع الأسعار (بالروبل والدولار)، الحدود، والوقت المقدر. جميع الفلاتر اختيارية.</div>
-        <div class="code-label"><span>Response (JSON)</span><button class="copy-btn" data-copy-target="res-services">نسخ</button></div>
+        <div class="ep-desc" data-i18n="epSvcDesc">جلب قائمة الخدمات المتاحة مع الأسعار بالدولار الأمريكي لكل 1000، الحدود، والوقت المقدر. جميع الفلاتر اختيارية.</div>
+        <div class="code-label"><span>Response (JSON)</span><button class="copy-btn" data-copy-target="res-services" data-i18n="copy">نسخ</button></div>
         <pre id="res-services">{
   "ok": true,
+  "currency": "USD",
   "count": 1,
   "services": [
     {
-      "id": "101",
+      "service_id": "101",
       "server_key": "s1",
-      "server_label": "سيرفر 1",
+      "server_label": "Server 1",
       "platform": "telegram",
       "category": "members",
-      "name": "أعضاء تيليجرام ثابتين مع تعويض",
-      "price_per_1000_rub": 55.25,
+      "name": "Telegram Members Stable + Refill",
+      "currency": "USD",
       "price_per_1000_usd": 0.65,
       "min": 100,
       "max": 10000,
-      "estimated_time": "40 دقيقة",
+      "estimated_time": "40 minutes",
       "refill": true
     }
   ]
@@ -250,26 +256,28 @@
           <span class="method m-post">POST</span>
           <span class="ep-path">/order</span>
         </div>
-        <div class="ep-desc">إنشاء طلب رشق جديد وخصم التكلفة تلقائياً من رصيدك (مع تطبيق خصم الـ API إن وُجد).</div>
-        <div class="code-label"><span>Request (JSON)</span><button class="copy-btn" data-copy-target="req-order">نسخ</button></div>
+        <div class="ep-desc" data-i18n="epOrdDesc">إنشاء طلب رشق جديد وخصم التكلفة تلقائياً بالدولار من رصيدك (مع تطبيق خصم الـ API إن وُجد).</div>
+        <div class="code-label"><span>Request (JSON)</span><button class="copy-btn" data-copy-target="req-order" data-i18n="copy">نسخ</button></div>
         <pre id="req-order">{
   "service_id": "101",
   "server_key": "s1",
   "link": "https://t.me/channel_example",
   "quantity": 1000
 }</pre>
-        <div class="code-label" style="margin-top:8px;"><span>Response (JSON)</span><button class="copy-btn" data-copy-target="res-order">نسخ</button></div>
+        <div class="code-label" style="margin-top:8px;"><span>Response (JSON)</span><button class="copy-btn" data-copy-target="res-order" data-i18n="copy">نسخ</button></div>
         <pre id="res-order">{
   "ok": true,
+  "currency": "USD",
   "order_id": "#TS-wj4gv0-1798640564233",
   "server_key": "s1",
-  "server_label": "سيرفر 1",
-  "service_name": "أعضاء تيليجرام ثابتين مع تعويض",
+  "server_label": "Server 1",
+  "service_id": "101",
+  "service_name": "Telegram Members Stable + Refill",
+  "link": "https://t.me/channel_example",
   "quantity": 1000,
-  "charged_rub": 55.25,
   "charged_usd": 0.65,
-  "remaining_balance_rub": 395.25,
-  "estimated_time": "40 دقيقة",
+  "remaining_balance_usd": 4.65,
+  "estimated_time": "40 minutes",
   "status": "completed"
 }</pre>
       </div>
@@ -279,12 +287,15 @@
           <span class="method m-get">GET</span>
           <span class="ep-path">/status?order_id=#TS-wj4gv0-1798640564233</span>
         </div>
-        <div class="ep-desc">الاستعلام عن حالة طلب سابق باستخدام رقم الطلب الداخلي.</div>
-        <div class="code-label"><span>Response (JSON)</span><button class="copy-btn" data-copy-target="res-status">نسخ</button></div>
+        <div class="ep-desc" data-i18n="epStatDesc">الاستعلام عن حالة طلب سابق باستخدام رقم الطلب الداخلي.</div>
+        <div class="code-label"><span>Response (JSON)</span><button class="copy-btn" data-copy-target="res-status" data-i18n="copy">نسخ</button></div>
         <pre id="res-status">{
   "ok": true,
+  "currency": "USD",
   "order_id": "#TS-wj4gv0-1798640564233",
-  "server_label": "سيرفر 1",
+  "server_key": "s1",
+  "server_label": "Server 1",
+  "charged_usd": 0.65,
   "status": "In progress",
   "start_count": "1240",
   "remains": "350"
@@ -296,8 +307,8 @@
           <span class="method m-post">POST</span>
           <span class="ep-path">/refill</span>
         </div>
-        <div class="ep-desc">طلب تعويض (Refill) لطلب يدعم الضمان.</div>
-        <div class="code-label"><span>Request (JSON)</span><button class="copy-btn" data-copy-target="req-refill">نسخ</button></div>
+        <div class="ep-desc" data-i18n="epRefDesc">طلب تعويض (Refill) لطلب يدعم الضمان.</div>
+        <div class="code-label"><span>Request (JSON)</span><button class="copy-btn" data-copy-target="req-refill" data-i18n="copy">نسخ</button></div>
         <pre id="req-refill">{
   "order_id": "#TS-wj4gv0-1798640564233"
 }</pre>
@@ -308,12 +319,12 @@
           <span class="method m-get">GET</span>
           <span class="ep-path">/orders?limit=20</span>
         </div>
-        <div class="ep-desc">استعراض أحدث طلباتك المنفّذة عبر الـ API.</div>
+        <div class="ep-desc" data-i18n="epOrdsDesc">استعراض أحدث طلباتك المنفّذة عبر الـ API مع التكلفة بالدولار الأمريكي.</div>
       </div>
     </section>
 
     <section id="examples" class="card">
-      <h2>💻 أمثلة جاهزة (Code Examples)</h2>
+      <h2 data-i18n="exTitle">💻 أمثلة جاهزة (Code Examples)</h2>
       <div class="tabs">
         <button class="tab-btn active" data-tab="curl">cURL</button>
         <button class="tab-btn" data-tab="python">Python</button>
@@ -321,49 +332,36 @@
       </div>
 
       <div class="code-wrap" data-panel="curl">
-        <div class="code-label"><span>cURL</span><button class="copy-btn" data-copy-target="ex-curl">نسخ</button></div>
+        <div class="code-label"><span>cURL</span><button class="copy-btn" data-copy-target="ex-curl" data-i18n="copy">نسخ</button></div>
         <pre id="ex-curl"></pre>
       </div>
 
       <div class="code-wrap hidden" data-panel="python">
-        <div class="code-label"><span>Python (requests)</span><button class="copy-btn" data-copy-target="ex-python">نسخ</button></div>
+        <div class="code-label"><span>Python (requests)</span><button class="copy-btn" data-copy-target="ex-python" data-i18n="copy">نسخ</button></div>
         <pre id="ex-python"></pre>
       </div>
 
       <div class="code-wrap hidden" data-panel="node">
-        <div class="code-label"><span>Node.js (fetch)</span><button class="copy-btn" data-copy-target="ex-node">نسخ</button></div>
+        <div class="code-label"><span>Node.js (fetch)</span><button class="copy-btn" data-copy-target="ex-node" data-i18n="copy">نسخ</button></div>
         <pre id="ex-node"></pre>
       </div>
     </section>
 
     <section id="errors" class="card">
-      <h2>🚨 رموز الأخطاء الشائعة</h2>
+      <h2 data-i18n="errTitle">🚨 رموز الأخطاء الشائعة</h2>
       <table>
         <thead>
           <tr>
-            <th>الكود</th>
+            <th data-i18n="colCode">الكود</th>
             <th>HTTP</th>
-            <th>الوصف</th>
+            <th data-i18n="colDesc">الوصف</th>
           </tr>
         </thead>
-        <tbody>
-          <tr><td><code>missing_api_key</code></td><td><span class="status-pill">401</span></td><td>لم يتم إرسال مفتاح API في الطلب.</td></tr>
-          <tr><td><code>invalid_api_key</code></td><td><span class="status-pill">401</span></td><td>المفتاح غير صحيح أو تم تغييره.</td></tr>
-          <tr><td><code>api_paused</code></td><td><span class="status-pill">403</span></td><td>المفتاح متوقف مؤقتاً من لوحة API.</td></tr>
-          <tr><td><code>ip_not_allowed</code></td><td><span class="status-pill">403</span></td><td>عنوان IP للطلب غير موجود في قائمة السماح.</td></tr>
-          <tr><td><code>account_banned</code></td><td><span class="status-pill">403</span></td><td>الحساب موقوف من الإدارة.</td></tr>
-          <tr><td><code>invalid_payload</code></td><td><span class="status-pill">400</span></td><td>بيانات الطلب ناقصة أو غير صالحة.</td></tr>
-          <tr><td><code>invalid_quantity</code></td><td><span class="status-pill">400</span></td><td>الكمية خارج الحد الأدنى أو الأقصى للخدمة.</td></tr>
-          <tr><td><code>insufficient_balance</code></td><td><span class="status-pill">400</span></td><td>رصيد الحساب غير كافٍ لتنفيذ الطلب.</td></tr>
-          <tr><td><code>daily_limit_exceeded</code></td><td><span class="status-pill">429</span></td><td>تجاوزت الحد اليومي المحدد لمفتاح الـ API.</td></tr>
-          <tr><td><code>rate_limited</code></td><td><span class="status-pill">429</span></td><td>عدد طلبات مرتفع جداً، حاول بعد لحظات.</td></tr>
-          <tr><td><code>order_not_found</code></td><td><span class="status-pill">404</span></td><td>رقم الطلب غير موجود أو لا يعود لحسابك.</td></tr>
-          <tr><td><code>order_unavailable</code></td><td><span class="status-pill">502</span></td><td>تعذر تنفيذ الطلب حالياً، جرّب لاحقاً أو سيرفر آخر.</td></tr>
-        </tbody>
+        <tbody id="errRows"></tbody>
       </table>
     </section>
 
-    <div class="footer">TopSIM Public API Documentation • محمي بتشفير المفاتيح وتقييد IP</div>
+    <div class="footer" data-i18n="footer">TopSIM Public API Documentation • جميع المعاملات بالدولار الأمريكي (USD) ومحمية بتقييد IP</div>
   </div>
 
   <script>
@@ -377,6 +375,140 @@
           if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#080d18");
         } catch (_) {}
       }
+
+      const qs = new URLSearchParams(window.location.search || "");
+      let curLang = String(qs.get("lang") || "ar").toLowerCase() === "en" ? "en" : "ar";
+
+      const ERRORS = [
+        { code: "missing_api_key", http: 401, ar: "لم يتم إرسال مفتاح API في الطلب.", en: "API key was not provided in request headers." },
+        { code: "invalid_api_key", http: 401, ar: "المفتاح غير صحيح أو تم تغييره.", en: "Invalid or regenerated API key." },
+        { code: "api_paused", http: 403, ar: "المفتاح متوقف مؤقتاً من لوحة API.", en: "API key is temporarily paused in your panel." },
+        { code: "ip_not_allowed", http: 403, ar: "عنوان IP للطلب غير موجود في قائمة السماح.", en: "Client IP is not in your IP allowlist." },
+        { code: "account_banned", http: 403, ar: "الحساب موقوف من الإدارة.", en: "Account suspended by administration." },
+        { code: "invalid_payload", http: 400, ar: "بيانات الطلب ناقصة أو غير صالحة.", en: "Missing or invalid request payload." },
+        { code: "invalid_quantity", http: 400, ar: "الكمية خارج الحد الأدنى أو الأقصى للخدمة.", en: "Quantity outside service min/max range." },
+        { code: "insufficient_balance", http: 400, ar: "رصيد الدولار غير كافٍ لتنفيذ الطلب.", en: "Insufficient USD balance to fulfill the order." },
+        { code: "daily_limit_exceeded", http: 429, ar: "تجاوزت الحد اليومي المحدد لمفتاح الـ API.", en: "Daily USD spend limit exceeded for this API key." },
+        { code: "rate_limited", http: 429, ar: "عدد طلبات مرتفع جداً، حاول بعد لحظات.", en: "Too many requests; retry after a short pause." },
+        { code: "order_not_found", http: 404, ar: "رقم الطلب غير موجود أو لا يعود لحسابك.", en: "Order ID not found or does not belong to you." },
+        { code: "order_unavailable", http: 502, ar: "تعذر تنفيذ الطلب حالياً، جرّب لاحقاً أو سيرفر آخر.", en: "Order temporarily unavailable; try again or pick the other server." },
+      ];
+
+      const TEXT = {
+        ar: {
+          title: "TopSIM API — مستندات الربط البرمجي",
+          heroSubtitle: "مستندات الربط البرمجي الكاملة (v1 • USD Only)",
+          heroDesc: "اربط متجرك أو تطبيقك مباشرة بخدمات الرشق في TopSIM (سيرفر 1 وسيرفر 2) عبر مفتاحك الخاص بالدولار الأمريكي ($) فقط مع حماية كاملة بالحد اليومي وتقييد IP.",
+          toggle: "EN",
+          navBase: "الرابط الأساسي",
+          navAuth: "المصادقة",
+          navEndpoints: "نقاط النهاية",
+          navExamples: "أمثلة الأكواد",
+          navErrors: "رموز الأخطاء",
+          baseTitle: "🌐 الرابط الأساسي (Base URL)",
+          baseDesc: "تُرسل جميع الطلبات عبر HTTPS وبصيغة JSON إلى الرابط التالي:",
+          authTitle: "🔐 المصادقة (Authentication)",
+          authRec: "الهيدر الموصى به:",
+          authAlt: "أو عبر الهيدر:",
+          authWarn: "⚠️ احتفظ بالمفتاح سرياً داخل السيرفر فقط، ولا تضعه في الواجهة الأمامية. يمكنك إيقافه مؤقتاً أو تقييد عناوين IP المسموح بها أو تغييره من لوحة API في البوت.",
+          epTitle: "📡 نقاط النهاية (Endpoints)",
+          epBalDesc: "عرض الرصيد الحالي بالدولار الأمريكي ($)، نسبة الخصم، الحد اليومي، والمصروف اليومي.",
+          epSvcDesc: "جلب قائمة الخدمات المتاحة مع الأسعار بالدولار الأمريكي لكل 1000، الحدود، والوقت المقدر. جميع الفلاتر اختيارية.",
+          epOrdDesc: "إنشاء طلب رشق جديد وخصم التكلفة تلقائياً بالدولار من رصيدك (مع تطبيق خصم الـ API إن وُجد).",
+          epStatDesc: "الاستعلام عن حالة طلب سابق باستخدام رقم الطلب الداخلي.",
+          epRefDesc: "طلب تعويض (Refill) لطلب يدعم الضمان.",
+          epOrdsDesc: "استعراض أحدث طلباتك المنفّذة عبر الـ API مع التكلفة بالدولار الأمريكي.",
+          exTitle: "💻 أمثلة جاهزة (Code Examples)",
+          errTitle: "🚨 رموز الأخطاء الشائعة",
+          colCode: "الكود",
+          colDesc: "الوصف",
+          copy: "نسخ",
+          copied: "تم النسخ ✓",
+          footer: "TopSIM Public API Documentation • جميع المعاملات بالدولار الأمريكي (USD) ومحمية بتقييد IP",
+        },
+        en: {
+          title: "TopSIM API — Developer Documentation",
+          heroSubtitle: "Complete Integration Reference (v1 • USD Only)",
+          heroDesc: "Connect your store or application directly to TopSIM Boost services (Server 1 & Server 2) using your API key with strict USD ($) billing, daily spend caps, and IP allowlisting.",
+          toggle: "عربي",
+          navBase: "Base URL",
+          navAuth: "Authentication",
+          navEndpoints: "Endpoints",
+          navExamples: "Code Examples",
+          navErrors: "Error Codes",
+          baseTitle: "🌐 Base URL",
+          baseDesc: "Send all requests over HTTPS in JSON format to the endpoint below:",
+          authTitle: "🔐 Authentication",
+          authRec: "Recommended header:",
+          authAlt: "Or via header:",
+          authWarn: "⚠️ Keep your API key strictly on your backend server—never expose it in client code. You can pause, restrict IPs, or regenerate your key anytime from the API panel in the bot.",
+          epTitle: "📡 Endpoints",
+          epBalDesc: "Returns your current USD balance, API discount %, daily spend limit, and today's spending.",
+          epSvcDesc: "Fetches available Boost services with USD prices per 1,000, min/max limits, and estimated delivery time. All filters are optional.",
+          epOrdDesc: "Places a new Boost order and deducts USD automatically from your balance (applying your API discount).",
+          epStatDesc: "Queries live status for a previous order using your internal Order ID.",
+          epRefDesc: "Submits a refill request for a warranty-enabled order.",
+          epOrdsDesc: "Lists your recent API orders with USD charges.",
+          exTitle: "💻 Code Examples",
+          errTitle: "🚨 Common Error Codes",
+          colCode: "Code",
+          colDesc: "Description",
+          copy: "Copy",
+          copied: "Copied ✓",
+          footer: "TopSIM Public API Documentation • Strict USD Billing & IP Protection",
+        },
+      };
+
+      const renderLang = () => {
+        const dict = TEXT[curLang];
+        document.documentElement.lang = curLang;
+        document.documentElement.dir = curLang === "en" ? "ltr" : "rtl";
+        document.title = dict.title;
+        document.getElementById("heroSubtitle").textContent = dict.heroSubtitle;
+        document.getElementById("heroDesc").textContent = dict.heroDesc;
+        document.getElementById("langToggle").textContent = dict.toggle;
+
+        document.querySelectorAll("[data-i18n]").forEach((node) => {
+          const k = node.getAttribute("data-i18n");
+          if (dict[k]) node.textContent = dict[k];
+        });
+
+        const baseNote = document.getElementById("baseNote");
+        if (baseNote) {
+          baseNote.innerHTML = curLang === "en"
+            ? 'Specify server via <code>server_key</code>: <code>s1</code> (Server 1) or <code>s2</code> (Server 2). All amounts use <code>USD</code> only.'
+            : 'يدعم الـ API اختيار السيرفر عبر الحقل <code>server_key</code>: القيمة <code>s1</code> (سيرفر 1) أو <code>s2</code> (سيرفر 2)، وتُحتسب جميع المبالغ بالدولار الأمريكي (<code>USD</code>).';
+        }
+        const authIntro = document.getElementById("authIntro");
+        if (authIntro) {
+          authIntro.innerHTML = curLang === "en"
+            ? 'Send your API key (found under <b>API</b> in the bot) using either header:'
+            : 'أرسل مفتاح API الخاص بك (من قسم <b>API</b> داخل البوت) بإحدى الطرق التالية:';
+        }
+
+        const tbody = document.getElementById("errRows");
+        if (tbody) {
+          tbody.replaceChildren();
+          ERRORS.forEach((e) => {
+            const tr = document.createElement("tr");
+            const td1 = document.createElement("td");
+            const c = document.createElement("code");
+            c.textContent = e.code;
+            td1.appendChild(c);
+            const td2 = document.createElement("td");
+            const s = document.createElement("span");
+            s.className = "status-pill";
+            s.textContent = String(e.http);
+            td2.appendChild(s);
+            const td3 = document.createElement("td");
+            td3.textContent = curLang === "en" ? e.en : e.ar;
+            tr.appendChild(td1);
+            tr.appendChild(td2);
+            tr.appendChild(td3);
+            tbody.appendChild(tr);
+          });
+        }
+      };
 
       const origin = (window.location && window.location.origin && /^https?:\/\//i.test(window.location.origin))
         ? window.location.origin.replace(/\/+$/, "")
@@ -438,6 +570,11 @@
         ].join("\n");
       }
 
+      document.getElementById("langToggle").addEventListener("click", () => {
+        curLang = curLang === "en" ? "ar" : "en";
+        renderLang();
+      });
+
       document.querySelectorAll(".tab-btn").forEach(function (btn) {
         btn.addEventListener("click", function () {
           const target = btn.getAttribute("data-tab");
@@ -476,15 +613,16 @@
           } catch (_) {
             fallbackCopy(text);
           }
-          const orig = btn.textContent;
-          btn.textContent = "تم النسخ ✓";
+          btn.textContent = TEXT[curLang].copied;
           btn.classList.add("ok");
           setTimeout(function () {
-            btn.textContent = orig;
+            btn.textContent = TEXT[curLang].copy;
             btn.classList.remove("ok");
           }, 1600);
         });
       });
+
+      renderLang();
     })();
   </script>
 </body>

@@ -26,7 +26,7 @@ const {
 } = require("../services/topupService");
 const { safeTelegramCall } = require("../services/telegramSafe");
 const { logBotError } = require("../services/errorLogger");
-const { formatRuble, escapeHtml, getDisplayName, RUB_PER_USD } = require("../utils/formatters");
+const { formatRuble, escapeHtml, getDisplayName, RUB_PER_USD, formatRubInCurrency, getUserUsdBalance, formatUserBalance } = require("../utils/formatters");
 const { notifyAdmin, ensureOnboardingComplete, isBlockedByMaintenance } = require("./startHandler");
 const { getUserLang } = require("../locales");
 const { handleVirtualNumbersTextInput } = require("../services/virtualNumbersFlowService");
@@ -116,13 +116,13 @@ async function handleApiSettingsTextInput(bot, msg, appStore) {
         .replace(/,/g, ".")
         .replace(/[^\d.]/g, "");
       const value = Number(normalized);
-      if (!normalized || !Number.isFinite(value) || value < 0 || value > 1000000) {
+      if (!normalized || !Number.isFinite(value) || value < 0 || value > 100000) {
         await safeSendHtmlOrText(
           bot,
           chatId,
           lang === "en"
-            ? "⚠️ Please send a valid non-negative number (0 = unlimited, max 1,000,000 RUB).\nSend <code>cancel</code> to go back."
-            : "⚠️ يرجى إرسال رقم صحيح غير سالب (<code>0</code> = غير محدود، الحد الأقصى 1,000,000 ₽).\nأرسل <code>إلغاء</code> للعودة.",
+            ? "⚠️ Please send a valid non-negative USD amount (<code>0</code> = unlimited, max $100,000).\nSend <code>cancel</code> to go back."
+            : "⚠️ يرجى إرسال مبلغ صحيح غير سالب بالدولار (<code>0</code> = غير محدود، الحد الأقصى $100,000).\nأرسل <code>إلغاء</code> للعودة.",
           null,
           {
             reply_markup: {
@@ -133,7 +133,8 @@ async function handleApiSettingsTextInput(bot, msg, appStore) {
         return true;
       }
 
-      const limitRub = value === 0 ? 0 : Number(value.toFixed(2));
+      const limitUsd = value === 0 ? 0 : Number(value.toFixed(2));
+      const limitRub = limitUsd === 0 ? 0 : Number((limitUsd * RUB_PER_USD).toFixed(2));
       appStore.setUserApiDailyLimit(userId, limitRub);
       clearUserState(userId);
       const updated = appStore.findUserById(userId) || user;
@@ -141,8 +142,8 @@ async function handleApiSettingsTextInput(bot, msg, appStore) {
         bot,
         chatId,
         lang === "en"
-          ? `✅ Daily API limit updated to: <b>${limitRub > 0 ? `${formatRuble(limitRub)} ₽` : "Unlimited"}</b>`
-          : `✅ تم تحديث الحد اليومي لمفتاح API إلى: <b>${limitRub > 0 ? `${formatRuble(limitRub)} ₽` : "غير محدود"}</b>`
+          ? `✅ Daily API limit updated to: <b>${limitUsd > 0 ? `$${limitUsd.toFixed(2)} USD` : "Unlimited"}</b>`
+          : `✅ تم تحديث الحد اليومي لمفتاح API إلى: <b>${limitUsd > 0 ? `$${limitUsd.toFixed(2)} USD` : "غير محدود"}</b>`
       );
       await sendApiKeyMenu(bot, chatId, updated, { appStore });
       return true;
@@ -251,7 +252,7 @@ async function handleTransferInput(bot, msg, appStore) {
     const lang = getUserLang(sender);
     const text = String(msg.text || "").trim();
 
-    if (text.toLowerCase() === "cancel") {
+    if (/^(cancel|إلغاء|الغاء)$/i.test(text)) {
       clearUserState(msg.from.id);
       await safeTelegramCall("handleTransferInput.cancel", () =>
         bot.sendMessage(msg.chat.id, lang === "ar" ? "تم إلغاء عملية التحويل." : "Transfer has been canceled.")
@@ -266,15 +267,17 @@ async function handleTransferInput(bot, msg, appStore) {
         bot.sendMessage(
           msg.chat.id,
           lang === "ar"
-            ? "أرسل البيانات بهذا الشكل:\nالسطر الأول: آيدي المستلم\nالسطر الثاني: المبلغ"
-            : "Send exactly two lines:\nLine 1: Receiver ID\nLine 2: Amount"
+            ? "أرسل البيانات بهذا الشكل:\nالسطر الأول: آيدي المستلم\nالسطر الثاني: المبلغ بالدولار ($)"
+            : "Send exactly two lines:\nLine 1: Receiver ID\nLine 2: Amount in USD ($)"
         )
       );
       return true;
     }
 
-    const targetUserId = Number(lines[0]);
-    const amount = Number(lines[1]);
+    const normalizedId = lines[0].replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+    const normalizedAmt = lines[1].replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g, ".");
+    const targetUserId = Number(normalizedId);
+    const amount = Number(Number(normalizedAmt).toFixed(2));
     const receiver = appStore.findUserById(targetUserId);
 
     if (!receiver) {
@@ -291,14 +294,14 @@ async function handleTransferInput(bot, msg, appStore) {
       return true;
     }
 
-    if (!Number.isFinite(amount) || amount < 10) {
+    if (!Number.isFinite(amount) || amount < 0.5) {
       await safeTelegramCall("handleTransferInput.invalidAmount", () =>
-        bot.sendMessage(msg.chat.id, lang === "ar" ? "المبلغ غير صالح. الحد الأدنى 10 روبل." : "Invalid amount. Minimum is 10 RUB.")
+        bot.sendMessage(msg.chat.id, lang === "ar" ? "المبلغ غير صالح. الحد الأدنى $0.50 USD." : "Invalid amount. Minimum is $0.50 USD.")
       );
       return true;
     }
 
-    if (Number(sender.balance || 0) < amount) {
+    if (getUserUsdBalance(sender) + 0.0001 < amount) {
       await safeTelegramCall("handleTransferInput.insufficient", () =>
         bot.sendMessage(msg.chat.id, lang === "ar" ? "رصيدك غير كافٍ." : "Insufficient balance.")
       );
@@ -308,14 +311,16 @@ async function handleTransferInput(bot, msg, appStore) {
     setUserState(sender.userId, "AWAITING_TRANSFER_CONFIRM", {
       targetUserId: receiver.userId,
       amount,
+      amountUsd: amount,
     });
 
     await safeTelegramCall("handleTransferInput.confirmPrompt", () =>
       sendTransferConfirm(bot, msg.chat.id, sender, {
-        senderName: getDisplayName(sender),
-        receiverName: getDisplayName(receiver),
+        senderName: getDisplayName(sender, lang),
+        receiverName: getDisplayName(receiver, lang),
         receiverId: receiver.userId,
         amount,
+        amountUsd: amount,
       })
     );
 
@@ -338,7 +343,12 @@ async function handleTopupAmountInput(bot, msg, appStore) {
     const user = appStore.findUserById(msg.from.id) || appStore.getOrCreateUser(msg.from);
     const lang = getUserLang(user);
 
-    if (msg.text.trim().toLowerCase() === "cancel") {
+    const rawNumText = String(msg.text || "")
+      .trim()
+      .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+      .replace(/,/g, ".");
+
+    if (/^(cancel|إلغاء|الغاء)$/i.test(rawNumText)) {
       clearUserState(msg.from.id);
       await safeTelegramCall("handleTopupAmountInput.cancel", () =>
         bot.sendMessage(msg.chat.id, lang === "ar" ? "تم إلغاء عملية الشحن." : "Top-up flow cancelled.")
@@ -346,14 +356,14 @@ async function handleTopupAmountInput(bot, msg, appStore) {
       return true;
     }
 
-    if (!/^\d+(\.\d+)?$/.test(msg.text.trim())) {
+    if (!/^\d+(\.\d+)?$/.test(rawNumText)) {
       await safeTelegramCall("handleTopupAmountInput.invalidText", () =>
-        bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ أدخل رقماً صحيحاً للمبلغ." : "❌ Enter a valid numeric amount.")
+        bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ أدخل رقماً صحيحاً للمبلغ بالدولار ($)." : "❌ Enter a valid numeric USD amount.")
       );
       return true;
     }
 
-    const enteredAmount = Number(msg.text.trim());
+    const enteredAmount = Number(rawNumText);
     if (!Number.isFinite(enteredAmount) || enteredAmount <= 0) {
       await safeTelegramCall("handleTopupAmountInput.invalidAmount", () =>
         bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ يجب أن يكون المبلغ أكبر من صفر." : "❌ Amount must be greater than zero.")
@@ -362,6 +372,12 @@ async function handleTopupAmountInput(bot, msg, appStore) {
     }
 
     if (state.name === "AWAITING_TOPUP_STARS_AMOUNT") {
+      if (enteredAmount < 0.5) {
+        await safeTelegramCall("handleTopupAmountInput.minStars", () =>
+          bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ الحد الأدنى للشحن بالنجوم هو $0.50 USD." : "❌ Minimum Stars top-up is $0.50 USD.")
+        );
+        return true;
+      }
       clearUserState(msg.from.id);
       await sendStarsCheckout(bot, msg.chat.id, enteredAmount, lang);
       return true;
@@ -400,7 +416,15 @@ async function handleTopupAmountInput(bot, msg, appStore) {
       return true;
     }
 
-    const amountRub = Number(enteredAmount.toFixed(2));
+    if (enteredAmount < 0.5) {
+      await safeTelegramCall("handleTopupAmountInput.minCrypto", () =>
+        bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ الحد الأدنى للشحن هو $0.50 USD." : "❌ Minimum top-up is $0.50 USD.")
+      );
+      return true;
+    }
+
+    const amountUsd = Number(enteredAmount.toFixed(2));
+    const amountRub = Number((amountUsd * RUB_PER_USD).toFixed(2));
     const invoice = await createCryptoInvoiceForRub(msg.from.id, amountRub, asset);
     clearUserState(msg.from.id);
 
@@ -408,6 +432,7 @@ async function handleTopupAmountInput(bot, msg, appStore) {
       type: "topup_crypto_pending",
       userId: msg.from.id,
       amount: amountRub,
+      amountUsd,
       cryptoAsset: invoice.asset,
       cryptoAssetAmount: invoice.amountAsset,
       cryptoInvoiceId: invoice.invoiceId,
@@ -418,6 +443,7 @@ async function handleTopupAmountInput(bot, msg, appStore) {
     });
 
     await sendCryptoInvoiceCheckout(bot, msg.chat.id, {
+      amountUsd,
       amountRub,
       amountAsset: invoice.amountAsset,
       asset: invoice.asset,
@@ -442,7 +468,7 @@ async function handleTopupAmountInput(bot, msg, appStore) {
   }
 }
 
-async function handleCustomServiceRequest(bot, msg) {
+async function handleCustomServiceRequest(bot, msg, appStore) {
   try {
     const state = getUserState(msg.from.id);
     if (!state || state.name !== "AWAITING_CUSTOM_SERVICE") {
@@ -450,6 +476,8 @@ async function handleCustomServiceRequest(bot, msg) {
     }
 
     clearUserState(msg.from.id);
+    const user = appStore?.findUserById ? appStore.findUserById(msg.from.id) : null;
+    const lang = getUserLang(user);
 
     await notifyAdmin(
       bot,
@@ -465,7 +493,9 @@ async function handleCustomServiceRequest(bot, msg) {
     await safeTelegramCall("handleCustomServiceRequest.confirm", () =>
       bot.sendMessage(
         msg.chat.id,
-        "✅ تم إرسال طلبك إلى الإدارة بنجاح. يرجى الانتظار لحين مراجعة طلبك والتواصل معك."
+        lang === "en"
+          ? "✅ Your request has been sent to our team successfully. Please wait while we review it and reach out to you."
+          : "✅ تم إرسال طلبك إلى الإدارة بنجاح. يرجى الانتظار لحين مراجعة طلبك والتواصل معك."
       )
     );
 
@@ -525,12 +555,15 @@ async function handleGiftCodeInput(bot, msg, appStore) {
     clearUserState(user.userId);
     const updatedUser = appStore.findUserById(user.userId) || user;
 
+    const addedUsd = formatRubInCurrency(result.amount, "USD", RUB_PER_USD);
+    const balUsd = formatUserBalance(updatedUser);
+
     await safeTelegramCall("handleGiftCodeInput.success", () =>
       bot.sendMessage(
         msg.chat.id,
         lang === "ar"
-          ? `✅ تم استرداد الكود ${result.code} وإضافة ${result.amount} روبل إلى رصيدك.\n💰 رصيدك الحالي: ${formatRuble(updatedUser.balance)} RUB`
-          : `✅ Code ${result.code} redeemed successfully. ${result.amount} RUB added.\n💰 Current balance: ${formatRuble(updatedUser.balance)} RUB`
+          ? `✅ تم استرداد الكود ${result.code} وإضافة ${addedUsd} USD إلى رصيدك.\n💰 رصيدك الحالي: ${balUsd} USD`
+          : `✅ Code ${result.code} redeemed successfully. ${addedUsd} USD added.\n💰 Current balance: ${balUsd} USD`
       )
     );
     return true;
@@ -648,10 +681,18 @@ async function handleAdminState(bot, msg, appStore) {
           parse_mode: "HTML",
         })
       );
+      const targetLang = getUserLang(target);
+      const targetCreditedUsd = formatRubInCurrency(amount, "USD", RUB_PER_USD);
       await safeTelegramCall("handleAdminState.addNotifyUser", () =>
-        bot.sendMessage(target.userId, `💳 تم شحن رصيدك بـ <b>${formatRuble(amount)} روبل</b> من الإدارة.`, {
-          parse_mode: "HTML",
-        })
+        bot.sendMessage(
+          target.userId,
+          targetLang === "en"
+            ? `💳 Your balance was topped up by <b>${targetCreditedUsd} USD</b> by administration.`
+            : `💳 تم شحن رصيدك بـ <b>${targetCreditedUsd} USD</b> من الإدارة.`,
+          {
+            parse_mode: "HTML",
+          }
+        )
       );
       if (returnToCard) {
         const card = buildUserManageCard(appStore, target.userId, retFilter, retPage);
@@ -737,10 +778,18 @@ async function handleAdminState(bot, msg, appStore) {
           parse_mode: "HTML",
         })
       );
+      const targetLang = getUserLang(target);
+      const targetDeductedUsd = formatRubInCurrency(amount, "USD", RUB_PER_USD);
       await safeTelegramCall("handleAdminState.deductNotifyUser", () =>
-        bot.sendMessage(target.userId, `💸 تم خصم <b>${formatRuble(amount)} روبل</b> من رصيدك من قبل الإدارة.`, {
-          parse_mode: "HTML",
-        })
+        bot.sendMessage(
+          target.userId,
+          targetLang === "en"
+            ? `💸 <b>${targetDeductedUsd} USD</b> was deducted from your balance by administration.`
+            : `💸 تم خصم <b>${targetDeductedUsd} USD</b> من رصيدك من قبل الإدارة.`,
+          {
+            parse_mode: "HTML",
+          }
+        )
       );
       if (returnToCard) {
         const card = buildUserManageCard(appStore, target.userId, retFilter, retPage);
