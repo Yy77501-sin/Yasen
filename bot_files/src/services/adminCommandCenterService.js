@@ -1346,26 +1346,109 @@ function buildSingleManualSmmMenu(appStore, manualId) {
 function buildPaymentMethodsHub(appStore) {
   const settings = appStore.getJeebSettings();
   const accOk = Boolean(settings.accountId && settings.accountId !== "123456789");
+  const kuraimiCfg = { account_id: process.env.KURAIMI_POS_NUMBER || "" };
+  const binanceCfg = { account_id: process.env.BINANCE_PAY_ID || "" };
+  const cryptoConfigured = Boolean(process.env.CRYPTOMUS_MERCHANT_ID || process.env.CRYPTO_PAY_TOKEN);
+
   const lines = [
-    "💳 <b>إدارة طرق الدفع المركزية (TopSIM)</b>",
+    "💳 <b>إدارة طرق الدفع (TopSIM)</b>",
     LINE,
-    `• <b>محفظة جيب (Jaib / MacroDroid):</b> ${accOk ? `<code>${escapeHtml(settings.accountId)}</code> ✅` : "🔴 <i>غير مضبوط</i>"}`,
-    `• <b>تحويلات الكوريمي / نقاط البيع:</b> 🟢 مفعلة`,
-    `• <b>بوابات العملات الرقمية (Cryptomus / CryptoBot):</b> ${process.env.CRYPTOMUS_MERCHANT_ID || process.env.CRYPTO_PAY_TOKEN ? "🟢 مرتبطة" : "🟡 بدون مفتاح"}`,
-    `• <b>نجوم تيليجرام (Telegram Stars):</b> 🟢 مفعلة تلقائياً`,
+    `• <b>محفظة جيب:</b> ${accOk ? `<code>${escapeHtml(settings.accountId)}</code> ✅` : "🔴 <i>غير مضبوط</i>"}`,
+    `• <b>نقطة مشتريات الكريمي:</b> ${kuraimiCfg.account_id ? `<code>${escapeHtml(kuraimiCfg.account_id)}</code> ✅` : "🟢 مفعلة"}`,
+    `• <b>آيدي باينانس (Binance ID):</b> ${binanceCfg.account_id ? `<code>${escapeHtml(binanceCfg.account_id)}</code> ✅` : "🟢 مفعلة"}`,
+    `• <b>نجوم تيليجرام:</b> 🟢 مفعلة تلقائياً (Telegram Stars)`,
+    `• <b>الشحن عبر العملات الرقمية:</b> ${cryptoConfigured ? "🟢 مفعلة (Cryptomus / CryptoBot)" : "🟡 جاهزة (أضف المفاتيح)"}`,
     LINE,
-    "<i>اختر البوابة أو الطريقة التي تريد تعديل إعداداتها:</i>",
+    "<i>اختر طريقة الدفع التي تريد إدارتها وتعديلها:</i>",
   ];
 
   return {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
-        [{ text: "📲 محفظة جيب (Jaib & MacroDroid)", callback_data: "admin:jeeb_hub", style: "primary" }],
-        [{ text: "💳 تحويلات الكوريمي والبطاقات", callback_data: "admin:kuraimi_hub" }],
-        [{ text: "💎 إعدادات العملات الرقمية", callback_data: "admin:crypto_hub" }],
-        [{ text: "⭐ إعدادات نجوم تيليجرام", callback_data: "admin:stars_hub" }],
+        [{ text: "📲 إدارة دفع جيب (Jaib)", callback_data: "admin:jeeb_hub", style: "primary" }],
+        [{ text: "💳 إدارة نقطة مشتريات الكريمي", callback_data: "admin:kuraimi_manage" }],
+        [{ text: "🪙 إدارة ايدي باينانس (Binance ID)", callback_data: "admin:binance_manage" }],
+        [{ text: "⭐ إدارة نجوم تيليجرام", callback_data: "admin:stars_manage" }],
+        [{ text: "💎 الشحن عبر العملات الرقمية", callback_data: "admin:crypto_manage" }],
         [{ text: "🔙 العودة للوحة المالك", callback_data: "admin:panel" }],
+      ],
+    },
+  };
+}
+
+function buildKuraimiManageMenu(appStore) {
+  const lines = [
+    "💳 <b>إدارة نقطة مشتريات الكريمي</b>",
+    LINE,
+    "تتيح هذه الطريقة للعملاء التحويل عبر نقطة أو محفظة الكريمي وإرسال إشعار التحويل للتأكيد والشحن الفوري.",
+    `• <b>الحالة:</b> 🟢 مفعلة`,
+    `• <b>سعر الصرف الحالي:</b> <code>$1.00 = ${appStore?.getJeebSettings?.().yerPerUsd || 535} ر.ي</code>`,
+    LINE,
+  ];
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "✏️ تعديل رقم حساب/نقطة الكريمي", callback_data: "admin:jeeb_set_account" }],
+        [{ text: "💱 تعديل سعر الصرف", callback_data: "admin:jeeb_set_rate" }],
+        [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
+      ],
+    },
+  };
+}
+
+function buildBinanceManageMenu(appStore) {
+  const lines = [
+    "🪙 <b>إدارة ايدي باينانس (Binance Pay ID)</b>",
+    LINE,
+    "استقبال الدفعات الآلية والفورية عبر Binance Pay ID للعملاء.",
+    `• <b>الحالة:</b> 🟢 مفعلة تلقائياً`,
+    LINE,
+  ];
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "📲 ربط وتعديل Binance Pay ID", callback_data: "admin:jeeb_set_account" }],
+        [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
+      ],
+    },
+  };
+}
+
+function buildStarsManageMenu(appStore) {
+  const lines = [
+    "⭐ <b>إدارة نجوم تيليجرام (Telegram Stars)</b>",
+    LINE,
+    "الدفع عبر نجوم تيليجرام الرسمية داخل البوت.",
+    `• <b>الحالة:</b> 🟢 مفعلة تلقائياً (تتيح للعملاء الشحن بنجوم تيليجرام)`,
+    LINE,
+  ];
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
+      ],
+    },
+  };
+}
+
+function buildCryptoManageMenu(appStore) {
+  const configured = Boolean(process.env.CRYPTOMUS_MERCHANT_ID || process.env.CRYPTO_PAY_TOKEN);
+  const lines = [
+    "💎 <b>إدارة الشحن عبر العملات الرقمية المشفرة</b>",
+    LINE,
+    `• <b>بوابة Cryptomus / CryptoBot:</b> ${configured ? "🟢 مرتبطة وتعمل بنجاح" : "🟡 تتطلب ضبط مفاتيح API في Render"}`,
+    "تتيح للمستخدمين شحن أرصدتهم بالعملات الرقمية (USDT, TON, TRX, BTC, ETH) ودفع الفواتير آلياً.",
+    LINE,
+  ];
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
       ],
     },
   };
@@ -1420,4 +1503,8 @@ module.exports = {
   buildSingleManualSmmMenu,
   buildPaymentMethodsHub,
   buildBackupManagerHub,
+  buildKuraimiManageMenu,
+  buildBinanceManageMenu,
+  buildStarsManageMenu,
+  buildCryptoManageMenu,
 };

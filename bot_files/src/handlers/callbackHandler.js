@@ -163,6 +163,10 @@ const {
   buildSingleManualSmmMenu,
   buildPaymentMethodsHub,
   buildBackupManagerHub,
+  buildKuraimiManageMenu,
+  buildBinanceManageMenu,
+  buildStarsManageMenu,
+  buildCryptoManageMenu,
 } = require("../services/adminCommandCenterService");
 const {
   CUSTOM_EMOJI_SLOTS,
@@ -258,6 +262,62 @@ async function handleAdminCallbacks(bot, query, appStore) {
         clearUserState(query.from.id);
         const menu = buildPaymentMethodsHub(appStore);
         await safeTelegramCall("admin.paymentMethods", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:kuraimi_manage": {
+        clearUserState(query.from.id);
+        const menu = buildKuraimiManageMenu(appStore);
+        await safeTelegramCall("admin.kuraimiManage", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:binance_manage": {
+        clearUserState(query.from.id);
+        const menu = buildBinanceManageMenu(appStore);
+        await safeTelegramCall("admin.binanceManage", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:stars_manage": {
+        clearUserState(query.from.id);
+        const menu = buildStarsManageMenu(appStore);
+        await safeTelegramCall("admin.starsManage", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:crypto_manage": {
+        clearUserState(query.from.id);
+        const menu = buildCryptoManageMenu(appStore);
+        await safeTelegramCall("admin.cryptoManage", () =>
           bot.editMessageText(menu.text, {
             chat_id: chatId,
             message_id: messageId,

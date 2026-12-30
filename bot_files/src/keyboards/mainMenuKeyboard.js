@@ -153,14 +153,10 @@ function getDigitalHubKeyboard(lang = "ar") {
       [miniAppBtn],
       [
         {
-          text: isAr ? "🚀 الرشق والخدمات الاجتماعية" : "🚀 Social Media Boost",
+          text: isAr ? "🚀 الخدمات الرقمية" : "🚀 Digital Services",
           callback_data: "service:social_boost",
           style: "success",
         },
-      ],
-      [
-        { text: isAr ? "✈️ أرقام تيليجرام جاهزة" : "✈️ Ready Telegram", callback_data: "tg_ready:hub" },
-        { text: isAr ? "🟢 أرقام واتساب جاهزة" : "🟢 Ready WhatsApp", callback_data: "service:whatsapp_ready" },
       ],
       [
         { text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "service:tg_stars" },
