@@ -83,10 +83,11 @@ const {
   normalizeSmmServerKey,
   sanitizePublicSmmText,
   formatEstimatedTime,
+  fetchLiveEstimatedTimeForService,
   searchSmmServices,
   createSmmOrder,
 } = require("./services/smmCacheService");
-const { publishSocialBoostOrderSuccess } = require("./services/channelService");
+const { publishSocialBoostOrderSuccess, formatBoostOrderDisplayId } = require("./services/channelService");
 const { getGameTopupCatalog, getGamesByCategory, getGameByKey } = require("./services/gameTopupCatalogService");
 const { executeGameTopupOrder } = require("./services/gameTopupProviderService");
 const {
@@ -1564,7 +1565,14 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const finalServerKey = order.serverKey || serverKey;
             const finalServerLabelAr = getSmmServerLabel(finalServerKey, "ar");
             const safeServiceName = sanitizePublicSmmText(cached.publicNameAr || cached.nameAr || cached.name, "خدمة رشق");
-            const estimatedTime = cached.estimatedTimeAr || formatEstimatedTime(cached.averageTime || cached.estimatedTime, "ar");
+            const liveEtaAr = await fetchLiveEstimatedTimeForService(
+              { ...cached, serverKey: finalServerKey },
+              appStore,
+              "ar"
+            );
+            const estimatedTime = liveEtaAr.text;
+            const amountUsd = Math.max(0.01, Number((total / rubRateSmm).toFixed(2)));
+            const nowDate = new Date();
 
             appStore.addProfit(profitRub);
             const tx = appStore.addTransaction({
@@ -1575,19 +1583,24 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               serverLabel: finalServerLabelAr,
               providerKey: order.providerId || (order.manual ? "manual" : "smm"),
               providerName: order.providerName || cached.providerName || "",
+              platformKey: cached.platformKey || "",
+              categoryKey: cached.categoryKey || "",
               serviceId: String(cached.serviceId),
               serviceName: safeServiceName,
               link,
               quantity,
               amount: total,
+              amountUsd,
               profitRub,
               supplierCostUsd,
               estimatedTime,
+              estimatedTimeFromProvider: liveEtaAr.fromProvider,
               providerOrderId: String(order.orderId || ""),
               status: order.manual ? "pending" : "completed",
             });
 
             const internalOrderId = String(tx?.id || order.orderId || "");
+            const displayOrderId = formatBoostOrderDisplayId(internalOrderId);
             const updatedUser = appStore.findUserById(userId);
 
             publishSocialBoostOrderSuccess(bot, {
@@ -1595,13 +1608,18 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               serverKey: finalServerKey,
               serverLabel: finalServerLabelAr,
               platformLabel: cached.platformLabelAr || "خدمات التواصل",
+              categoryKey: cached.categoryKey || "",
+              categoryLabel: cached.categoryLabelAr || "",
               serviceName: safeServiceName,
               quantity,
               amountRub: total,
+              amountUsd,
               amountLabel: `${total.toFixed(2)} ₽`,
               estimatedTime,
+              estimatedTimeFromProvider: liveEtaAr.fromProvider,
               userId,
-              username: user.username || "",
+              link,
+              createdAt: tx?.createdAt || nowDate,
               manual: Boolean(order.manual),
             }).catch(() => {});
 
@@ -1640,8 +1658,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             res.end(
               JSON.stringify({
                 ok: true,
-                order_id: internalOrderId,
+                order_id: displayOrderId,
                 internal_order_id: internalOrderId,
+                display_order_id: displayOrderId,
                 tx_id: String(tx.id || ""),
                 server_key: finalServerKey,
                 server_label: finalServerLabelAr,
@@ -1649,6 +1668,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 remaining_balance: Number(updatedUser?.balance ?? 0),
                 manual: Boolean(order.manual),
                 charged_rub: total,
+                amount_usd: amountUsd,
               })
             );
           });

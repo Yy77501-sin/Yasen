@@ -24,8 +24,8 @@ const SMM_SERVERS = [
 
 const SMM_SERVER_MAP = Object.fromEntries(SMM_SERVERS.map((s) => [s.key, s]));
 
-const ESTIMATED_TIME_FALLBACK_AR = "حسب ضغط السيرفر";
-const ESTIMATED_TIME_FALLBACK_EN = "Depends on server load";
+const ESTIMATED_TIME_FALLBACK_AR = "غير محدد حالياً";
+const ESTIMATED_TIME_FALLBACK_EN = "Not specified currently";
 
 const PLATFORM_DEFS = [
   { key: "telegram", icon: "✈️", label_ar: "تيليجرام", label_en: "Telegram" },
@@ -177,50 +177,146 @@ function sanitizePublicSmmText(rawText, fallback = "") {
     .replace(/[\[\(]\s*[\]\)]/g, "")
     .replace(/(\|\s*){2,}/g, "| ")
     .replace(/(-\s*){2,}/g, "- ")
-    .replace(/^[\s|:\-•]+|[\s|:\-•]+$/g, "")
+    .replace(/^[\s|:\-•\/\\]+|[\s|:\-•\/\\]+$/g, "")
     .replace(/\s{2,}/g, " ")
     .trim();
 
   return text || fallback;
 }
 
+function formatArabicDurationUnit(value, singular, dual, plural, genitiveSingular) {
+  const n = Math.floor(Number(value) || 0);
+  if (n <= 0) return "";
+  if (n === 1) return singular;
+  if (n === 2) return dual;
+  if (n >= 3 && n <= 10) return `${n} ${plural}`;
+  return `${n} ${genitiveSingular}`;
+}
+
+function isPlaceholderEstimatedTime(raw) {
+  const low = String(raw || "").trim().toLowerCase();
+  if (!low) return true;
+  if (
+    /^(n\/?a|none|null|undefined|-+|—+|\?|unknown|not\s*enough\s*data|no\s*data|غير\s*معروف|غير\s*متاح|غير\s*محدد|غير\s*محدد\s*حالياً|حسب\s*ضغط\s*السيرفر|depends\s*on\s*server\s*load)$/i.test(low) ||
+    /not\s*enough\s*data/i.test(low) ||
+    /حسب\s*ضغط\s*السيرفر/i.test(low) ||
+    /depends\s*on\s*server\s*load/i.test(low)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function formatEstimatedTime(rawValue, lang = "ar") {
   const fallback = lang === "en" ? ESTIMATED_TIME_FALLBACK_EN : ESTIMATED_TIME_FALLBACK_AR;
   if (rawValue === null || rawValue === undefined) return fallback;
   let text = sanitizePublicSmmText(String(rawValue).trim(), "");
-  if (!text) return fallback;
+  if (!text || isPlaceholderEstimatedTime(text)) return fallback;
 
-  const low = text.toLowerCase();
-  if (
-    /^(n\/?a|none|null|undefined|-+|—+|\?|unknown|not\s*enough\s*data|no\s*data|غير\s*معروف|غير\s*متاح|غير\s*محدد)$/i.test(low) ||
-    /not\s*enough\s*data/i.test(low)
-  ) {
-    return fallback;
+  // Handle pure numeric minutes if a provider returns e.g. "40" or 40
+  if (/^\d{1,5}$/.test(text)) {
+    const mins = Number(text);
+    if (!Number.isFinite(mins) || mins <= 0) return fallback;
+    if (lang === "en") return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m`.replace(" 0m", "") : `${mins} minutes`;
+    const d = Math.floor(mins / 1440);
+    const h = Math.floor((mins % 1440) / 60);
+    const m = mins % 60;
+    const parts = [];
+    if (d > 0) parts.push(formatArabicDurationUnit(d, "يوم", "يومان", "أيام", "يوم"));
+    if (h > 0) parts.push(formatArabicDurationUnit(h, "ساعة", "ساعتان", "ساعات", "ساعة"));
+    if (m > 0) parts.push(formatArabicDurationUnit(m, "دقيقة", "دقيقتان", "دقائق", "دقيقة"));
+    return parts.length ? parts.join(" و") : fallback;
   }
+
+  // Strip common prefixes
+  text = text
+    .replace(/\baverage\s*time\s*[:\-]?\s*/gi, "")
+    .replace(/\bavg\.?\s*time\s*[:\-]?\s*/gi, "")
+    .replace(/\bestimated\s*time\s*[:\-]?\s*/gi, "")
+    .replace(/\bapprox(?:imately)?\.?\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!text || isPlaceholderEstimatedTime(text)) return fallback;
 
   if (lang === "en") {
     return text.slice(0, 64);
   }
 
+  if (/\binstant(?:ly)?\b|فوري|لحظي/i.test(text) && !/\d+/.test(text)) {
+    return "فوري";
+  }
+
+  // Parse structured compound durations like "1 hour 20 minutes", "0 hours 40 minutes", "2h 15m", "1d 4h"
+  const daysMatch = text.match(/(\d+)\s*(?:days?|d\b|يوم|أيام|ايام)/i);
+  const hoursMatch = text.match(/(\d+)\s*(?:hours?|hrs?|h\b|ساعات|ساعة|ساعه)/i);
+  const minsMatch = text.match(/(\d+)\s*(?:minutes?|mins?|m\b|دقائق|دقيقة|دقيقه)/i);
+  const secsMatch = text.match(/(\d+)\s*(?:seconds?|secs?|s\b|ثواني|ثانية|ثانيه)/i);
+  const isRange = /(\d+)\s*[-–~]\s*(\d+)\s*(days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s|يوم|ساعة|دقيقة|ثانية)/i.test(text);
+
+  if (!isRange && (daysMatch || hoursMatch || minsMatch || secsMatch)) {
+    const d = daysMatch ? Number(daysMatch[1]) : 0;
+    const h = hoursMatch ? Number(hoursMatch[1]) : 0;
+    const m = minsMatch ? Number(minsMatch[1]) : 0;
+    const s = secsMatch ? Number(secsMatch[1]) : 0;
+    const parts = [];
+    if (d > 0) parts.push(formatArabicDurationUnit(d, "يوم", "يومان", "أيام", "يوم"));
+    if (h > 0) parts.push(formatArabicDurationUnit(h, "ساعة", "ساعتان", "ساعات", "ساعة"));
+    if (m > 0) parts.push(formatArabicDurationUnit(m, "دقيقة", "دقيقتان", "دقائق", "دقيقة"));
+    if (s > 0 && parts.length === 0) parts.push(formatArabicDurationUnit(s, "ثانية", "ثانيتان", "ثوانٍ", "ثانية"));
+    if (parts.length > 0) {
+      return parts.join(" و");
+    }
+    return fallback;
+  }
+
+  // Handle clock format HH:MM(:SS)
+  const clockMatch = text.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (clockMatch) {
+    const h = Number(clockMatch[1]);
+    const m = Number(clockMatch[2]);
+    const parts = [];
+    if (h > 0) parts.push(formatArabicDurationUnit(h, "ساعة", "ساعتان", "ساعات", "ساعة"));
+    if (m > 0) parts.push(formatArabicDurationUnit(m, "دقيقة", "دقيقتان", "دقائق", "دقيقة"));
+    return parts.length ? parts.join(" و") : fallback;
+  }
+
+  // Translate ranges and residual English terms cleanly
   text = text
     .replace(/\binstant(?:ly)?\b/gi, "فوري")
-    .replace(/\bapprox(?:imately)?\.?\b/gi, "تقريباً")
-    .replace(/\baverage\s*time\s*[:\-]?\s*/gi, "")
-    .replace(/\bavg\.?\s*time\s*[:\-]?\s*/gi, "")
     .replace(/\bless\s*than\b/gi, "أقل من")
     .replace(/\bup\s*to\b/gi, "حتى")
-    .replace(/\b(\d+)\s*(?:hours?|hrs?|h)\b/gi, "$1 ساعة")
-    .replace(/\b(\d+)\s*(?:minutes?|mins?|m)\b/gi, "$1 دقيقة")
-    .replace(/\b(\d+)\s*(?:seconds?|secs?|s)\b/gi, "$1 ثانية")
-    .replace(/\b(\d+)\s*(?:days?|d)\b/gi, "$1 يوم")
+    .replace(/\band\b/gi, "و")
+    .replace(/\b(\d+)\s*(?:days?|d)\b/gi, (_, n) => formatArabicDurationUnit(n, "يوم", "يومان", "أيام", "يوم"))
+    .replace(/\b(\d+)\s*(?:hours?|hrs?|h)\b/gi, (_, n) => formatArabicDurationUnit(n, "ساعة", "ساعتان", "ساعات", "ساعة"))
+    .replace(/\b(\d+)\s*(?:minutes?|mins?|m)\b/gi, (_, n) => formatArabicDurationUnit(n, "دقيقة", "دقيقتان", "دقائق", "دقيقة"))
+    .replace(/\b(\d+)\s*(?:seconds?|secs?|s)\b/gi, (_, n) => formatArabicDurationUnit(n, "ثانية", "ثانيتان", "ثوانٍ", "ثانية"))
+    .replace(/\bdays?\b/gi, "أيام")
     .replace(/\bhours?|hrs?\b/gi, "ساعة")
     .replace(/\bminutes?|mins?\b/gi, "دقيقة")
     .replace(/\bseconds?|secs?\b/gi, "ثانية")
-    .replace(/\bdays?\b/gi, "يوم")
     .replace(/\s+/g, " ")
     .trim();
 
-  return text ? text.slice(0, 64) : fallback;
+  if (!text || isPlaceholderEstimatedTime(text)) return fallback;
+  // Require at least a digit or known Arabic instant keyword so garbage text never displays
+  if (!/(\d|فوري|لحظي|أقل من|حتى)/.test(text)) return fallback;
+  return text.slice(0, 64);
+}
+
+function resolveServiceEstimatedTime(service, lang = "ar") {
+  const fallback = lang === "en" ? ESTIMATED_TIME_FALLBACK_EN : ESTIMATED_TIME_FALLBACK_AR;
+  if (!service) return { text: fallback, fromProvider: false, raw: "" };
+
+  const candidates = [service.averageTime, service.avg_time, service.estimatedTime];
+  for (const cand of candidates) {
+    if (!cand || isPlaceholderEstimatedTime(cand)) continue;
+    const formatted = formatEstimatedTime(cand, lang);
+    if (formatted && formatted !== fallback) {
+      return { text: formatted, fromProvider: true, raw: String(cand).trim() };
+    }
+  }
+  return { text: fallback, fromProvider: false, raw: "" };
 }
 
 function extractEstimatedTime(apiService = {}) {
@@ -572,9 +668,17 @@ function hydrateServicePricing(entry, appStore = null) {
   const publicNameAr = sanitizePublicSmmText(entry.nameAr || entry.name, `${category.label_ar} ${platform.label_ar}`.trim());
   const publicNameEn = sanitizePublicSmmText(entry.nameEn || entry.name, `${category.label_en} ${platform.label_en}`.trim());
   const publicDescription = sanitizePublicSmmText(entry.description || "", "");
-  const rawEstTime = entry.estimatedTime || entry.averageTime || "";
-  const estimatedTimeAr = formatEstimatedTime(rawEstTime, "ar");
-  const estimatedTimeEn = formatEstimatedTime(rawEstTime, "en");
+  const rawEstCandidates = [entry.averageTime, entry.avg_time, entry.estimatedTime];
+  let resolvedRawEst = "";
+  for (const cand of rawEstCandidates) {
+    if (cand && !isPlaceholderEstimatedTime(cand)) {
+      resolvedRawEst = String(cand).trim();
+      break;
+    }
+  }
+  const estimatedTimeAr = formatEstimatedTime(resolvedRawEst, "ar");
+  const estimatedTimeEn = formatEstimatedTime(resolvedRawEst, "en");
+  const hasRealEstimatedTime = Boolean(resolvedRawEst && estimatedTimeAr !== ESTIMATED_TIME_FALLBACK_AR);
 
   return {
     ...entry,
@@ -586,9 +690,11 @@ function hydrateServicePricing(entry, appStore = null) {
     publicNameAr,
     publicNameEn,
     publicDescription,
+    averageTime: resolvedRawEst,
     estimatedTime: estimatedTimeAr,
     estimatedTimeAr,
     estimatedTimeEn,
+    hasRealEstimatedTime,
     platformKey: platform.key,
     platformIcon: platform.icon,
     platformLabelAr: entry.platformLabelAr || platform.label_ar,
@@ -652,7 +758,7 @@ function buildEntry(apiService, providerInfo = null) {
     description,
     averageTime: rawEstimatedTime,
     estimatedTime: formatEstimatedTime(rawEstimatedTime, "ar"),
-    startTime: meta.startTime ? sanitizePublicSmmText(meta.startTime, "حسب ضغط السيرفر") : "حسب ضغط السيرفر",
+    startTime: meta.startTime ? sanitizePublicSmmText(meta.startTime, ESTIMATED_TIME_FALLBACK_AR) : ESTIMATED_TIME_FALLBACK_AR,
     speed: meta.speed ? sanitizePublicSmmText(meta.speed, "سريع 🚀") : "سريع 🚀",
     dropRate: meta.dropRate ? sanitizePublicSmmText(meta.dropRate, "حسب الفئة 🛡️") : "حسب الفئة 🛡️",
     quality: meta.quality || "high",
@@ -913,7 +1019,7 @@ function getEffectiveSmmCatalog(appStore = null, { includeDisabled = false } = {
         description: sanitizePublicSmmText(m.description || "", ""),
         averageTime: m.estimatedTime || "",
         estimatedTime: formatEstimatedTime(m.estimatedTime || "", "ar"),
-        startTime: m.executionMode === "provider" ? "حسب ضغط السيرفر" : "تنفيذ يدوي من الإدارة 👤",
+        startTime: m.executionMode === "provider" ? ESTIMATED_TIME_FALLBACK_AR : "تنفيذ يدوي من الإدارة 👤",
         speed: m.executionMode === "provider" ? "سريع 🚀" : "حسب التنفيذ اليدوي",
         dropRate: m.refill ? "مضمون مع تعويض 🛡️" : "قياسي",
         quality: "high",
@@ -1079,6 +1185,39 @@ async function fetchSingleProviderServiceById(provider, serviceId) {
     (s) => String(s.service || s.id || s.sid || "").trim() === targetId
   );
   return found ? buildEntry(found, provider) : null;
+}
+
+const liveEtaCache = new Map();
+const LIVE_ETA_CACHE_TTL_MS = 10 * 60 * 1000;
+
+async function fetchLiveEstimatedTimeForService(service, appStore = null, lang = "ar") {
+  const cachedRes = resolveServiceEstimatedTime(service, lang);
+  if (cachedRes.fromProvider) return cachedRes;
+
+  if (!service || (service.isManual && service.executionMode !== "provider")) {
+    return cachedRes;
+  }
+
+  const targetServiceId = String(service.providerServiceId || service.serviceId || "").trim();
+  if (!targetServiceId) return cachedRes;
+
+  const cacheKey = `${service.serverKey || "s2"}:${targetServiceId}:${lang}`;
+  const memo = liveEtaCache.get(cacheKey);
+  if (memo && Date.now() - memo.at < LIVE_ETA_CACHE_TTL_MS) {
+    return memo.value;
+  }
+
+  const providers = resolveCandidateProvidersForOrder(service, appStore, service.serverKey);
+  if (!providers.length) return cachedRes;
+
+  try {
+    const fresh = await fetchSingleProviderServiceById(providers[0], targetServiceId);
+    const resolved = fresh ? resolveServiceEstimatedTime(fresh, lang) : cachedRes;
+    liveEtaCache.set(cacheKey, { at: Date.now(), value: resolved });
+    return resolved;
+  } catch (_) {
+    return cachedRes;
+  }
 }
 
 function getCacheStats() {
@@ -1336,6 +1475,8 @@ module.exports = {
   sanitizePublicSmmText,
   formatEstimatedTime,
   extractEstimatedTime,
+  resolveServiceEstimatedTime,
+  fetchLiveEstimatedTimeForService,
   getPlatformDef,
   getCategoryDef,
   getSmmPricingConfig,

@@ -23,7 +23,12 @@ const {
 const { sendOrEditMessage } = require("./profileService");
 const { safeTelegramCall } = require("./telegramSafe");
 const { logBotError } = require("./errorLogger");
-const { publishSocialBoostOrderSuccess } = require("./channelService");
+const {
+  publishSocialBoostOrderSuccess,
+  formatBoostOrderDisplayId,
+  formatQuantityWithUnitAr,
+  formatArabicDateTime,
+} = require("./channelService");
 const { getGrizzlyVirtualNumberCatalog, paginateVirtualNumberCountries, getServicePrices, extractPrice } = require("./grizzlyService");
 const {
   getCachedSmmServiceById,
@@ -36,6 +41,8 @@ const {
   normalizeSmmServerKey,
   sanitizePublicSmmText,
   formatEstimatedTime,
+  resolveServiceEstimatedTime,
+  fetchLiveEstimatedTimeForService,
   getPlatformDef,
   getCategoryDef,
   searchSmmServices,
@@ -639,9 +646,8 @@ async function sendSocialBoostServiceDetails(bot, chatId, user, platformKey, cat
   const pricePerUnit = Number(cached.pricePerUnitRub || 0).toFixed(5);
   const refillText = getSocialBoostRefill(lang, cached);
   const qualityText = getSocialBoostQuality(lang, cached);
-  const estimatedTime = lang === "en"
-    ? (cached.estimatedTimeEn || formatEstimatedTime(cached.averageTime || cached.estimatedTime, "en"))
-    : (cached.estimatedTimeAr || formatEstimatedTime(cached.averageTime || cached.estimatedTime, "ar"));
+  const etaInfo = resolveServiceEstimatedTime(cached, lang);
+  const estimatedTime = etaInfo.text;
   const safeDescription = sanitizePublicSmmText(cached.publicDescription || cached.description || "", "");
 
   setUserState(user.userId, "SMM_AWAIT_LINK", {
@@ -753,7 +759,7 @@ function buildAwaitQuantityText(lang, payload) {
     return [
       `🖥️ <b>السيرفر:</b> ${escapeHtml(payload.serverLabel || "سيرفر 2")}`,
       `🔗 <b>الرابط:</b> <code>${escapeHtml(payload.link)}</code>`,
-      `⏱ <b>الوقت المقدر لإتمام الخدمة:</b> ${escapeHtml(payload.estimatedTime || "حسب ضغط السيرفر")}`,
+      `⏱ <b>الوقت المقدر لإتمام الخدمة:</b> ${escapeHtml(payload.estimatedTime || "غير محدد حالياً")}`,
       "",
       `🪴 يرجى إرسال الكمية المطلوبة (أقل عدد: <code>${payload.min}</code> | أقصى عدد: <code>${payload.max}</code>)`,
       `💰 السعر لكل 1,000: <code>${payload.pricePer1000} ₽</code>`,
@@ -764,7 +770,7 @@ function buildAwaitQuantityText(lang, payload) {
   return [
     `🖥️ <b>Server:</b> ${escapeHtml(payload.serverLabel || "Server 2")}`,
     `🔗 <b>Link:</b> <code>${escapeHtml(payload.link)}</code>`,
-    `⏱ <b>Estimated Time:</b> ${escapeHtml(payload.estimatedTime || "Depends on server load")}`,
+    `⏱ <b>Estimated Time:</b> ${escapeHtml(payload.estimatedTime || "Not specified currently")}`,
     "",
     `🪴 Send quantity (Min <code>${payload.min}</code> | Max <code>${payload.max}</code>)`,
     `💰 Price / 1,000: <code>${payload.pricePer1000} ₽</code>`,
@@ -780,7 +786,7 @@ function buildExecutionText(lang, payload) {
       `🕵🏻 <b>الخدمة:</b> ${escapeHtml(payload.serviceName)}`,
       `🔗 <b>الرابط:</b> <code>${escapeHtml(payload.link)}</code>`,
       `📗 <b>الكمية:</b> <code>${payload.quantity}</code>`,
-      `⏱ <b>الوقت المقدر:</b> ${escapeHtml(payload.estimatedTime || "حسب ضغط السيرفر")}`,
+      `⏱ <b>الوقت المقدر:</b> ${escapeHtml(payload.estimatedTime || "غير محدد حالياً")}`,
       `♻️ <b>الضمان:</b> ${escapeHtml(payload.refill)}`,
       `💰 <b>التكلفة:</b> <code>${payload.total} ₽</code>`,
       `💳 <b>رصيدك قبل:</b> <code>${payload.currentBalance} ₽</code>`,
@@ -797,7 +803,7 @@ function buildExecutionText(lang, payload) {
     `🕵🏻 <b>Service:</b> ${escapeHtml(payload.serviceName)}`,
     `🔗 <b>Link:</b> <code>${escapeHtml(payload.link)}</code>`,
     `📗 <b>Quantity:</b> <code>${payload.quantity}</code>`,
-    `⏱ <b>Estimated Time:</b> ${escapeHtml(payload.estimatedTime || "Depends on server load")}`,
+    `⏱ <b>Estimated Time:</b> ${escapeHtml(payload.estimatedTime || "Not specified currently")}`,
     `♻️ <b>Refill:</b> ${escapeHtml(payload.refill)}`,
     `💰 <b>Total:</b> <code>${payload.total} ₽</code>`,
     `💳 <b>Before:</b> <code>${payload.currentBalance} ₽</code>`,
@@ -808,19 +814,32 @@ function buildExecutionText(lang, payload) {
 }
 
 function buildOrderSuccessReceipt(lang, payload) {
+  const displayOrderId = formatBoostOrderDisplayId(payload.displayOrderId || payload.internalOrderId);
+  const usdPart = Number.isFinite(Number(payload.amountUsd)) && Number(payload.amountUsd) > 0
+    ? ` ($${Number(payload.amountUsd).toFixed(2)})`
+    : "";
+  const sectionText = payload.sectionText || "";
   if (lang === "ar") {
+    const qtyText = payload.quantityFormatted || formatQuantityWithUnitAr(payload.quantity, payload.categoryKey, payload.categoryLabel, payload.serviceName);
+    const etaLine = payload.estimatedTimeFromProvider && payload.estimatedTime && payload.estimatedTime !== "غير محدد حالياً"
+      ? `${payload.estimatedTime}`
+      : (payload.estimatedTime || "غير محدد حالياً");
+    const dateLine = payload.dateTimeStr || formatArabicDateTime(payload.createdAt || new Date());
     return [
       payload.manual ? "⏳ <b>تم استلام طلب الرشق بنجاح!</b>" : "✅ <b>تم تنفيذ طلب الرشق بنجاح!</b>",
-      "━━━━━━━━━━━━━━━━━━━",
-      `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(payload.internalOrderId)}</code>`,
-      `🖥️ <b>السيرفر:</b> ${escapeHtml(payload.serverLabel)}`,
-      `🕵🏻 <b>اسم الخدمة:</b> ${escapeHtml(payload.serviceName)}`,
+      "━━━━━━━━━━━━━━━━━━━━",
+      `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(displayOrderId)}</code>`,
+      `🖥 <b>السيرفر:</b> ${escapeHtml(payload.serverLabel)}`,
+      ...(sectionText ? [`📂 <b>القسم:</b> ${escapeHtml(sectionText)}`] : []),
+      `👑 <b>الخدمة:</b> ${escapeHtml(payload.serviceName)}`,
       `🔗 <b>الرابط / المعرف:</b> <code>${escapeHtml(payload.link)}</code>`,
-      `📗 <b>الكمية:</b> <code>${payload.quantity}</code>`,
-      `💰 <b>السعر المخصوم:</b> <code>${payload.total} ₽</code>`,
-      `💳 <b>الرصيد المتبقي:</b> <code>${payload.remainingBalance} ₽</code>`,
-      `⏱ <b>الوقت المقدر للتنفيذ:</b> ${escapeHtml(payload.estimatedTime)}`,
-      "━━━━━━━━━━━━━━━━━━━",
+      `📦 <b>الكمية:</b> ${escapeHtml(qtyText)}`,
+      `💰 <b>السعر المخصوم:</b> <code>${escapeHtml(payload.total)} ₽${escapeHtml(usdPart)}</code>`,
+      `💳 <b>الرصيد المتبقي:</b> <code>${escapeHtml(payload.remainingBalance)} ₽</code>`,
+      `⏱ <b>الوقت المقدر للتنفيذ:</b> ${escapeHtml(etaLine)}`,
+      `🗓 <b>التاريخ والوقت:</b> ${escapeHtml(dateLine)}`,
+      `✅ <b>الحالة:</b> ${payload.manual ? "تم الاستلام وقيد المراجعة والتنفيذ" : "تم التنفيذ بنجاح وجارٍ المتابعة"}`,
+      "━━━━━━━━━━━━━━━━━━━━",
       payload.manual
         ? "⏳ الطلب قيد المراجعة وسيتم التنفيذ في أقرب وقت."
         : "🚀 طلبك الآن قيد المعالجة لدى السيرفر ويمكنك متابعة حالته من الزر أدناه.",
@@ -829,16 +848,17 @@ function buildOrderSuccessReceipt(lang, payload) {
 
   return [
     payload.manual ? "⏳ <b>Boost Order Received!</b>" : "✅ <b>Boost Order Completed!</b>",
-    "━━━━━━━━━━━━━━━━━━━",
-    `🆔 <b>Order ID:</b> <code>${escapeHtml(payload.internalOrderId)}</code>`,
-    `🖥️ <b>Server:</b> ${escapeHtml(payload.serverLabel)}`,
-    `🕵🏻 <b>Service:</b> ${escapeHtml(payload.serviceName)}`,
+    "━━━━━━━━━━━━━━━━━━━━",
+    `🆔 <b>Order ID:</b> <code>${escapeHtml(displayOrderId)}</code>`,
+    `🖥 <b>Server:</b> ${escapeHtml(payload.serverLabel)}`,
+    ...(sectionText ? [`📂 <b>Section:</b> ${escapeHtml(sectionText)}`] : []),
+    `👑 <b>Service:</b> ${escapeHtml(payload.serviceName)}`,
     `🔗 <b>Link / Target:</b> <code>${escapeHtml(payload.link)}</code>`,
-    `📗 <b>Quantity:</b> <code>${payload.quantity}</code>`,
-    `💰 <b>Charged:</b> <code>${payload.total} ₽</code>`,
-    `💳 <b>Remaining Balance:</b> <code>${payload.remainingBalance} ₽</code>`,
-    `⏱ <b>Estimated Time:</b> ${escapeHtml(payload.estimatedTime)}`,
-    "━━━━━━━━━━━━━━━━━━━",
+    `📦 <b>Quantity:</b> ${escapeHtml(String(payload.quantity))}`,
+    `💰 <b>Charged:</b> <code>${escapeHtml(payload.total)} ₽${escapeHtml(usdPart)}</code>`,
+    `💳 <b>Remaining Balance:</b> <code>${escapeHtml(payload.remainingBalance)} ₽</code>`,
+    `⏱ <b>Estimated Time:</b> ${escapeHtml(payload.estimatedTime || "Not specified currently")}`,
+    "━━━━━━━━━━━━━━━━━━━━",
     payload.manual
       ? "⏳ Your request is queued for manual processing."
       : "🚀 Your order is now being processed on the server.",
@@ -913,9 +933,7 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
       const cached = getCachedSmmServiceById(state.serviceId, appStore);
       const serverKey = normalizeSmmServerKey(state.serverKey) || cached?.serverKey || "s2";
       const serverLabel = getSmmServerLabel(serverKey, lang);
-      const estimatedTime = lang === "en"
-        ? (cached?.estimatedTimeEn || formatEstimatedTime(cached?.averageTime || cached?.estimatedTime, "en"))
-        : (cached?.estimatedTimeAr || formatEstimatedTime(cached?.averageTime || cached?.estimatedTime, "ar"));
+      const estimatedTime = resolveServiceEstimatedTime(cached, lang).text;
       const min = Number(cached?.min || 10) || 10;
       const max = Number(cached?.max || 100000) || 100000;
       const unitPriceNum = Number(cached?.pricePerUnitRub || 0);
@@ -984,9 +1002,8 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
 
       const serverKey = normalizeSmmServerKey(state.serverKey) || cached.serverKey || "s2";
       const serverLabel = getSmmServerLabel(serverKey, lang);
-      const estimatedTime = lang === "en"
-        ? (cached.estimatedTimeEn || formatEstimatedTime(cached.averageTime || cached.estimatedTime, "en"))
-        : (cached.estimatedTimeAr || formatEstimatedTime(cached.averageTime || cached.estimatedTime, "ar"));
+      const initialEtaInfo = resolveServiceEstimatedTime(cached, lang);
+      const estimatedTime = initialEtaInfo.text;
 
       const min = Number(cached.min || 1);
       const max = Number(cached.max || 100000);
@@ -1079,6 +1096,28 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
       const finalServerLabel = getSmmServerLabel(finalServerKey, lang);
       const finalServerLabelAr = getSmmServerLabel(finalServerKey, "ar");
 
+      // Fetch real ETA from provider API if cache did not include one
+      const liveEtaAr = await fetchLiveEstimatedTimeForService(
+        { ...cached, serverKey: finalServerKey },
+        appStore,
+        "ar"
+      );
+      const liveEtaLang = lang === "en"
+        ? {
+            text: formatEstimatedTime(liveEtaAr.raw || cached.averageTime || "", "en"),
+            fromProvider: liveEtaAr.fromProvider,
+          }
+        : liveEtaAr;
+      const amountUsd = Math.max(0.01, Number((total / rubPerUsd).toFixed(2)));
+      const nowDate = new Date();
+      const platformLabelAr = cached.platformLabelAr || getPlatformDef(state.platformKey).label_ar || "تيليجرام";
+      const categoryLabelAr = cached.categoryLabelAr || getCategoryDef(state.categoryKey).label_ar || "";
+      const sectionPrefixAr = platformLabelAr.startsWith("خدمات") ? platformLabelAr : `خدمات ${platformLabelAr}`;
+      const sectionTextAr = categoryLabelAr ? `${sectionPrefixAr} — ${categoryLabelAr}` : sectionPrefixAr;
+      const sectionTextDisplay = lang === "ar"
+        ? sectionTextAr
+        : `${cached.platformLabelEn || getPlatformDef(state.platformKey).label_en || "Social"} — ${cached.categoryLabelEn || getCategoryDef(state.categoryKey).label_en || "Boost"}`;
+
       const tx = appStore.addTransaction({
         type: "social_boost_order",
         userId: user.userId,
@@ -1094,14 +1133,17 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
         link: state.link,
         quantity,
         amount: total,
+        amountUsd,
         profitRub,
         supplierCostUsd,
-        estimatedTime,
+        estimatedTime: liveEtaAr.text,
+        estimatedTimeFromProvider: liveEtaAr.fromProvider,
         providerOrderId: String(order.orderId || ""),
         status: order.manual ? "pending" : "completed",
       });
 
       const internalOrderId = String(tx?.id || order.orderId || `ORD-${Date.now().toString().slice(-6)}`);
+      const displayOrderId = formatBoostOrderDisplayId(internalOrderId);
       const updated = appStore.findUserById(user.userId);
       clearUserState(user.userId);
 
@@ -1114,7 +1156,7 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
               "🔔 <b>طلب رشق يدوي جديد بانتظار التنفيذ!</b>",
               "━━━━━━━━━━━━━━━━━━━",
               `👤 <b>العميل:</b> <code>${user.userId}</code> (${escapeHtml(user.firstName || user.username || "")})`,
-              `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(internalOrderId)}</code>`,
+              `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(displayOrderId)}</code>`,
               `🖥️ <b>السيرفر:</b> ${escapeHtml(finalServerLabelAr)}`,
               `🕵🏻 <b>الخدمة:</b> ${escapeHtml(serviceName)}`,
               `🔗 <b>الرابط:</b> <code>${escapeHtml(state.link)}</code>`,
@@ -1135,19 +1177,24 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
         ).catch(() => {});
       }
 
-      // Publish instant formatted notification to ACTIVATIONS_CHANNEL_ID (fire-and-forget, zero provider leaks)
+      // Publish instant formatted notification to ACTIVATIONS_CHANNEL_ID (strict privacy masking, zero provider leaks)
       publishSocialBoostOrderSuccess(bot, {
         orderId: internalOrderId,
         serverKey: finalServerKey,
         serverLabel: finalServerLabelAr,
-        platformLabel: cached.platformLabelAr || "خدمات التواصل",
+        platformLabel: platformLabelAr,
+        categoryKey: state.categoryKey || cached.categoryKey || "",
+        categoryLabel: categoryLabelAr,
         serviceName,
         quantity,
         amountRub: total,
+        amountUsd,
         amountLabel: `${formatRuble(total)} ₽`,
-        estimatedTime: cached.estimatedTimeAr || estimatedTime,
+        estimatedTime: liveEtaAr.text,
+        estimatedTimeFromProvider: liveEtaAr.fromProvider,
         userId: user.userId,
-        username: msg.from?.username || user.username || "",
+        link: state.link,
+        createdAt: tx?.createdAt || nowDate,
         manual: Boolean(order.manual),
       }).catch(() => {});
 
@@ -1172,13 +1219,20 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
         buildOrderSuccessReceipt(lang, {
           manual: Boolean(order.manual),
           internalOrderId,
+          displayOrderId,
           serverLabel: finalServerLabel,
+          sectionText: sectionTextDisplay,
+          categoryKey: state.categoryKey || cached.categoryKey || "",
+          categoryLabel: categoryLabelAr,
           serviceName,
           link: state.link,
           quantity,
           total: formatRuble(total),
+          amountUsd,
           remainingBalance: formatRuble(updated?.balance || 0),
-          estimatedTime,
+          estimatedTime: liveEtaLang.text,
+          estimatedTimeFromProvider: liveEtaLang.fromProvider,
+          createdAt: tx?.createdAt || nowDate,
         }),
         { inline_keyboard: receiptButtons },
         "handleSocialBoostTextInput.success"

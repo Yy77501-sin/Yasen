@@ -531,49 +531,233 @@ async function checkChannelsBotAdminStatus(bot) {
 
 const publishedBoostOrders = new Set();
 
+const AR_WEEKDAYS = [
+  "الأحد",
+  "الإثنين",
+  "الثلاثاء",
+  "الأربعاء",
+  "الخميس",
+  "الجمعة",
+  "السبت",
+];
+
+const AR_MONTHS = [
+  "يناير",
+  "فبراير",
+  "مارس",
+  "أبريل",
+  "مايو",
+  "يونيو",
+  "يوليو",
+  "أغسطس",
+  "سبتمبر",
+  "أكتوبر",
+  "نوفمبر",
+  "ديسمبر",
+];
+
+function scrubPublicProviderText(rawText, fallback = "") {
+  let text = String(rawText || "").trim();
+  if (!text) return fallback;
+  text = text
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/www\.\S+/gi, "")
+    .replace(/@[a-z0-9_]{3,}/gi, "")
+    .replace(/\b[a-z0-9-]+\.(com|net|org|io|ru|me|shop|store|pro|info|cc|xyz|co|app|site|online|panel|biz)\b/gi, "")
+    .replace(/(smm\s*tigers?|tigers?|\bstorm\s*bot\b|\bstorm\b|vwlbot|بوت\s*ستورم|موقع\s*تيجر|ستورم|تيجر|تايجر)/gi, "")
+    .replace(/[\[\(]\s*[\]\)]/g, "")
+    .replace(/(\|\s*){2,}/g, "| ")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s|:\-•\/\\]+|[\s|:\-•\/\\]+$/g, "")
+    .trim();
+  return text || fallback;
+}
+
+/**
+ * Privacy mask for customer Telegram ID in public channel posts.
+ * Shows only the leading digits + "***" (e.g., 244012345 -> "2440***").
+ * Never shows username or full name.
+ */
+function maskCustomerId(rawUserId) {
+  const digits = String(rawUserId || "").replace(/[^0-9]/g, "");
+  if (!digits) return "***";
+  if (digits.length >= 7) return `${digits.slice(0, 4)}***`;
+  if (digits.length >= 4) return `${digits.slice(0, 3)}***`;
+  if (digits.length >= 2) return `${digits.slice(0, 1)}***`;
+  return "***";
+}
+
+/**
+ * Privacy mask for order target link in public channel posts.
+ * Example: "https://t.me/channel_example" -> "t.me/channel_ex***".
+ */
+function maskBoostLink(rawLink) {
+  const clean = String(rawLink || "")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/^www\./i, "");
+  if (!clean) return "***";
+
+  if (clean.startsWith("@")) {
+    const handle = clean.slice(1);
+    const keep = Math.max(2, Math.min(handle.length > 6 ? Math.floor(handle.length * 0.55) : 3, 10));
+    return `@${handle.slice(0, keep)}***`;
+  }
+
+  const slashIdx = clean.indexOf("/");
+  if (slashIdx > 0 && slashIdx < clean.length - 1) {
+    const host = clean.slice(0, slashIdx);
+    const rest = clean.slice(slashIdx + 1).replace(/\?.*$/, "");
+    if (!rest) return `${host}/***`;
+    const keep = rest.length <= 4
+      ? Math.max(1, rest.length - 2)
+      : Math.min(10, Math.min(rest.length - 3, Math.max(4, Math.floor(rest.length * 0.7))));
+    return `${host}/${rest.slice(0, keep)}***`;
+  }
+
+  const keep = clean.length <= 4 ? 2 : Math.min(8, Math.max(3, Math.floor(clean.length * 0.55)));
+  return `${clean.slice(0, keep)}***`;
+}
+
+/**
+ * Format order ID cleanly as "#TS-<code>-<timestamp>" (matches "#TS-wj4gv0-1798640564233").
+ */
+function formatBoostOrderDisplayId(rawOrderId) {
+  const s = String(rawOrderId || "").trim();
+  if (!s) return `#TS-${Date.now()}`;
+  if (/^#?TS-/i.test(s)) return s.startsWith("#") ? s : `#${s}`;
+  const m = s.match(/^(\d{10,})-([a-z0-9]+)$/i);
+  if (m) return `#TS-${m[2]}-${m[1]}`;
+  return `#TS-${s}`;
+}
+
+function getQuantityUnitAr(categoryKey = "", categoryLabel = "", serviceName = "") {
+  const cat = String(categoryKey || "").toLowerCase();
+  const hay = `${categoryLabel} ${serviceName}`.toLowerCase();
+  if (cat === "members" || /أعضاء|اعضاء|مشتركين|مشترك|members?|subscribers?/.test(hay)) return "عضو";
+  if (cat === "followers" || /متابعين|متابع|followers?/.test(hay)) return "متابع";
+  if (cat === "views" || cat === "reels_views" || cat === "story_views" || cat === "live" || /مشاهدات|مشاهدة|views?/.test(hay)) return "مشاهدة";
+  if (cat === "likes" || /لايكات|لايك|إعجاب|اعجاب|likes?/.test(hay)) return "لايك";
+  if (cat === "reactions" || /تفاعلات|تفاعل|reactions?/.test(hay)) return "تفاعل";
+  if (cat === "comments" || /تعليقات|تعليق|comments?/.test(hay)) return "تعليق";
+  if (cat === "votes" || /تصويت|استطلاع|votes?|polls?/.test(hay)) return "تصويت";
+  if (cat === "boosts" || /تعزيز|boosts?/.test(hay)) return "تعزيز";
+  if (cat === "shares" || /مشاركات|مشاركة|إعادة نشر|shares?|reposts?/.test(hay)) return "مشاركة";
+  if (cat === "saves" || /حفظ|saves?/.test(hay)) return "حفظ";
+  if (cat === "bot_start" || /تشغيل|إحالات|احالات|start|referrals?/.test(hay)) return "تشغيل";
+  return "وحدة";
+}
+
+function formatQuantityWithUnitAr(quantity, categoryKey = "", categoryLabel = "", serviceName = "") {
+  const num = Number(quantity);
+  const formatted = Number.isFinite(num) ? num.toLocaleString("en-US") : String(quantity ?? "—");
+  const unit = getQuantityUnitAr(categoryKey, categoryLabel, serviceName);
+  return `${formatted} ${unit}`;
+}
+
+function formatArabicDateTime(dateLike) {
+  const d = dateLike ? new Date(dateLike) : new Date();
+  const valid = Number.isNaN(d.getTime()) ? new Date() : d;
+  const tz = String(process.env.BOT_TIMEZONE || "Asia/Aden").trim() || "Asia/Aden";
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      weekday: "short",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: true,
+    }).formatToParts(valid);
+    const map = {};
+    for (const p of parts) map[p.type] = p.value;
+    const wkMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    const wkName = AR_WEEKDAYS[wkMap[map.weekday] ?? valid.getDay()];
+    const monthName = AR_MONTHS[Math.max(0, Math.min(11, Number(map.month || 1) - 1))];
+    const period = String(map.dayPeriod || "").toUpperCase() === "AM" ? "صباحاً" : "مساءً";
+    const hh = String(map.hour || "00").padStart(2, "0");
+    const mm = String(map.minute || "00").padStart(2, "0");
+    const ss = String(map.second || "00").padStart(2, "0");
+    return `${wkName} ${Number(map.day || valid.getDate())} ${monthName} ${map.year || valid.getFullYear()} | ${hh}:${mm}:${ss} ${period}`;
+  } catch (_) {
+    const pad = (n) => String(n).padStart(2, "0");
+    const h24 = valid.getHours();
+    const h12 = h24 % 12 || 12;
+    const period = h24 < 12 ? "صباحاً" : "مساءً";
+    return `${AR_WEEKDAYS[valid.getDay()]} ${valid.getDate()} ${AR_MONTHS[valid.getMonth()]} ${valid.getFullYear()} | ${pad(h12)}:${pad(valid.getMinutes())}:${pad(valid.getSeconds())} ${period}`;
+  }
+}
+
 /**
  * Publish a formatted Social Boost (SMM) order notification to ACTIVATIONS_CHANNEL_ID.
- * Strictly displays only public server labels ("سيرفر 1" / "سيرفر 2"), never real provider names.
+ * Strictly follows TopSIM channel privacy rules:
+ * - Only "سيرفر 1" or "سيرفر 2" (zero provider names/links/domains).
+ * - Masked customer ID (e.g. 2440***) with NO username or full name.
+ * - Masked target link (e.g. t.me/channel_ex***).
  */
 async function publishSocialBoostOrderSuccess(bot, payload = {}, appContext = null) {
   try {
-    const orderId = String(payload.orderId || "").trim();
-    if (orderId) {
-      if (publishedBoostOrders.has(orderId)) return false;
-      publishedBoostOrders.add(orderId);
+    const rawOrderId = String(payload.orderId || "").trim();
+    if (rawOrderId) {
+      if (publishedBoostOrders.has(rawOrderId)) return false;
+      publishedBoostOrders.add(rawOrderId);
       if (publishedBoostOrders.size > 5000) {
         const first = publishedBoostOrders.values().next().value;
         publishedBoostOrders.delete(first);
       }
     }
 
-    const serverLabel = escapeHtml(payload.serverLabel || (payload.serverKey === "s1" ? "سيرفر 1" : "سيرفر 2"));
-    const platformLabel = escapeHtml(payload.platformLabel || "خدمات التواصل");
-    const serviceName = escapeHtml(payload.serviceName || "خدمة رشق");
-    const quantity = escapeHtml(String(payload.quantity ?? "—"));
-    const amountLabel = escapeHtml(payload.amountLabel || `${Number(payload.amountRub || 0).toFixed(2)} ₽`);
-    const estimatedTime = escapeHtml(payload.estimatedTime || "حسب ضغط السيرفر");
-    const userId = escapeHtml(String(payload.userId || "0"));
-    const cleanUsername = String(payload.username || "").replace(/^@/, "").trim();
-    const customerTag = cleanUsername
-      ? `<tg-spoiler>${userId}</tg-spoiler> (@${escapeHtml(cleanUsername)})`
-      : `<tg-spoiler>${userId}</tg-spoiler>`;
-    const createdAt = formatTimestamp(payload.createdAt || new Date());
-    const statusText = payload.manual ? "قيد المراجعة والتنفيذ اليدوي ⏳" : "تم استلام الطلب وجارٍ التنفيذ ✅";
+    const displayOrderId = formatBoostOrderDisplayId(rawOrderId);
+    const serverLabel = payload.serverKey === "s1" || String(payload.serverLabel || "").includes("1")
+      ? "سيرفر 1"
+      : "سيرفر 2";
+    const cleanPlatform = scrubPublicProviderText(payload.platformLabel || "خدمات التواصل", "خدمات التواصل");
+    const cleanCategory = scrubPublicProviderText(payload.categoryLabel || "", "");
+    const sectionPrefix = cleanPlatform.startsWith("خدمات") ? cleanPlatform : `خدمات ${cleanPlatform}`;
+    const sectionText = cleanCategory ? `${sectionPrefix} — ${cleanCategory}` : sectionPrefix;
+    const serviceName = scrubPublicProviderText(payload.serviceName || "خدمة رشق", "خدمة رشق");
+    const qtyText = formatQuantityWithUnitAr(payload.quantity, payload.categoryKey, cleanCategory, serviceName);
+
+    const rawEta = scrubPublicProviderText(payload.estimatedTime || "", "");
+    const isUnknownEta = !rawEta || /^(غير\s*محدد(\s*حالياً)?|حسب\s*ضغط\s*السيرفر|n\/?a|unknown|none)$/i.test(rawEta);
+    const estimatedTimeLine = !isUnknownEta
+      ? (payload.estimatedTimeFromProvider ? `${rawEta} (من المزود)` : rawEta)
+      : "غير محدد حالياً";
+
+    const amountRubNum = Number(payload.amountRub ?? 0);
+    const rubText = Number.isFinite(amountRubNum) && amountRubNum > 0
+      ? `${amountRubNum.toFixed(2)} ₽`
+      : scrubPublicProviderText(payload.amountLabel || "0.00 ₽", "0.00 ₽");
+    const usdNum = Number(payload.amountUsd);
+    const costText = Number.isFinite(usdNum) && usdNum > 0
+      ? `${rubText} ($${usdNum.toFixed(2)})`
+      : rubText;
+
+    const maskedCustomer = maskCustomerId(payload.userId);
+    const maskedLink = maskBoostLink(payload.link);
+    const dateTimeStr = formatArabicDateTime(payload.createdAt || new Date());
+    const statusText = payload.manual
+      ? "تم الاستلام وقيد المراجعة والتنفيذ"
+      : "تم التنفيذ بنجاح وجارٍ المتابعة";
 
     const text = [
-      `<b>TopSIM | طلب رشق جديد</b>`,
-      `━━━━━━━━━━━━━━━━━━━`,
-      `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(orderId || "—")}</code>`,
-      `🖥️ <b>السيرفر:</b> ${serverLabel}`,
-      `📂 <b>نوع الخدمة:</b> ${platformLabel} — ${serviceName}`,
-      `📗 <b>الكمية:</b> <code>${quantity}</code>`,
-      `💰 <b>المبلغ:</b> <code>${amountLabel}</code>`,
-      `⏱ <b>الوقت المقدر:</b> ${estimatedTime}`,
-      `👤 <b>العميل:</b> ${customerTag}`,
-      `🕒 <b>الوقت:</b> <code>${createdAt}</code>`,
-      `📌 <b>الحالة:</b> ${statusText}`,
-      `━━━━━━━━━━━━━━━━━━━`,
+      `⚡ <b>تفعيلات TopSIM | طلب رشق ناجح</b> ⚡`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(displayOrderId)}</code>`,
+      `🖥 <b>السيرفر:</b> ${escapeHtml(serverLabel)}`,
+      `📂 <b>القسم:</b> ${escapeHtml(sectionText)}`,
+      `👑 <b>الخدمة:</b> ${escapeHtml(serviceName)}`,
+      `📦 <b>الكمية:</b> ${escapeHtml(qtyText)}`,
+      `⏱ <b>الوقت المقدر:</b> ${escapeHtml(estimatedTimeLine)}`,
+      `💰 <b>التكلفة:</b> ${escapeHtml(costText)}`,
+      `👤 <b>العميل:</b> <code>${escapeHtml(maskedCustomer)}</code>`,
+      `🔗 <b>الرابط:</b> <code>${escapeHtml(maskedLink)}</code>`,
+      `🗓 <b>التاريخ والوقت:</b> ${escapeHtml(dateTimeStr)}`,
+      `✅ <b>الحالة:</b> ${escapeHtml(statusText)}`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `🚀 <i>اطلب خدمة رشق الآن عبر البوت</i>`,
     ].join("\n");
 
     const botUsername = await resolveBotUsername(bot, appContext);
@@ -582,7 +766,7 @@ async function publishSocialBoostOrderSuccess(bot, payload = {}, appContext = nu
           inline_keyboard: [
             [
               {
-                text: "🚀 اطلب خدمة رشق الآن",
+                text: "🚀 اطلب خدمة رشق الآن عبر البوت",
                 url: `https://t.me/${botUsername}`,
               },
             ],
@@ -616,6 +800,13 @@ module.exports = {
   REQUIRED_CHANNELS,
   getTargetActivationsChannel,
   maskPhoneNumber,
+  maskCustomerId,
+  maskBoostLink,
+  formatBoostOrderDisplayId,
+  getQuantityUnitAr,
+  formatQuantityWithUnitAr,
+  formatArabicDateTime,
+  scrubPublicProviderText,
   checkAllRequiredChannels,
   checkChannelsBotAdminStatus,
   buildForceJoinPayload,
