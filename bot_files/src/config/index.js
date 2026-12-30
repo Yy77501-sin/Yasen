@@ -104,6 +104,8 @@ const OFFICIAL_CHANNEL_ID = parseChannelTarget(process.env.OFFICIAL_CHANNEL_ID, 
 const INSTRUCTIONS_CHANNEL_ID = parseChannelTarget(process.env.INSTRUCTIONS_CHANNEL_ID, "@TOPSIMN");
 const PRO_ACCOUNTS_CHANNEL_ID = parseChannelId(process.env.PRO_ACCOUNTS_CHANNEL_ID, null);
 const ADMIN_CHANNEL_ID = parseChannelTarget(process.env.ADMIN_CHANNEL_ID, PRO_ACCOUNTS_CHANNEL_ID);
+const PAYMENTS_CHANNEL_ID = parseChannelTarget(process.env.PAYMENTS_CHANNEL_ID, null);
+const BACKUP_CHANNEL_ID = parseChannelTarget(process.env.BACKUP_CHANNEL_ID, null);
 
 function resolveSupportUsername(rawVal, fallback = "Yas_in7") {
   const cleaned = String(rawVal || "")
@@ -164,6 +166,8 @@ module.exports = {
   INSTRUCTIONS_CHANNEL_ID,
   PRO_ACCOUNTS_CHANNEL_ID,
   ADMIN_CHANNEL_ID,
+  PAYMENTS_CHANNEL_ID,
+  BACKUP_CHANNEL_ID,
   SUPPORT_USERNAME,
   SUPPORT_URL,
   DATA_DIR: DATA_DIR,

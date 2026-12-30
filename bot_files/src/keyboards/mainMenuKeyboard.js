@@ -47,13 +47,23 @@ function getApiDocsWebAppUrl(lang = "ar") {
 }
 
 function getDigitalServicesWebAppUrl(lang = "ar") {
-  const version = String(process.env.WEBAPP_VERSION || "2026-12-30-2");
+  const version = String(process.env.WEBAPP_VERSION || "2026-12-30-3");
   const safeLang = lang === "en" ? "en" : "ar";
   const base = String(
     (typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "") || PUBLIC_BASE_URL || ""
   ).trim();
   if (!base || !/^https:\/\//i.test(base)) return "";
   return `${base.replace(/\/+$/, "")}/webapp/services?lang=${safeLang}&v=${encodeURIComponent(version)}`;
+}
+
+function getAdminControlWebAppUrl(lang = "ar") {
+  const version = String(process.env.WEBAPP_VERSION || "2026-12-30-3");
+  const safeLang = lang === "en" ? "en" : "ar";
+  const base = String(
+    (typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "") || PUBLIC_BASE_URL || ""
+  ).trim();
+  if (!base || !/^https:\/\//i.test(base)) return "";
+  return `${base.replace(/\/+$/, "")}/webapp/admin?lang=${safeLang}&v=${encodeURIComponent(version)}`;
 }
 
 function getMainMenuKeyboard(lang = "ar", options = {}) {
@@ -383,8 +393,12 @@ function getChannelsKeyboard(lang = "ar") {
 function getAdminPanelKeyboard(lang = "ar", options = {}) {
   const isAr = lang === "ar";
   const isMaintenance = Boolean(options.maintenanceMode);
+  const adminMiniAppUrl = getAdminControlWebAppUrl(lang);
   return {
     inline_keyboard: [
+      ...(adminMiniAppUrl
+        ? [[{ text: isAr ? "🎛 لوحة التحكم الكاملة (Mini App)" : "🎛 Admin Control Center", web_app: { url: adminMiniAppUrl }, style: "primary" }]]
+        : []),
       [
         {
           text: isMaintenance
@@ -451,6 +465,7 @@ module.exports = {
   getVaultXWebAppUrl,
   getApiDocsWebAppUrl,
   getDigitalServicesWebAppUrl,
+  getAdminControlWebAppUrl,
   getMainMenuKeyboard,
   getPersistentHomeReplyKeyboard,
   getDigitalHubKeyboard,

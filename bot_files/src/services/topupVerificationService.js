@@ -822,6 +822,22 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
   }
 
   await notifyTopupChannel(bot, userId, amountRub, lang, methodTitle);
+  try {
+    const { publishPaymentEvent } = require("./channelService");
+    await publishPaymentEvent(bot, {
+      kind: "auto_topup",
+      txId: pendingTx.id || `${method}_${userId}_${Date.now()}`,
+      userId,
+      userName: targetUser.firstName || targetUser.username || "",
+      method: methodTitle,
+      amountUsd: usdAdded,
+      amountRub,
+      localAmount: verifiedAmountLocal,
+      localCurrency: currency,
+      reference: pendingTx.gatewayTxId || "-",
+      source,
+    });
+  } catch (_) {}
   const summaryMessage = lang === "ar"
     ? (isUsdLike
       ? `تم تلقي إشعار الدفع ✅ تم شحن حسابك بمبلغ $${usdAdded.toFixed(2)} دولار (الدفعة المستلمة: ${verifiedAmountLocal} ${currency}).`

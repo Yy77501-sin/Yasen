@@ -311,6 +311,22 @@ async function handleCryptoWebhookEvent(event) {
   );
 
   await notifyTopupChannel(bot, userId, creditedRub, lang, `Crypto Pay (${paidAsset})`);
+  try {
+    const { publishPaymentEvent } = require("./services/channelService");
+    await publishPaymentEvent(bot, {
+      kind: "auto_topup",
+      txId: `cryptopay_${invoiceId}`,
+      userId,
+      userName: updatedUser?.firstName || updatedUser?.username || "",
+      method: `Crypto Pay (${paidAsset})`,
+      amountUsd: Number((creditedRub / Math.max(1, RUB_PER_USD)).toFixed(2)),
+      amountRub: creditedRub,
+      localAmount: paidAmountRaw,
+      localCurrency: paidAsset,
+      reference: String(invoiceId),
+      source: "Crypto Pay Webhook",
+    });
+  } catch (_) {}
 
   await safeTelegramCall("cryptoWebhook.notifyAdmin", () =>
     bot.sendMessage(
@@ -425,6 +441,20 @@ async function handleCryptomusWebhookEvent(rawBody, parsedPayload) {
   );
 
   await notifyTopupChannel(bot, userId, amountRub, lang, "Cryptomus Hosted Checkout");
+  try {
+    const { publishPaymentEvent } = require("./services/channelService");
+    await publishPaymentEvent(bot, {
+      kind: "auto_topup",
+      txId: `cryptomus_${orderId}`,
+      userId,
+      userName: updatedUser?.firstName || updatedUser?.username || "",
+      method: "Cryptomus Hosted Checkout",
+      amountUsd: amountUsd > 0 ? amountUsd : Number((amountRub / Math.max(1, RUB_PER_USD)).toFixed(2)),
+      amountRub,
+      reference: invoiceUuid || orderId,
+      source: "Cryptomus Webhook",
+    });
+  } catch (_) {}
 
   await safeTelegramCall("cryptomusWebhook.notifyAdmin", () =>
     bot.sendMessage(
@@ -1007,6 +1037,32 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 : `💸 You received ${amount} RUB from user ${sender.userId}`
             )
           );
+
+          try {
+            const { publishPaymentEvent } = require("./services/channelService");
+            const { RUB_PER_USD } = require("./utils/formatters");
+            const senderAfter = appStore.findUserById(sender.userId);
+            const receiverAfter = appStore.findUserById(receiver.userId);
+            await publishPaymentEvent(bot, {
+              kind: "balance_transfer",
+              txId: `tr_wa_${sender.userId}_${receiver.userId}_${Date.now()}`,
+              senderId: sender.userId,
+              senderName: sender.firstName || sender.username || "",
+              receiverId: receiver.userId,
+              receiverName: receiver.firstName || receiver.username || "",
+              amount,
+              amountUsd: currency === "USD" ? amount : Number((amount / Math.max(1, RUB_PER_USD)).toFixed(2)),
+              amountRub: currency === "RUB" ? amount : Number((amount * Math.max(1, RUB_PER_USD)).toFixed(2)),
+              currency,
+              senderBalanceAfter: currency === "USD"
+                ? `$${Number(senderAfter?.usdBalance || 0).toFixed(2)}`
+                : `${Number(senderAfter?.balance || 0).toFixed(2)} ₽`,
+              receiverBalanceAfter: currency === "USD"
+                ? `$${Number(receiverAfter?.usdBalance || 0).toFixed(2)}`
+                : `${Number(receiverAfter?.balance || 0).toFixed(2)} ₽`,
+              source: "التطبيق المصغر",
+            });
+          } catch (_) {}
 
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({ ok: true }));
@@ -2343,6 +2399,313 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         return;
       }
 
+      // --- Safe Static Image Assets for Mini Apps (/webapp/assets/*) ---
+      if (req.method === "GET" && requestUrl.pathname.startsWith("/webapp/assets/")) {
+        try {
+          const fsMod = require("fs");
+          const pathMod = require("path");
+          const rawName = decodeURIComponent(requestUrl.pathname.slice("/webapp/assets/".length));
+          if (!/^[a-z0-9_.-]+\.(jpg|jpeg|png|webp|svg)$/i.test(rawName)) {
+            res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("Invalid asset name");
+            return;
+          }
+          const assetsRoot = pathMod.resolve(__dirname, "webapp", "assets");
+          const filePath = pathMod.resolve(assetsRoot, rawName);
+          if (!filePath.startsWith(assetsRoot + pathMod.sep) || !fsMod.existsSync(filePath)) {
+            res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("Not found");
+            return;
+          }
+          const ext = pathMod.extname(filePath).toLowerCase();
+          const mimeMap = {
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+            ".webp": "image/webp",
+            ".svg": "image/svg+xml",
+          };
+          const buf = fsMod.readFileSync(filePath);
+          res.writeHead(200, {
+            "Content-Type": mimeMap[ext] || "application/octet-stream",
+            "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+          });
+          res.end(buf);
+        } catch (err) {
+          logBotError("http.webapp.assets", err);
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Asset error");
+        }
+        return;
+      }
+
+      // --- Owner Admin Control Center Mini App (/webapp/admin) ---
+      if (req.method === "GET" && requestUrl.pathname === "/webapp/admin") {
+        try {
+          const fsMod = require("fs");
+          const pathMod = require("path");
+          const adminHtmlPath = pathMod.join(__dirname, "webapp", "admin-control.html");
+          const html = fsMod.readFileSync(adminHtmlPath, "utf8");
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "SAMEORIGIN",
+          });
+          res.end(html);
+        } catch (err) {
+          logBotError("http.webapp.admin", err);
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Admin control app unavailable.");
+        }
+        return;
+      }
+
+      if (req.method === "GET" && requestUrl.pathname === "/webapp/admin/api/overview") {
+        const verifiedUserId = requireWebAppUser(req, res, {});
+        if (!verifiedUserId) return;
+        const { isAdminUser, PAYMENTS_CHANNEL_ID, BACKUP_CHANNEL_ID, ACTIVATIONS_CHANNEL_ID } = require("./config");
+        if (!isAdminUser(verifiedUserId)) {
+          sendJson(res, 403, { ok: false, error: "forbidden", message: "هذه اللوحة مخصصة لمالك البوت فقط." });
+          return;
+        }
+        try {
+          const { getUserUsdBalance, RUB_PER_USD } = require("./utils/formatters");
+          const { getBackupStatus } = require("./services/backupService");
+          const tgstorexMod = require("./services/tgstorexService");
+          const users = appStore.getUsers ? appStore.getUsers() : (appStore.users || []);
+          const fin = typeof appStore.getCustomerFinancialSummary === "function"
+            ? appStore.getCustomerFinancialSummary()
+            : { totalLiabilityUsd: 0 };
+          const serviceLabels = [
+            ["telegram_ready", "جاهز Telegram"],
+            ["whatsapp_ready", "جاهز WhatsApp"],
+            ["social_boost", "رشق الحسابات SMM"],
+            ["tg_stars", "نجوم تيليجرام"],
+            ["game_topup", "شحن الألعاب والتطبيقات"],
+            ["pro_accounts", "اشتراكات البرامج"],
+            ["cloud_services", "الخدمات السحابية"],
+            ["temporary_emails", "الإيميلات المؤقتة"],
+          ];
+          const services = serviceLabels.map(([key, label]) => {
+            const cfg = typeof appStore.getServiceSetting === "function" ? appStore.getServiceSetting(key) : { enabled: true, profitMarginPercent: 30 };
+            return {
+              key,
+              label,
+              enabled: cfg.enabled !== false,
+              profitMarginPercent: Number(cfg.profitMarginPercent ?? 30),
+            };
+          });
+          const recentUsers = [...users]
+            .sort((a, b) => (Date.parse(b.lastSeenAt || b.createdAt || 0) || 0) - (Date.parse(a.lastSeenAt || a.createdAt || 0) || 0))
+            .slice(0, 10)
+            .map((u) => ({
+              userId: u.userId,
+              name: u.firstName || u.username || String(u.userId),
+              isBanned: Boolean(u.isBanned),
+              balanceUsd: Number(getUserUsdBalance(u) || 0),
+            }));
+          sendJson(res, 200, {
+            ok: true,
+            maintenanceMode: Boolean(appStore.isMaintenanceMode && appStore.isMaintenanceMode()),
+            stats: {
+              usersCount: users.length,
+              transactionsCount: Array.isArray(appStore.transactions) ? appStore.transactions.length : 0,
+              totalLiabilityUsd: Number(fin.totalLiabilityUsd || 0),
+              rubPerUsd: RUB_PER_USD,
+            },
+            channels: {
+              paymentsConfigured: Boolean(PAYMENTS_CHANNEL_ID),
+              backupConfigured: Boolean(BACKUP_CHANNEL_ID),
+              activationsConfigured: Boolean(ACTIVATIONS_CHANNEL_ID),
+            },
+            backup: getBackupStatus(),
+            tgstorex: tgstorexMod.getLastDiagnostic ? tgstorexMod.getLastDiagnostic() : { configured: tgstorexMod.isTgstorexConfigured() },
+            services,
+            recentUsers,
+          });
+        } catch (err) {
+          logBotError("http.webapp.admin.overview", err);
+          sendJson(res, 500, { ok: false, message: "تعذر تحميل بيانات لوحة المالك." });
+        }
+        return;
+      }
+
+      if (req.method === "POST" && requestUrl.pathname === "/webapp/admin/api/action") {
+        let payload = {};
+        try {
+          payload = await readJsonBody(req);
+        } catch (_) {
+          sendJson(res, 400, { ok: false, message: "بيانات غير صالحة." });
+          return;
+        }
+        const verifiedUserId = requireWebAppUser(req, res, payload);
+        if (!verifiedUserId) return;
+        const { isAdminUser } = require("./config");
+        if (!isAdminUser(verifiedUserId)) {
+          sendJson(res, 403, { ok: false, error: "forbidden", message: "هذه العملية مخصصة لمالك البوت فقط." });
+          return;
+        }
+
+        await withUserLock(`admin:${verifiedUserId}`, async () => {
+          try {
+            const action = String(payload.action || "").trim();
+            if (action === "toggle_maintenance") {
+              const current = Boolean(appStore.isMaintenanceMode && appStore.isMaintenanceMode());
+              if (typeof appStore.setMaintenanceMode === "function") {
+                appStore.setMaintenanceMode(!current);
+              } else {
+                appStore.config = appStore.config || {};
+                appStore.config.maintenanceMode = !current;
+                if (typeof appStore.flushAll === "function") appStore.flushAll();
+              }
+              sendJson(res, 200, {
+                ok: true,
+                maintenanceMode: !current,
+                message: !current ? "تم تفعيل وضع الصيانة بنجاح." : "تم إنهاء الصيانة وتشغيل البوت.",
+              });
+              return;
+            }
+            if (action === "toggle_service") {
+              const serviceKey = String(payload.serviceKey || "").trim();
+              if (!serviceKey || !/^[a-z0-9_]+$/i.test(serviceKey)) {
+                sendJson(res, 400, { ok: false, message: "اسم القسم غير صالح." });
+                return;
+              }
+              const cfg = appStore.getServiceSetting(serviceKey);
+              const nextEnabled = cfg.enabled === false;
+              if (typeof appStore.updateServiceSetting === "function") {
+                appStore.updateServiceSetting(serviceKey, { enabled: nextEnabled });
+              }
+              sendJson(res, 200, {
+                ok: true,
+                enabled: nextEnabled,
+                message: nextEnabled ? "تم تفعيل القسم للعملاء." : "تم إيقاف القسم مؤقتاً.",
+              });
+              return;
+            }
+            if (action === "backup_now") {
+              const { sendAutomatedBackup } = require("./services/backupService");
+              const resBkp = await sendAutomatedBackup(bot, appStore, { reason: "manual", silent: false });
+              sendJson(res, resBkp.ok ? 200 : 500, {
+                ok: Boolean(resBkp.ok),
+                message: resBkp.ok ? "✅ تم إرسال النسخة الاحتياطية إلى تيليجرام بنجاح." : (resBkp.error || "فشل إرسال النسخة."),
+              });
+              return;
+            }
+            if (action === "diagnose_tgstorex") {
+              const tgstorexMod = require("./services/tgstorexService");
+              const diag = await tgstorexMod.diagnoseTgstorex();
+              sendJson(res, 200, {
+                ok: true,
+                diag,
+                message: diag.configured
+                  ? `تم الفحص: ${diag.countriesCount || 0} رقم، ${diag.servicesCount || 0} خدمة.`
+                  : "مفتاح TGSTOREX_API_KEY غير مضبوط بعد.",
+              });
+              return;
+            }
+            if (action === "adjust_balance") {
+              const targetId = Number(payload.userId || 0);
+              const amountUsd = Number(payload.amountUsd || 0);
+              const direction = payload.direction === "deduct" ? "deduct" : "add";
+              const note = String(payload.note || "").trim().slice(0, 120);
+              const target = appStore.findUserById(targetId);
+              if (!target || !Number.isFinite(amountUsd) || amountUsd <= 0 || amountUsd > 100000) {
+                sendJson(res, 400, { ok: false, message: "تحقق من آيدي المستخدم والمبلغ." });
+                return;
+              }
+              const { RUB_PER_USD } = require("./utils/formatters");
+              const amountRub = Number((amountUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
+              if (direction === "deduct") {
+                if (Number(target.balance || 0) < amountRub) {
+                  sendJson(res, 400, { ok: false, message: "رصيد العميل الحالي أقل من مبلغ الخصم." });
+                  return;
+                }
+                appStore.deductBalance(targetId, amountRub);
+              } else {
+                appStore.addBalance(targetId, amountRub);
+                appStore.addDeposit(targetId, amountRub);
+              }
+              const tx = appStore.addTransaction({
+                type: direction === "add" ? "admin_add_balance" : "admin_deduct_balance",
+                userId: targetId,
+                amount: amountRub,
+                amountUsd,
+                note,
+                adminId: verifiedUserId,
+                status: "completed",
+              });
+              if (typeof appStore.flushAll === "function") appStore.flushAll();
+              try {
+                const { publishPaymentEvent } = require("./services/channelService");
+                await publishPaymentEvent(bot, {
+                  kind: "admin_adjust",
+                  txId: tx?.id || `adm_${targetId}_${Date.now()}`,
+                  direction,
+                  userId: targetId,
+                  userName: target.firstName || target.username || "",
+                  amountUsd,
+                  amountRub,
+                  note,
+                  adminId: verifiedUserId,
+                });
+              } catch (_) {}
+              sendJson(res, 200, {
+                ok: true,
+                message: direction === "add" ? `تمت إضافة $${amountUsd.toFixed(2)} إلى الحساب ${targetId}.` : `تم خصم $${amountUsd.toFixed(2)} من الحساب ${targetId}.`,
+              });
+              return;
+            }
+            if (action === "toggle_ban") {
+              const targetId = Number(payload.userId || 0);
+              const target = appStore.findUserById(targetId);
+              if (!target || isAdminUser(targetId)) {
+                sendJson(res, 400, { ok: false, message: "لا يمكن تنفيذ الإجراء على هذا الحساب." });
+                return;
+              }
+              const nextBanned = !Boolean(target.isBanned);
+              if (typeof appStore.setUserBanned === "function") {
+                appStore.setUserBanned(targetId, nextBanned, "من لوحة تحكم المالك");
+              } else {
+                target.isBanned = nextBanned;
+                if (typeof appStore.flushAll === "function") appStore.flushAll();
+              }
+              sendJson(res, 200, {
+                ok: true,
+                isBanned: nextBanned,
+                message: nextBanned ? `تم حظر المستخدم ${targetId}.` : `تم فك الحظر عن ${targetId}.`,
+              });
+              return;
+            }
+            if (action === "broadcast") {
+              const text = String(payload.text || "").trim().slice(0, 3500);
+              if (!text) {
+                sendJson(res, 400, { ok: false, message: "نص الإذاعة فارغ." });
+                return;
+              }
+              const users = appStore.getUsers ? appStore.getUsers() : (appStore.users || []);
+              let sent = 0;
+              for (const u of users) {
+                if (!u || !u.userId || u.isBanned) continue;
+                try {
+                  await bot.sendMessage(u.userId, text);
+                  sent += 1;
+                } catch (_) {}
+              }
+              sendJson(res, 200, { ok: true, sent, message: `تم إرسال الإذاعة إلى ${sent} مستخدم.` });
+              return;
+            }
+            sendJson(res, 400, { ok: false, message: "إجراء غير معروف." });
+          } catch (err) {
+            logBotError("http.webapp.admin.action", err);
+            sendJson(res, 500, { ok: false, message: "حدث خطأ أثناء تنفيذ الإجراء." });
+          }
+        });
+        return;
+      }
+
       // --- Public API Documentation Telegram Mini App ---
       if (req.method === "GET" && requestUrl.pathname === "/webapp/api-docs") {
         try {
@@ -3584,12 +3947,53 @@ bot.onText(/\/app/, async (msg) => {
   }
 });
 
+bot.onText(/^\/restore$/, async (msg) => {
+  try {
+    const { isAdminUser } = require("./config");
+    if (!isAdminUser(msg.from?.id)) return;
+    const doc = msg.reply_to_message && msg.reply_to_message.document;
+    if (!doc || !doc.file_id) {
+      await bot.sendMessage(
+        msg.chat.id,
+        "ℹ️ لاستعادة نسخة احتياطية بدون رفع يدوي: اضغط <b>رد (Reply)</b> على رسالة ملف النسخة الاحتياطية وأرسل الأمر <code>/restore</code>.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+    const { sendAutomatedBackup, verifyAndRestoreBackupBuffer } = require("./services/backupService");
+    // Pre-restore safety snapshot before overwriting live data
+    await sendAutomatedBackup(bot, appStore, { reason: "pre_restore", targetChatId: msg.chat.id, silent: true });
+    const fileLink = await bot.getFileLink(doc.file_id);
+    const dl = await axios.get(fileLink, { responseType: "arraybuffer", timeout: 30000, maxContentLength: 16 * 1024 * 1024 });
+    const result = verifyAndRestoreBackupBuffer(Buffer.from(dl.data), { appStore, bot });
+    await bot.sendMessage(
+      msg.chat.id,
+      [
+        "✅ <b>تمت استعادة النسخة الاحتياطية والتحقق من سلامتها بنجاح!</b>",
+        `📂 الملفات المستعادة: <code>${result.restoredFiles.join(", ")}</code>`,
+        `👥 المستخدمون: <code>${result.usersCount}</code>`,
+        `🧾 المعاملات: <code>${result.transactionsCount}</code>`,
+      ].join("\n"),
+      { parse_mode: "HTML" }
+    );
+  } catch (err) {
+    logBotError("bot.onText.restore", err, { userId: msg.from?.id });
+    await bot.sendMessage(msg.chat.id, `❌ فشل الاستعادة: ${String(err?.message || err).slice(0, 180)}`);
+  }
+});
+
 async function bootstrap() {
   try {
     const botInfo = await bot.getMe();
     appContext.botUsername = botInfo.username;
     await setupBotCommands(bot);
     startBinanceEmailWatcher(bot, appStore);
+    try {
+      const { startAutomatedBackupScheduler } = require("./services/backupService");
+      startAutomatedBackupScheduler(bot, appStore);
+    } catch (bkpErr) {
+      logBotError("bootstrap.backupScheduler", bkpErr);
+    }
     const webAppUrl = resolveVaultXWebAppUrl();
     if (webAppUrl) {
       await safeTelegramCall("bootstrap.setChatMenuButton", () =>

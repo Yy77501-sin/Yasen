@@ -3,6 +3,7 @@ const {
   ACTIVATIONS_CHANNEL_ID,
   OFFICIAL_CHANNEL_ID,
   INSTRUCTIONS_CHANNEL_ID,
+  PAYMENTS_CHANNEL_ID,
   isAdminUser,
 } = require("../config");
 const { escapeHtml } = require("../utils/formatters");
@@ -888,9 +889,129 @@ async function publishDigitalOrderSuccess(bot, payload = {}, appContext = null) 
   }
 }
 
+function getTargetPaymentsChannel() {
+  return PAYMENTS_CHANNEL_ID || ADMIN_ID || null;
+}
+
+const publishedPaymentEvents = new Set();
+
+/**
+ * Publish real-time financial audit notifications to PAYMENTS_CHANNEL_ID
+ * (falling back to ADMIN_ID if PAYMENTS_CHANNEL_ID is not yet set):
+ * - kind: "auto_topup" | "manual_topup" | "balance_transfer" | "admin_adjust"
+ */
+async function publishPaymentEvent(bot, event = {}) {
+  try {
+    const targetChatId = getTargetPaymentsChannel();
+    if (!bot || !targetChatId) return false;
+
+    const kind = String(event.kind || "auto_topup").toLowerCase();
+    const eventKey = event.txId ? `${kind}:${String(event.txId)}` : "";
+    if (eventKey) {
+      if (publishedPaymentEvents.has(eventKey)) return false;
+      publishedPaymentEvents.add(eventKey);
+      if (publishedPaymentEvents.size > 2000) {
+        const first = publishedPaymentEvents.values().next().value;
+        if (first) publishedPaymentEvents.delete(first);
+      }
+    }
+
+    const fmtNum = (val, decimals = 2) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? n.toFixed(decimals) : "0.00";
+    };
+    const nowStr = formatArabicDateTime(event.createdAt || new Date());
+    const txId = String(event.txId || "—").trim();
+    const lines = [];
+
+    if (kind === "balance_transfer") {
+      const cur = String(event.currency || "RUB").toUpperCase();
+      const amountLine = cur === "USD"
+        ? `$${fmtNum(event.amountUsd ?? event.amount)} USD`
+        : `${fmtNum(event.amountRub ?? event.amount)} ₽${Number(event.amountUsd) > 0 ? ` ($${fmtNum(event.amountUsd)})` : ""}`;
+      lines.push(
+        "💸 <b>سجل المدفوعات | تحويل رصيد بين مستخدمين</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        `🆔 <b>رقم العملية:</b> <code>${escapeHtml(txId)}</code>`,
+        `📤 <b>المرسل:</b> <code>${escapeHtml(event.senderId || "-")}</code>${event.senderName ? ` (${escapeHtml(event.senderName)})` : ""}`,
+        `📥 <b>المستلم:</b> <code>${escapeHtml(event.receiverId || "-")}</code>${event.receiverName ? ` (${escapeHtml(event.receiverName)})` : ""}`,
+        `💰 <b>المبلغ المحوّل:</b> <b>${escapeHtml(amountLine)}</b>`,
+        ...(event.senderBalanceAfter !== undefined ? [`🏦 <b>رصيد المرسل بعد:</b> <code>${escapeHtml(String(event.senderBalanceAfter))}</code>`] : []),
+        ...(event.receiverBalanceAfter !== undefined ? [`🏦 <b>رصيد المستلم بعد:</b> <code>${escapeHtml(String(event.receiverBalanceAfter))}</code>`] : []),
+        `📡 <b>المصدر:</b> ${escapeHtml(event.source || "داخل البوت")}`,
+        `🗓 <b>التاريخ والوقت:</b> ${escapeHtml(nowStr)}`,
+        "━━━━━━━━━━━━━━━━━━━━"
+      );
+    } else if (kind === "manual_topup") {
+      const statusMap = {
+        pending: "⏳ بانتظار المراجعة",
+        approved: "✅ تمت الموافقة والإيداع",
+        rejected: "❌ مرفوض",
+      };
+      const st = statusMap[String(event.status || "pending").toLowerCase()] || escapeHtml(event.status || "قيد المتابعة");
+      lines.push(
+        "🧾 <b>سجل المدفوعات | شحن يدوي</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        `🆔 <b>رقم العملية:</b> <code>${escapeHtml(txId)}</code>`,
+        `👤 <b>العميل:</b> <code>${escapeHtml(event.userId || "-")}</code>${event.userName ? ` (${escapeHtml(event.userName)})` : ""}`,
+        `💳 <b>الوسيلة:</b> ${escapeHtml(event.method || "يدوي")}`,
+        `💰 <b>المبلغ:</b> <b>$${fmtNum(event.amountUsd)}</b>${Number(event.amountRub) > 0 ? ` (<code>${fmtNum(event.amountRub)} ₽</code>)` : ""}`,
+        ...(event.localAmount ? [`🏦 <b>القيمة المحلية:</b> <code>${escapeHtml(String(event.localAmount))} ${escapeHtml(event.localCurrency || "")}</code>`] : []),
+        ...(event.reference ? [`🔖 <b>المرجع:</b> <code>${escapeHtml(String(event.reference))}</code>`] : []),
+        `📌 <b>الحالة:</b> ${st}`,
+        ...(event.adminId ? [`👮 <b>بواسطة المشرف:</b> <code>${escapeHtml(event.adminId)}</code>`] : []),
+        `🗓 <b>التاريخ والوقت:</b> ${escapeHtml(nowStr)}`,
+        "━━━━━━━━━━━━━━━━━━━━"
+      );
+    } else if (kind === "admin_adjust") {
+      const isAdd = String(event.direction || "add") === "add";
+      lines.push(
+        isAdd ? "➕ <b>سجل المدفوعات | إضافة رصيد إدارية</b>" : "➖ <b>سجل المدفوعات | خصم رصيد إداري</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        `🆔 <b>رقم العملية:</b> <code>${escapeHtml(txId)}</code>`,
+        `👤 <b>العميل:</b> <code>${escapeHtml(event.userId || "-")}</code>${event.userName ? ` (${escapeHtml(event.userName)})` : ""}`,
+        `💰 <b>المبلغ:</b> <b>${isAdd ? "+" : "-"}$${fmtNum(event.amountUsd)}</b> (${fmtNum(event.amountRub)} ₽)`,
+        ...(event.note ? [`📝 <b>السبب:</b> ${escapeHtml(event.note)}`] : []),
+        ...(event.adminId ? [`👮 <b>المشرف:</b> <code>${escapeHtml(event.adminId)}</code>`] : []),
+        `🗓 <b>التاريخ والوقت:</b> ${escapeHtml(nowStr)}`,
+        "━━━━━━━━━━━━━━━━━━━━"
+      );
+    } else {
+      // auto_topup (Telegram Stars, Crypto Pay, Cryptomus, Jaib/MacroDroid, Kuraimi, Binance)
+      lines.push(
+        "⚡ <b>سجل المدفوعات | شحن تلقائي ناجح</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        `🆔 <b>رقم العملية:</b> <code>${escapeHtml(txId)}</code>`,
+        `👤 <b>العميل:</b> <code>${escapeHtml(event.userId || "-")}</code>${event.userName ? ` (${escapeHtml(event.userName)})` : ""}`,
+        `💳 <b>البوابة:</b> ${escapeHtml(event.method || "دفع تلقائي")}`,
+        `💰 <b>المبلغ المضاف:</b> <b>$${fmtNum(event.amountUsd)}</b>${Number(event.amountRub) > 0 ? ` (<code>${fmtNum(event.amountRub)} ₽</code>)` : ""}`,
+        ...(event.localAmount ? [`🏦 <b>المستلم فعلياً:</b> <code>${escapeHtml(String(event.localAmount))} ${escapeHtml(event.localCurrency || "")}</code>`] : []),
+        ...(event.reference ? [`🔖 <b>المرجع / المعرّف:</b> <code>${escapeHtml(String(event.reference))}</code>`] : []),
+        ...(event.source ? [`📡 <b>مصدر التحقق:</b> ${escapeHtml(String(event.source))}`] : []),
+        `✅ <b>الحالة:</b> تم التحقق وإضافة الرصيد تلقائياً`,
+        `🗓 <b>التاريخ والوقت:</b> ${escapeHtml(nowStr)}`,
+        "━━━━━━━━━━━━━━━━━━━━"
+      );
+    }
+
+    await safeTelegramCall("publishPaymentEvent", () =>
+      bot.sendMessage(targetChatId, lines.join("\n"), {
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        disable_notification: Boolean(event.silent),
+      })
+    );
+    return true;
+  } catch (err) {
+    warnChannelOnce("publish_payment_err", `Failed to publish payment event: ${err?.message || err}`);
+    return false;
+  }
+}
+
 module.exports = {
   REQUIRED_CHANNELS,
   getTargetActivationsChannel,
+  getTargetPaymentsChannel,
   maskPhoneNumber,
   maskCustomerId,
   maskBoostLink,
@@ -906,4 +1027,5 @@ module.exports = {
   publishActivationSuccess,
   publishSocialBoostOrderSuccess,
   publishDigitalOrderSuccess,
+  publishPaymentEvent,
 };

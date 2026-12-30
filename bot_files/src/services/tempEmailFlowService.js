@@ -1,6 +1,7 @@
+const crypto = require("crypto");
 const { safeTelegramCall } = require("./telegramSafe");
 const { getUserLang } = require("../locales");
-const { escapeHtml, getDisplayName } = require("../utils/formatters");
+const { escapeHtml, getDisplayName, RUB_PER_USD, getUserDisplayCurrency, formatUsdInCurrency } = require("../utils/formatters");
 const { getUserState, setUserState, clearUserState } = require("./stateStore");
 const {
   TEMP_EMAIL_ITEM_INDEX_TO_GROUP,
@@ -198,11 +199,11 @@ function buildCustomConfirmKeyboard(lang) {
   };
 }
 
-function randomPassword(length = 10) {
+function randomPassword(length = 12) {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
   let out = "";
   for (let i = 0; i < length; i += 1) {
-    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+    out += alphabet[crypto.randomInt(0, alphabet.length)];
   }
   return out;
 }
@@ -271,10 +272,11 @@ async function openConfirmForAccount(bot, query, appStore, lang, sku, accountId,
 
   const account = appStore.getTemporaryEmailAccounts(sku).find((row) => String(row.id) === String(accountId));
   if (!account) {
-    return openOptionList(bot, query, appStore, sku, offset);
+    return openOptionList(bot, query, appStore, lang, sku, offset);
   }
 
-  await editOrSend(bot, query, buildConfirmCard(lang, account.email, option.price), buildConfirmKeyboard(lang, option, accountId, offset));
+  const displayPrice = Number(option.price).toFixed(2);
+  await editOrSend(bot, query, buildConfirmCard(lang, account.email, displayPrice), buildConfirmKeyboard(lang, option, accountId, offset));
   return true;
 }
 
@@ -290,9 +292,12 @@ async function confirmAccountPurchase(bot, query, appStore, lang, user, sku, acc
     return openOptionList(bot, query, appStore, lang, sku, 0);
   }
 
-  if (Number(user.balance || 0) < Number(option.price)) {
+  const freshUser = appStore.findUserById(user.userId) || user;
+  const priceUsd = Number(option.price || 0);
+  const chargeRub = Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
+  if (!Number.isFinite(chargeRub) || chargeRub <= 0 || Number(freshUser.balance || 0) < chargeRub) {
     await safeTelegramCall("temporaryEmails.confirm.insufficient", () =>
-      bot.answerCallbackQuery(query.id, { text: lang === "ar" ? "رصيدك غير كافٍ." : "Insufficient balance.", show_alert: true })
+      bot.answerCallbackQuery(query.id, { text: lang === "ar" ? `رصيدك غير كافٍ. المطلوب: ${formatUsdInCurrency(priceUsd, getUserDisplayCurrency(freshUser))}` : `Insufficient balance. Required: $${priceUsd.toFixed(2)}`, show_alert: true })
     );
     return true;
   }
@@ -305,12 +310,13 @@ async function confirmAccountPurchase(bot, query, appStore, lang, user, sku, acc
     return openOptionList(bot, query, appStore, lang, sku, 0);
   }
 
-  appStore.deductBalance(user.userId, option.price);
-  appStore.incrementTransactions(user.userId);
+  appStore.deductBalance(freshUser.userId, chargeRub);
+  appStore.incrementTransactions(freshUser.userId);
   appStore.addTransaction({
     type: "temporary_email_purchase",
-    userId: user.userId,
-    amount: Number(option.price),
+    userId: freshUser.userId,
+    amount: chargeRub,
+    amountUsd: priceUsd,
     serviceKey: "temporary_emails",
     emailSku: sku,
     deliveredEmail: removed.email,
@@ -345,29 +351,32 @@ async function confirmCustomEmailCreate(bot, query, appStore, lang) {
 
   if (!option || !localName) return false;
 
-  if (Number(user.balance || 0) < Number(option.price)) {
+  const priceUsd = Number(option.price || 0);
+  const chargeRub = Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
+  if (!Number.isFinite(chargeRub) || chargeRub <= 0 || Number(user.balance || 0) < chargeRub) {
     await safeTelegramCall("temporaryEmails.custom.insufficient", () =>
-      bot.answerCallbackQuery(query.id, { text: lang === "ar" ? "رصيدك غير كافٍ." : "Insufficient balance.", show_alert: true })
+      bot.answerCallbackQuery(query.id, { text: lang === "ar" ? `رصيدك غير كافٍ. المطلوب: ${formatUsdInCurrency(priceUsd, getUserDisplayCurrency(user))}` : `Insufficient balance. Required: $${priceUsd.toFixed(2)}`, show_alert: true })
     );
     return true;
   }
 
+  clearUserState(query.from.id);
   const email = `${localName}@vaultx.net`;
-  const password = randomPassword(10);
+  const password = randomPassword(12);
 
-  appStore.deductBalance(user.userId, option.price);
+  appStore.deductBalance(user.userId, chargeRub);
   appStore.incrementTransactions(user.userId);
   appStore.addTransaction({
     type: "temporary_email_custom_create",
     userId: user.userId,
-    amount: Number(option.price),
+    amount: chargeRub,
+    amountUsd: priceUsd,
     serviceKey: "temporary_emails",
     emailSku: option.sku,
     deliveredEmail: email,
     status: "completed",
   });
 
-  clearUserState(query.from.id);
   await editOrSend(bot, query, buildDeliveryCard(lang, email, password), {
     inline_keyboard: [[{ text: lang === "ar" ? "🔙 العودة للقسم" : "🔙 Back to Section", callback_data: "service:temporary_emails" }]],
   });

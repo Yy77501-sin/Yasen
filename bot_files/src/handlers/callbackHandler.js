@@ -937,28 +937,15 @@ async function handleAdminCallbacks(bot, query, appStore) {
         };
 
         try {
-          fs.mkdirSync(path.dirname(backupPath), { recursive: true });
-          fs.writeFileSync(backupPath, JSON.stringify(backupPayload, null, 2), "utf8");
-
-          await bot.sendDocument(chatId, backupPath, {
-            caption: [
-              `📦 <b>النسخة الاحتياطية الشاملة لبيانات البوت</b> 🚀`,
-              `━━━━━━━━━━━━━━━━━━━━`,
-              `📅 <b>تاريخ التصدير:</b> <code>${new Date().toLocaleString("ar-SA")}</code>`,
-              `👥 <b>عدد المستخدمين:</b> <code>${backupPayload.usersCount}</code>`,
-              `⚙️ <b>الإعدادات والمزودين:</b> محفوظة بالكامل ✅`,
-              `━━━━━━━━━━━━━━━━━━━━`,
-              `💡 احتفظ بهذا الملف! لاستعادة البيانات في أي وقت، اضغط على زر <b>استعادة البيانات من ملف</b> وأرسل هذا الملف للبوت.`,
-            ].join("\n"),
-            parse_mode: "HTML",
-            reply_markup: {
-              inline_keyboard: [
-                [{ text: "📥 استعادة بيانات البوت من ملف (.json)", callback_data: "admin:restore_data" }],
-                [{ text: "📧 قسم إيميلات مؤقتة", callback_data: "adte:root" }],
-                [{ text: "🔙 رجوع للوحة التحكم", callback_data: "admin:panel" }],
-              ],
-            },
+          const { sendAutomatedBackup } = require("../services/backupService");
+          const backupRes = await sendAutomatedBackup(bot, appStore, {
+            reason: "manual",
+            targetChatId: chatId,
+            silent: false,
           });
+          if (!backupRes.ok) {
+            throw new Error(backupRes.error || "backup_failed");
+          }
         } catch (exportErr) {
           logBotError("admin:upload_data", exportErr);
           await bot.sendMessage(chatId, `❌ تعذر تصدير النسخة الاحتياطية: ${exportErr.message}`, {
@@ -3106,6 +3093,26 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
             { parse_mode: "HTML" }
           )
         );
+        try {
+          const { publishPaymentEvent } = require("../services/channelService");
+          const { RUB_PER_USD } = require("../utils/formatters");
+          const senderAfter = appStore.findUserById(sender.userId);
+          const receiverAfter = appStore.findUserById(receiver.userId);
+          await publishPaymentEvent(bot, {
+            kind: "balance_transfer",
+            txId: `tr_${sender.userId}_${receiver.userId}_${Date.now()}`,
+            senderId: sender.userId,
+            senderName: sender.firstName || sender.username || "",
+            receiverId: receiver.userId,
+            receiverName: receiver.firstName || receiver.username || "",
+            amountRub: amount,
+            amountUsd: Number((amount / Math.max(1, RUB_PER_USD)).toFixed(2)),
+            currency: "RUB",
+            senderBalanceAfter: `${Number(senderAfter?.balance || 0).toFixed(2)} ₽`,
+            receiverBalanceAfter: `${Number(receiverAfter?.balance || 0).toFixed(2)} ₽`,
+            source: "محادثة البوت",
+          });
+        } catch (_) {}
         return true;
       }
 

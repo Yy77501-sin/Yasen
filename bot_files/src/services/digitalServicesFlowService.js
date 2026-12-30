@@ -450,6 +450,15 @@ async function handleDigitalServicesCallback(bot, query, appStore) {
 
     if (data.startsWith("ds:userreply:")) {
       const adminId = Number(data.split(":")[2]);
+      if (!isAdmin(adminId)) {
+        await safeTelegramCall("digital.userreply.invalidAdmin", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: txt(lang, "Invalid recipient", "المستلم غير صالح"),
+            show_alert: true,
+          })
+        );
+        return true;
+      }
       setUserState(user.userId, "DIGITAL_USER_AWAIT_REPLY_TO_ADMIN", { adminId });
       await safeTelegramCall("digital.userreply.prompt", () =>
         bot.sendMessage(chatId, txt(lang, "Please type your reply to admin in one message.", "يرجى كتابة ردك للإدارة في رسالة واحدة."))
@@ -488,19 +497,22 @@ async function handleDigitalServicesTextInput(bot, msg, appStore) {
         detailsText
       );
 
-      await safeTelegramCall("digital.forward.admin", () =>
-        bot.sendMessage(ADMIN_CHANNEL_ID, adminMessage, {
-          parse_mode: "HTML",
-          reply_markup: {
-            inline_keyboard: [[{ text: "💬 تواصل مع العميل / Reply to User", callback_data: `ds:reply:${user.userId}` }]],
-          },
-        })
-      );
-
-      if (hasVoice) {
-        await safeTelegramCall("digital.forward.admin.voice", () =>
-          bot.forwardMessage(ADMIN_CHANNEL_ID, msg.chat.id, msg.message_id)
+      const notifyTarget = ADMIN_CHANNEL_ID || ADMIN_IDS[0] || null;
+      if (notifyTarget) {
+        await safeTelegramCall("digital.forward.admin", () =>
+          bot.sendMessage(notifyTarget, adminMessage, {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [[{ text: "💬 تواصل مع العميل / Reply to User", callback_data: `ds:reply:${user.userId}` }]],
+            },
+          })
         );
+
+        if (hasVoice) {
+          await safeTelegramCall("digital.forward.admin.voice", () =>
+            bot.forwardMessage(notifyTarget, msg.chat.id, msg.message_id)
+          );
+        }
       }
 
       clearUserState(user.userId);
@@ -557,6 +569,10 @@ async function handleDigitalServicesTextInput(bot, msg, appStore) {
       }
 
       const adminId = Number(state.adminId);
+      if (!isAdmin(adminId)) {
+        clearUserState(user.userId);
+        return true;
+      }
       await safeTelegramCall("digital.user.sendBack", () =>
         bot.sendMessage(
           adminId,

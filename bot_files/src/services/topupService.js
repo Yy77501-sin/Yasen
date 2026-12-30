@@ -311,7 +311,7 @@ async function createCryptomusPayment(amountUsd, userId) {
     throw new Error("Invalid USD amount");
   }
 
-  const orderId = `vxcm_${Number(userId)}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const orderId = `vxcm_${Number(userId)}_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
   const bodyObj = {
     amount: String(normalizedUsd),
     currency: "USD",

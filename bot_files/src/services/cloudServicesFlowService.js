@@ -1,7 +1,8 @@
 const { sendOrEditMessage } = require("./profileService");
 const { getUserLang } = require("../locales");
 const { getUserState, setUserState, clearUserState } = require("./stateStore");
-const { escapeHtml } = require("../utils/formatters");
+const { escapeHtml, RUB_PER_USD, getUserDisplayCurrency, formatUsdInCurrency } = require("../utils/formatters");
+const { ADMIN_ID, ADMIN_CHANNEL_ID } = require("../config");
 const { logBotError } = require("./errorLogger");
 const { safeTelegramCall } = require("./telegramSafe");
 const { buildVaultxServiceCard } = require("../utils/serviceHeroCards");
@@ -612,6 +613,10 @@ async function handleCloudServicesCallback(bot, query, appStore) {
       const planKey = query.data.split(":")[3];
       const state = getUserState(user.userId);
       const plan = VPS_PLANS[planKey];
+      if (!plan) {
+        await sendCloudServicesHome(bot, chatId, user, { messageId });
+        return true;
+      }
       const osLabel = t[state?.osKey || "linux"] || t.linux;
       const locLabel = t[state?.locKey || "de"] || t.de;
       await sendInvoice(bot, chatId, user, {
@@ -633,6 +638,10 @@ async function handleCloudServicesCallback(bot, query, appStore) {
       const durKey = query.data.split(":")[3];
       const state = getUserState(user.userId);
       const duration = DOMAIN_DURATIONS[durKey];
+      if (!duration) {
+        await sendCloudServicesHome(bot, chatId, user, { messageId });
+        return true;
+      }
       const domainName = state?.domainName || "-";
       await sendInvoice(bot, chatId, user, {
         service: "Domain",
@@ -682,6 +691,10 @@ async function handleCloudServicesCallback(bot, query, appStore) {
     if (query.data.startsWith("cloud:vpn:dur:")) {
       const durKey = query.data.split(":")[3];
       const duration = VPN_DURATIONS[durKey];
+      if (!duration) {
+        await sendCloudServicesHome(bot, chatId, user, { messageId });
+        return true;
+      }
       const state = getUserState(user.userId);
       const vpnLabel = state?.vpnType === "outline" ? t.outline : t.wg;
       await sendInvoice(bot, chatId, user, {
@@ -702,26 +715,55 @@ async function handleCloudServicesCallback(bot, query, appStore) {
         return true;
       }
 
+      const priceUsd = Number(payload.price || 0);
+      const chargeRub = Number((priceUsd * Math.max(1, RUB_PER_USD)).toFixed(2));
       const currentUser = appStore.findUserById(user.userId);
-      if (!currentUser || Number(currentUser.balance || 0) < Number(payload.price)) {
+      if (!currentUser || !Number.isFinite(chargeRub) || chargeRub <= 0 || Number(currentUser.balance || 0) < chargeRub) {
         await safeTelegramCall("cloud.confirm.insufficient", () =>
-          bot.answerCallbackQuery(query.id, { text: t.insufficient, show_alert: true })
+          bot.answerCallbackQuery(query.id, {
+            text: lang === "ar"
+              ? `${t.insufficient} (${formatUsdInCurrency(priceUsd, getUserDisplayCurrency(currentUser || user))})`
+              : `${t.insufficient} ($${priceUsd.toFixed(2)})`,
+            show_alert: true,
+          })
         );
         return true;
       }
 
-      appStore.deductBalance(user.userId, Number(payload.price));
+      // Clear state synchronously before debit/notifications to prevent double-tap replay
+      clearUserState(user.userId);
+      appStore.deductBalance(user.userId, chargeRub);
       appStore.incrementTransactions(user.userId);
-      appStore.addTransaction({
+      const tx = appStore.addTransaction({
         type: "cloud_service_order",
         serviceKey: "cloud_services",
         userId: user.userId,
-        amount: Number(payload.price),
+        amount: chargeRub,
+        amountUsd: priceUsd,
         details: payload,
         status: "pending",
       });
 
-      clearUserState(user.userId);
+      const notifyTarget = ADMIN_CHANNEL_ID || ADMIN_ID || null;
+      if (notifyTarget) {
+        await safeTelegramCall("cloud.confirm.notifyAdmin", () =>
+          bot.sendMessage(
+            notifyTarget,
+            [
+              "☁️ <b>طلب خدمة سحابية جديد (مدفوع)</b>",
+              FRAME,
+              `🆔 <b>رقم العملية:</b> <code>${escapeHtml(tx?.id || "-")}</code>`,
+              `👤 <b>العميل:</b> <code>${user.userId}</code> (${escapeHtml(currentUser.firstName || currentUser.username || "-")})`,
+              `🧩 <b>الخدمة:</b> ${escapeHtml(payload.service || "-")}`,
+              `📋 <b>المواصفات:</b> ${escapeHtml(payload.spec || "-")}`,
+              `⏳ <b>المدة:</b> ${escapeHtml(payload.duration || "-")}`,
+              `💰 <b>المدفوع:</b> <code>$${priceUsd.toFixed(2)}</code> (<code>${chargeRub.toFixed(2)} ₽</code>)`,
+            ].join("\n"),
+            { parse_mode: "HTML" }
+          )
+        );
+      }
+
       await sendOrEditMessage(
         bot,
         chatId,

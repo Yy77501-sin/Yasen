@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#070B14" />
+  <title>TopSIM — لوحة تحكم المالك</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #070B14;
+      --surface: #0F172A;
+      --surface-2: #141E33;
+      --border: rgba(148, 163, 184, 0.14);
+      --text: #F1F5F9;
+      --muted: #94A3B8;
+      --subtle: #64748B;
+      --accent: #10B981;
+      --blue: #38BDF8;
+      --amber: #FBBF24;
+      --danger: #F87171;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "IBM Plex Sans Arabic", "Inter", system-ui, sans-serif;
+      padding-bottom: 40px;
+    }
+    .tabular { font-variant-numeric: tabular-nums; font-family: "Inter", "IBM Plex Sans Arabic", sans-serif; }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      background: rgba(7, 11, 20, 0.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .title { font-size: 15px; font-weight: 700; }
+    .sub { font-size: 11px; color: var(--muted); }
+    .shell { max-width: 1080px; margin: 0 auto; padding: 16px; }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+      padding-bottom: 2px;
+    }
+    .tab {
+      min-height: 44px;
+      padding: 8px 14px;
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .tab.active { color: var(--text); border-bottom-color: var(--blue); }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    @media (min-width: 760px) { .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-val { font-size: 22px; font-weight: 700; margin-top: 6px; color: var(--text); }
+    .kpi-val.green { color: var(--accent); }
+    .kpi-val.blue { color: var(--blue); }
+    .kpi-val.amber { color: var(--amber); }
+    .card-title { font-size: 14px; font-weight: 700; margin: 0 0 10px; }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .row:last-child { border-bottom: none; padding-bottom: 0; }
+    .btn {
+      min-height: 44px;
+      padding: 0 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn.primary { background: var(--blue); color: #04131D; border-color: transparent; }
+    .btn.success { background: var(--accent); color: #04150E; border-color: transparent; }
+    .btn.danger { background: rgba(248, 113, 113, 0.16); color: #FCA5A5; border-color: rgba(248, 113, 113, 0.35); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .input, .select, .textarea {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+    }
+    .textarea { min-height: 92px; resize: vertical; }
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .toast {
+      position: fixed;
+      inset-inline: 16px;
+      bottom: 18px;
+      max-width: 460px;
+      margin: 0 auto;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: #142238;
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 13px;
+      display: none;
+      z-index: 50;
+    }
+    .toast.show { display: block; }
+    .toast.ok { border-color: rgba(16, 185, 129, 0.45); color: #A7F3D0; }
+    .toast.err { border-color: rgba(248, 113, 113, 0.45); color: #FECACA; }
+    .denied {
+      max-width: 440px;
+      margin: 60px auto;
+      padding: 24px;
+      text-align: center;
+      border-radius: 16px;
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      background: var(--surface);
+    }
+    .muted { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <div class="title">لوحة تحكم المالك — TopSIM</div>
+      <div class="sub">إدارة شاملة ومحمية بتوقيع تيليجرام الرسمي</div>
+    </div>
+    <button class="btn" id="refreshBtn" type="button">تحديث</button>
+  </header>
+
+  <main class="shell">
+    <nav class="tabs" id="tabsBar"></nav>
+    <section id="viewRoot"></section>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (function () {
+      const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+      if (tg) {
+        try {
+          tg.ready();
+          tg.expand();
+          if (tg.setHeaderColor) tg.setHeaderColor("#070B14");
+          if (tg.setBackgroundColor) tg.setBackgroundColor("#070B14");
+        } catch (_) {}
+      }
+      const initData = tg && tg.initData ? tg.initData : "";
+      const state = { tab: "overview", data: null, error: "" };
+
+      const el = (tag, cls, text) => {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text !== undefined && text !== null) n.textContent = String(text);
+        return n;
+      };
+
+      let toastTimer = null;
+      const notify = (ok, msg) => {
+        const t = document.getElementById("toast");
+        t.className = "toast show " + (ok ? "ok" : "err");
+        t.textContent = String(msg || "");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { t.className = "toast"; }, 3500);
+      };
+
+      const apiAction = async (action, payload = {}) => {
+        const res = await fetch("/webapp/admin/api/action", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-telegram-init-data": initData,
+          },
+          body: JSON.stringify({ initData, action, ...payload }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) {
+          notify(false, json.message || "تعذر تنفيذ الإجراء.");
+          return null;
+        }
+        notify(true, json.message || "تم التنفيذ بنجاح.");
+        return json;
+      };
+
+      const renderTabs = () => {
+        const bar = document.getElementById("tabsBar");
+        bar.replaceChildren();
+        const items = [
+          ["overview", "نظرة عامة"],
+          ["users", "العملاء والأرصدة"],
+          ["services", "الخدمات والمزودين"],
+          ["backups", "النسخ الاحتياطي"],
+          ["broadcast", "إذاعة جماعية"],
+        ];
+        items.forEach(([k, label]) => {
+          const b = el("button", "tab" + (state.tab === k ? " active" : ""), label);
+          b.type = "button";
+          b.addEventListener("click", () => { state.tab = k; render(); });
+          bar.appendChild(b);
+        });
+      };
+
+      const renderOverview = (root, d) => {
+        const kpis = el("div", "kpi-grid");
+        const addKpi = (label, val, tone) => {
+          const c = el("div", "card");
+          c.style.marginBottom = "0";
+          c.appendChild(el("div", "kpi-label", label));
+          c.appendChild(el("div", "kpi-val tabular " + (tone || ""), val));
+          kpis.appendChild(c);
+        };
+        addKpi("إجمالي المستخدمين", d.stats.usersCount, "blue");
+        addKpi("أرصدة العملاء (USD)", `$${Number(d.stats.totalLiabilityUsd || 0).toFixed(2)}`, "green");
+        addKpi("العمليات المسجلة", d.stats.transactionsCount, "");
+        addKpi("حالة البوت", d.maintenanceMode ? "صيانة" : "يعمل", d.maintenanceMode ? "amber" : "green");
+        root.appendChild(kpis);
+
+        const ctl = el("div", "card");
+        ctl.appendChild(el("h3", "card-title", "التحكم السريع"));
+        const brow = el("div", "btn-row");
+        const maintBtn = el("button", "btn " + (d.maintenanceMode ? "success" : "danger"), d.maintenanceMode ? "إنهاء وضع الصيانة" : "تفعيل وضع الصيانة");
+        maintBtn.addEventListener("click", async () => {
+          const r = await apiAction("toggle_maintenance");
+          if (r) loadOverview();
+        });
+        const bkpBtn = el("button", "btn primary", "إرسال نسخة احتياطية الآن");
+        bkpBtn.addEventListener("click", async () => {
+          bkpBtn.disabled = true;
+          await apiAction("backup_now");
+          bkpBtn.disabled = false;
+          loadOverview();
+        });
+        const diagBtn = el("button", "btn", "فحص اتصال المزود");
+        diagBtn.addEventListener("click", async () => {
+          diagBtn.disabled = true;
+          await apiAction("diagnose_tgstorex");
+          diagBtn.disabled = false;
+          loadOverview();
+        });
+        brow.append(maintBtn, bkpBtn, diagBtn);
+        ctl.appendChild(brow);
+        root.appendChild(ctl);
+
+        const ch = el("div", "card");
+        ch.appendChild(el("h3", "card-title", "حالة القنوات الإشرافية"));
+        [
+          ["قناة المدفوعات (PAYMENTS_CHANNEL_ID)", d.channels.paymentsConfigured ? "مضبوطة" : "تحويل تلقائي إلى المالك"],
+          ["قناة النسخ الاحتياطي (BACKUP_CHANNEL_ID)", d.channels.backupConfigured ? "مضبوطة" : "تحويل تلقائي إلى المالك"],
+          ["قناة التفعيلات (ACTIVATIONS_CHANNEL_ID)", d.channels.activationsConfigured ? "مضبوطة" : "غير مضبوطة"],
+          ["التشفير الاحتياطي (BACKUP_ENCRYPTION_KEY)", d.backup.encryptionEnabled ? "AES-256-GCM مفعّل" : "مضغوط GZIP فقط"],
+        ].forEach(([l, v]) => {
+          const r = el("div", "row");
+          r.appendChild(el("span", "", l));
+          r.appendChild(el("span", "muted", v));
+          ch.appendChild(r);
+        });
+        root.appendChild(ch);
+      };
+
+      const renderUsers = (root) => {
+        const card = el("div", "card");
+        card.appendChild(el("h3", "card-title", "تعديل رصيد عميل أو حظر/فك حظر"));
+        const fId = el("div", "field");
+        fId.appendChild(el("label", "", "آيدي المستخدم (User ID)"));
+        const idInput = el("input", "input tabular");
+        idInput.type = "number";
+        idInput.placeholder = "مثال: 123456789";
+        fId.appendChild(idInput);
+
+        const fAmt = el("div", "field");
+        fAmt.appendChild(el("label", "", "المبلغ بالدولار (USD)"));
+        const amtInput = el("input", "input tabular");
+        amtInput.type = "number";
+        amtInput.step = "0.01";
+        amtInput.placeholder = "مثال: 5.00";
+        fAmt.appendChild(amtInput);
+
+        const fNote = el("div", "field");
+        fNote.appendChild(el("label", "", "ملاحظة / سبب العملية (تُرسل لقناة المدفوعات)"));
+        const noteInput = el("input", "input");
+        noteInput.placeholder = "شحن يدوي / تعويض...";
+        fNote.appendChild(noteInput);
+
+        const row = el("div", "btn-row");
+        const addBtn = el("button", "btn success", "إضافة رصيد");
+        addBtn.addEventListener("click", async () => {
+          const r = await apiAction("adjust_balance", {
+            userId: Number(idInput.value),
+            amountUsd: Number(amtInput.value),
+            direction: "add",
+            note: noteInput.value.trim(),
+          });
+          if (r) loadOverview();
+        });
+        const dedBtn = el("button", "btn danger", "خصم رصيد");
+        dedBtn.addEventListener("click", async () => {
+          const r = await apiAction("adjust_balance", {
+            userId: Number(idInput.value),
+            amountUsd: Number(amtInput.value),
+            direction: "deduct",
+            note: noteInput.value.trim(),
+          });
+          if (r) loadOverview();
+        });
+        const banBtn = el("button", "btn", "حظر / فك حظر");
+        banBtn.addEventListener("click", async () => {
+          await apiAction("toggle_ban", { userId: Number(idInput.value) });
+        });
+        row.append(addBtn, dedBtn, banBtn);
+        card.append(fId, fAmt, fNote, row);
+        root.appendChild(card);
+
+        if (state.data && Array.isArray(state.data.recentUsers)) {
+          const listCard = el("div", "card");
+          listCard.appendChild(el("h3", "card-title", "أحدث العملاء"));
+          if (!state.data.recentUsers.length) {
+            listCard.appendChild(el("p", "muted", "لا يوجد عملاء مسجلون حالياً."));
+          } else {
+            state.data.recentUsers.forEach((u) => {
+              const r = el("div", "row");
+              const info = el("div");
+              info.appendChild(el("div", "", `${u.name || "عميل"} (${u.userId})`));
+              info.appendChild(el("div", "muted", u.isBanned ? "محظور" : "نشط"));
+              const bal = el("span", "tabular", `$${Number(u.balanceUsd || 0).toFixed(2)}`);
+              r.append(info, bal);
+              listCard.appendChild(r);
+            });
+          }
+          root.appendChild(listCard);
+        }
+      };
+
+      const renderServices = (root, d) => {
+        const tgCard = el("div", "card");
+        tgCard.appendChild(el("h3", "card-title", "تشخيص مزود الخدمات الرقمية (tgstorex)"));
+        const diag = d.tgstorex || {};
+        [
+          ["مضبوط بمفتاح API", diag.configured ? "نعم" : "لا — أضف TGSTOREX_API_KEY"],
+          ["الحالة", diag.status || "غير مفحوص"],
+          ["طريقة المصادقة المكتشفة", diag.authMode || "-"],
+          ["الأرقام المتاحة", String(diag.countriesCount || 0)],
+          ["الخدمات المسحوبة", String(diag.servicesCount || 0)],
+          ["آخر خطأ", diag.lastError || "لا يوجد"],
+        ].forEach(([l, v]) => {
+          const r = el("div", "row");
+          r.appendChild(el("span", "", l));
+          r.appendChild(el("span", "muted", v));
+          tgCard.appendChild(r);
+        });
+        const btn = el("button", "btn primary", "إعادة الفحص الآن");
+        btn.style.marginTop = "12px";
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          await apiAction("diagnose_tgstorex");
+          btn.disabled = false;
+          loadOverview();
+        });
+        tgCard.appendChild(btn);
+        root.appendChild(tgCard);
+
+        const svcCard = el("div", "card");
+        svcCard.appendChild(el("h3", "card-title", "التحكم بحالة الأقسام وهامش الربح"));
+        (d.services || []).forEach((svc) => {
+          const r = el("div", "row");
+          const left = el("div");
+          left.appendChild(el("div", "", svc.label));
+          left.appendChild(el("div", "muted", `الربح: ${svc.profitMarginPercent}%`));
+          const toggle = el("button", "btn " + (svc.enabled ? "success" : "danger"), svc.enabled ? "مفعّل" : "متوقف");
+          toggle.addEventListener("click", async () => {
+            const res = await apiAction("toggle_service", { serviceKey: svc.key });
+            if (res) loadOverview();
+          });
+          r.append(left, toggle);
+          svcCard.appendChild(r);
+        });
+        root.appendChild(svcCard);
+      };
+
+      const renderBackups = (root, d) => {
+        const b = d.backup || {};
+        const card = el("div", "card");
+        card.appendChild(el("h3", "card-title", "النسخ الاحتياطي التلقائي بدون رفع يدوي"));
+        [
+          ["المجدول التلقائي", b.schedulerActive ? `نشط (كل ${b.intervalHours || 6} ساعات)` : "متوقف"],
+          ["التشفير", b.encryptionEnabled ? "AES-256-GCM مفعّل" : "GZIP بدون مفتاح تشفير"],
+          ["الوجهة", b.usingDedicatedChannel ? "قناة النسخ الاحتياطي المخصصة" : "محادثة المالك الخاصة"],
+          ["آخر نسخة ناجحة", b.lastOk ? b.lastRunAt : "لم يتم تشغيلها بعد"],
+          ["البصمة (SHA-256)", b.lastChecksum ? b.lastChecksum.slice(0, 20) + "…" : "-"],
+        ].forEach(([l, v]) => {
+          const r = el("div", "row");
+          r.appendChild(el("span", "", l));
+          r.appendChild(el("span", "muted", String(v || "-")));
+          card.appendChild(r);
+        });
+        const btn = el("button", "btn primary", "إرسال نسخة كاملة الآن إلى تيليجرام");
+        btn.style.marginTop = "12px";
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          await apiAction("backup_now");
+          btn.disabled = false;
+          loadOverview();
+        });
+        card.appendChild(btn);
+        root.appendChild(card);
+      };
+
+      const renderBroadcast = (root) => {
+        const card = el("div", "card");
+        card.appendChild(el("h3", "card-title", "إرسال إذاعة لجميع مستخدمي البوت"));
+        const f = el("div", "field");
+        f.appendChild(el("label", "", "نص الرسالة"));
+        const ta = el("textarea", "textarea");
+        ta.placeholder = "اكتب الرسالة الموجهة لجميع المستخدمين...";
+        f.appendChild(ta);
+        const btn = el("button", "btn primary", "إرسال الإذاعة الآن");
+        btn.addEventListener("click", async () => {
+          const text = ta.value.trim();
+          if (!text) return notify(false, "اكتب نص الرسالة أولاً.");
+          btn.disabled = true;
+          await apiAction("broadcast", { text });
+          btn.disabled = false;
+          ta.value = "";
+        });
+        card.append(f, btn);
+        root.appendChild(card);
+      };
+
+      const render = () => {
+        renderTabs();
+        const root = document.getElementById("viewRoot");
+        root.replaceChildren();
+        if (state.error) {
+          const box = el("div", "denied");
+          box.appendChild(el("h2", "", "الوصول مقيّد"));
+          box.appendChild(el("p", "muted", state.error));
+          root.appendChild(box);
+          return;
+        }
+        if (!state.data) {
+          root.appendChild(el("p", "muted", "جاري التحميل..."));
+          return;
+        }
+        if (state.tab === "overview") renderOverview(root, state.data);
+        else if (state.tab === "users") renderUsers(root);
+        else if (state.tab === "services") renderServices(root, state.data);
+        else if (state.tab === "backups") renderBackups(root, state.data);
+        else if (state.tab === "broadcast") renderBroadcast(root);
+      };
+
+      const loadOverview = async () => {
+        state.error = "";
+        try {
+          const res = await fetch("/webapp/admin/api/overview", {
+            headers: { "x-telegram-init-data": initData },
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            state.error = data.message || "يرجى فتح لوحة التحكم من حساب المالك داخل تيليجرام.";
+            state.data = null;
+          } else {
+            state.data = data;
+          }
+        } catch (_) {
+          state.error = "تعذر الاتصال بالخادم.";
+        }
+        render();
+      };
+
+      document.getElementById("refreshBtn").addEventListener("click", loadOverview);
+      loadOverview();
+    })();
+  </script>
+</body>
+</html>

@@ -3,9 +3,9 @@ const { safeTelegramCall } = require("../services/telegramSafe");
 const { logBotError } = require("../services/errorLogger");
 const { sendMainMenu } = require("../services/profileService");
 const { notifyAdmin } = require("./startHandler");
-const { notifyTopupChannel } = require("../services/topupService");
+const { notifyTopupChannel, getStarsPerUsd } = require("../services/topupService");
+const { publishPaymentEvent } = require("../services/channelService");
 const { RUB_PER_USD, formatRuble, getUserDisplayCurrency } = require("../utils/formatters");
-const { getStarsPerUsd } = require("../services/topupService");
 
 async function handlePreCheckoutQuery(bot, query) {
   try {
@@ -98,6 +98,19 @@ async function handleSuccessfulPayment(bot, msg, appStore) {
     );
 
     await notifyTopupChannel(bot, msg.from.id, amountRub, "ar", "Telegram Stars");
+    await publishPaymentEvent(bot, {
+      kind: "auto_topup",
+      txId: chargeId || `stars_${msg.from.id}_${Date.now()}`,
+      userId: msg.from.id,
+      userName: updatedUser?.firstName || updatedUser?.username || "",
+      method: "Telegram Stars",
+      amountUsd,
+      amountRub,
+      localAmount: starsPaid,
+      localCurrency: "XTR ⭐",
+      reference: chargeId || "-",
+      source: "Telegram Payments API",
+    });
     await notifyAdmin(
       bot,
       [
