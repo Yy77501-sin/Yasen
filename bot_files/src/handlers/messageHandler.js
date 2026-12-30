@@ -1943,77 +1943,61 @@ async function handleAdminState(bot, msg, appStore) {
 
     // --- Restore Backup File State ---
     if (state.name === "ADMIN_AWAITING_BACKUP_FILE") {
-      let jsonContent = null;
       const axios = require("axios");
+      const { verifyAndRestoreBackupBuffer } = require("../services/backupService");
+      let restoredRes = null;
 
       if (msg.document) {
         try {
           const fileLink = await bot.getFileLink(msg.document.file_id);
-          const fileRes = await axios.get(fileLink, { responseType: "text" });
-          jsonContent = fileRes.data;
+          const fileRes = await axios.get(fileLink, { responseType: "arraybuffer" });
+          const buf = Buffer.from(fileRes.data);
+          restoredRes = verifyAndRestoreBackupBuffer(buf, { appStore, bot });
         } catch (dlErr) {
           logBotError("restoreBackup.download", dlErr);
+          await safeSendHtmlOrText(bot, msg.chat.id, `❌ فشل استعادة الملف: ${escapeHtml(dlErr.message)}`, "فشل الاستعادة.");
+          clearUserState(msg.from.id);
+          return true;
         }
-      } else if (textTrim && textTrim.startsWith("{")) {
-        jsonContent = textTrim;
+      } else if (textTrim) {
+        try {
+          const buf = Buffer.from(textTrim, "utf8");
+          restoredRes = verifyAndRestoreBackupBuffer(buf, { appStore, bot });
+        } catch (textErr) {
+          logBotError("restoreBackup.text", textErr);
+          await safeSendHtmlOrText(bot, msg.chat.id, `❌ فشل استعادة البيانات: ${escapeHtml(textErr.message)}`, "فشل الاستعادة.");
+          clearUserState(msg.from.id);
+          return true;
+        }
       }
 
-      if (!jsonContent) {
-        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ يرجى إرسال ملف النسخة الاحتياطية (ملف <code>.json</code>) لاستعادة كافة البيانات، أو اكتب <code>Cancel</code> للإلغاء:", "⚠️ يرجى إرسال ملف النسخة الاحتياطية (.json):");
+      if (!restoredRes || !restoredRes.ok) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ لم يتم التعرف على ملف النسخة الاحتياطية أو تعذر استعادته.", "⚠️ فشل الاستعادة.");
         return true;
       }
 
-      try {
-        const parsed = typeof jsonContent === "string" ? JSON.parse(jsonContent) : jsonContent;
-        if (!parsed || (typeof parsed !== "object")) {
-          throw new Error("تنسيق الملف غير صحيح.");
+      clearUserState(msg.from.id);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        [
+          "✅ <b>تمت استعادة النسخة الاحتياطية بنجاح تام!</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          `• <b>الملفات المستعادة:</b> <code>${restoredRes.restoredFiles.join(", ")}</code>`,
+          `• <b>العملاء:</b> <code>${restoredRes.usersCount}</code>`,
+          `• <b>المعاملات:</b> <code>${restoredRes.transactionsCount}</code>`,
+          `• <b>المخطط:</b> <code>${escapeHtml(restoredRes.schema)}</code>`,
+          "",
+          "🚀 <i>تم تحديث بيانات البوت واستئناف العمل بكامل كفاءته.</i>",
+        ].join("\n"),
+        "✅ تمت استعادة النسخة الاحتياطية بنجاح!",
+        {
+          reply_markup: {
+            inline_keyboard: [[{ text: "👑 لوحة الإدارة", callback_data: "admin:panel" }]],
+          },
         }
-
-        if (Array.isArray(parsed)) {
-          appStore.mergeUsersFromBackup(parsed);
-        } else {
-          if (Array.isArray(parsed.users)) {
-            appStore.mergeUsersFromBackup(parsed.users);
-          }
-          if (parsed.config && typeof parsed.config === "object") {
-            appStore.config = {
-              ...appStore.config,
-              ...parsed.config,
-            };
-          }
-          if (Array.isArray(parsed.transactions)) {
-            const existingIds = new Set((appStore.transactions || []).map((t) => String(t?.id || "")));
-            for (const tx of parsed.transactions) {
-              const txId = String(tx?.id || "");
-              if (!txId || !existingIds.has(txId)) {
-                appStore.transactions.push(tx);
-                if (txId) existingIds.add(txId);
-              }
-            }
-          }
-        }
-
-        appStore.flushAll();
-        clearUserState(msg.from.id);
-
-        await safeSendHtmlOrText(
-          bot,
-          msg.chat.id,
-          `✅ <b>تمت استعادة النسخة الاحتياطية وتأكيد كافة البيانات بنجاح!</b> 🚀\n\n` +
-          `• <b>تاريخ النسخة:</b> <code>${parsed.exportedAt || "غير محدد"}</code>\n` +
-          `• <b>المستخدمون المستردون:</b> <code>${(parsed.users || []).length}</code> مستخدم\n` +
-          `• <b>المزودون والإعدادات:</b> تم تحديثها واستعادتها كلياً بنجاح! ✅`,
-          `✅ تمت استعادة النسخة الاحتياطية بنجاح!`,
-          {
-            reply_markup: {
-              inline_keyboard: [[{ text: "🔙 لوحة الإدارة", callback_data: "admin:panel" }]],
-            },
-          }
-        );
-      } catch (parseErr) {
-        logBotError("restoreBackup.parse", parseErr);
-        await safeSendHtmlOrText(bot, msg.chat.id, `❌ فشل استعادة الملف: ${escapeHtml(parseErr.message)}\nيرجى التأكد من اختيار ملف النسخة الاحتياطية الصحيح (.json).`, `❌ فشل استعادة الملف.`);
-      }
+      );
+      await sendAdminPanel(bot, msg.chat.id, { lang: adminLang, appStore });
       return true;
     }
 

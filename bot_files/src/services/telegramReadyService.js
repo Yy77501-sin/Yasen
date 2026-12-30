@@ -461,13 +461,12 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
   const keyboard = [];
 
   const formatBtnLabel = (c) => {
-    const stockTag = c.isLive ? (c.stock > 0 ? ` (${c.stock})` : " (0)") : "";
     const p = formatUsdInCurrency(c.priceUsd, "USD");
     const cName = isEn ? (c.name_en || c.name_ar) : (c.name_ar || c.name_en);
     if (c.isStorm || !c.dialCode) {
-      return `${c.flag} ${cName} ¦ ${p}${stockTag}`;
+      return `${c.flag} ${cName} ¦ ${p}`;
     }
-    return `${c.flag}${c.code}+${c.dialCode} ¦ ${p}${stockTag}`;
+    return `${c.flag}${c.code}+${c.dialCode} ¦ ${p}`;
   };
 
   for (let i = 0; i < countriesList.length; i += 2) {
@@ -1033,8 +1032,8 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   if (queryId && cachedCountry && Number(cachedCountry.priceUsd || 0) > 0 && currentBalUsd + 0.0001 < Number(cachedCountry.priceUsd || 0)) {
     const cachedPriceLabel = formatUsdInCurrency(cachedCountry.priceUsd, "USD");
     await alertPopup(isEn
-      ? `Insufficient balance.\nPrice: ${cachedPriceLabel} USD\nYour Balance: ${displayBal} USD`
-      : `رصيدك غير كافٍ.\nالسعر: ${cachedPriceLabel}\nرصيدك: ${displayBal}`);
+      ? `⚠️ Insufficient balance for purchase.\nPrice: ${cachedPriceLabel} USD | Balance: ${displayBal} USD`
+      : `⚠️ رصيدك غير كافي للشراء (Insufficient balance)\nالسعر: ${cachedPriceLabel} | رصيدك: ${displayBal}`);
     return false;
   }
 
