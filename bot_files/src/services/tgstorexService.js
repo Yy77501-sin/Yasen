@@ -12,6 +12,27 @@ const CATALOG_TTL_MS = 5 * 60 * 1000;
 let memCatalog = { ts: 0, items: [] };
 let memCountries = { ts: 0, list: [] };
 let lastSafeError = "";
+let lastDiagnostic = {
+  configured: false,
+  status: "idle",
+  workingBase: "",
+  workingEndpoint: "",
+  authMode: "",
+  httpStatus: 0,
+  countriesCount: 0,
+  servicesCount: 0,
+  lastError: "",
+  checkedAt: null,
+};
+let workingProbeCache = {
+  base: "",
+  authMode: "",
+  countriesPath: "",
+  servicesPath: "",
+  balancePath: "",
+  ts: 0,
+};
+const PROBE_CACHE_TTL_MS = 15 * 60 * 1000;
 
 function getBaseConfig(provObj = null) {
   const apiUrl = String(provObj?.apiUrl || process.env.TGSTOREX_API_URL || "https://tgstorex.com/api")
@@ -35,6 +56,42 @@ function getBaseConfig(provObj = null) {
     countries: String(process.env.TGSTOREX_COUNTRIES_PATH || "/numbers/countries").trim(),
   };
   return { apiUrl, v1Url, apiKey, currency, authMode, marginPercent, paths };
+}
+
+function getLastDiagnostic() {
+  return { ...lastDiagnostic };
+}
+
+function updateDiagnostic(patch = {}) {
+  lastDiagnostic = {
+    ...lastDiagnostic,
+    ...patch,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+function getCandidateBases(cfg) {
+  const list = [];
+  if (workingProbeCache.base && Date.now() - workingProbeCache.ts < PROBE_CACHE_TTL_MS) {
+    list.push(workingProbeCache.base);
+  }
+  for (const b of [cfg.v1Url, cfg.apiUrl]) {
+    const clean = String(b || "").trim().replace(/\/+$/, "");
+    if (clean && !list.includes(clean)) list.push(clean);
+  }
+  return list;
+}
+
+function getCandidateAuthModes(cfg) {
+  const list = [];
+  if (workingProbeCache.authMode && Date.now() - workingProbeCache.ts < PROBE_CACHE_TTL_MS) {
+    list.push(workingProbeCache.authMode);
+  }
+  for (const m of [cfg.authMode, "bearer", "x-api-key", "param"]) {
+    const clean = String(m || "").trim().toLowerCase();
+    if (clean && !list.includes(clean)) list.push(clean);
+  }
+  return list;
 }
 
 function isTgstorexConfigured(provObj = null) {
@@ -76,7 +133,8 @@ function getLastTgstorexError() {
   return lastSafeError;
 }
 
-function buildAuthHeaders(cfg, extra = {}) {
+function buildAuthHeaders(cfg, extra = {}, authModeOverride = "") {
+  const mode = String(authModeOverride || cfg.authMode || "bearer").toLowerCase();
   const headers = {
     Accept: "application/json",
     "Content-Type": "application/json",
@@ -84,12 +142,12 @@ function buildAuthHeaders(cfg, extra = {}) {
     ...extra,
   };
   if (cfg.apiKey) {
-    if (cfg.authMode === "x-api-key") {
+    if (mode === "x-api-key") {
       headers["X-API-Key"] = cfg.apiKey;
-    } else if (cfg.authMode === "both") {
+    } else if (mode === "both") {
       headers.Authorization = `Bearer ${cfg.apiKey}`;
       headers["X-API-Key"] = cfg.apiKey;
-    } else if (cfg.authMode !== "param") {
+    } else if (mode !== "param") {
       headers.Authorization = `Bearer ${cfg.apiKey}`;
     }
   }
@@ -106,14 +164,16 @@ function joinUrl(base, subPath) {
   return `${b}${p}`;
 }
 
-async function tgstorexRequest(method, subPath, { params = null, data = null, provObj = null, idempotencyKey = "", useRootApi = false, timeout = DEFAULT_TIMEOUT_MS } = {}) {
+async function tgstorexRequest(method, subPath, { params = null, data = null, provObj = null, idempotencyKey = "", useRootApi = false, baseOverride = "", authModeOverride = "", timeout = DEFAULT_TIMEOUT_MS } = {}) {
   const cfg = getBaseConfig(provObj);
   if (!cfg.apiKey) {
-    lastSafeError = "الخدمة غير مفعّلة حالياً.";
+    lastSafeError = "مفتاح API غير مضبوط (أضف TGSTOREX_API_KEY في الإعدادات).";
+    updateDiagnostic({ configured: false, status: "missing_key", lastError: lastSafeError });
     return { ok: false, code: "MISSING_CONFIG", message: lastSafeError };
   }
 
-  const base = useRootApi ? cfg.apiUrl : cfg.v1Url;
+  const effectiveAuth = String(authModeOverride || workingProbeCache.authMode || cfg.authMode || "bearer").toLowerCase();
+  const base = baseOverride || (useRootApi ? cfg.apiUrl : (workingProbeCache.base || cfg.v1Url));
   const url = joinUrl(base, subPath);
   const extraHeaders = {};
   if (idempotencyKey) {
@@ -122,7 +182,7 @@ async function tgstorexRequest(method, subPath, { params = null, data = null, pr
 
   const reqParams = { ...(params || {}) };
   let reqData = data ? { ...data } : undefined;
-  if (cfg.authMode === "param") {
+  if (effectiveAuth === "param") {
     if (method.toUpperCase() === "GET") {
       reqParams.api_key = cfg.apiKey;
     } else {
@@ -134,7 +194,7 @@ async function tgstorexRequest(method, subPath, { params = null, data = null, pr
     const res = await axios({
       method,
       url,
-      headers: buildAuthHeaders(cfg, extraHeaders),
+      headers: buildAuthHeaders(cfg, extraHeaders, effectiveAuth),
       params: Object.keys(reqParams).length ? reqParams : undefined,
       data: reqData,
       timeout,
@@ -143,34 +203,113 @@ async function tgstorexRequest(method, subPath, { params = null, data = null, pr
 
     const body = res?.data;
     const okStatus = res.status >= 200 && res.status < 300;
+    const isHtml = typeof body === "string" && /<!doctype|<html/i.test(body);
     const hasExplicitFail = body && typeof body === "object" && (body.ok === false || body.success === false || (body.error && !body.order && !body.order_id && !body.id));
 
-    if (okStatus && !hasExplicitFail) {
+    if (okStatus && !isHtml && !hasExplicitFail) {
       lastSafeError = "";
-      return { ok: true, status: res.status, data: body };
+      updateDiagnostic({
+        configured: true,
+        status: "ok",
+        workingBase: base,
+        workingEndpoint: subPath,
+        authMode: effectiveAuth,
+        httpStatus: res.status,
+        lastError: "",
+      });
+      return { ok: true, status: res.status, data: body, base, path: subPath, authMode: effectiveAuth };
     }
 
-    const rawErr = (body && typeof body === "object" ? (body.message || body.error || body.detail) : "") || `http_${res.status}`;
-    const safeMsg = sanitizeTgstorexPublicError(rawErr);
+    const rawErr = isHtml
+      ? `html_response_${res.status}`
+      : (body && typeof body === "object" ? (body.message || body.error || body.detail) : "") || `http_${res.status}`;
+    const safeMsg = sanitizeTgstorexPublicError(rawErr, `خطأ من الخادم (HTTP ${res.status})`);
     lastSafeError = safeMsg;
 
     let code = "PROVIDER_ERROR";
-    if (res.status === 401 || res.status === 403) code = "UNAUTHORIZED";
+    if (isHtml) code = "NOT_FOUND";
+    else if (res.status === 401 || res.status === 403) code = "UNAUTHORIZED";
     else if (res.status === 404) code = "NOT_FOUND";
     else if (res.status === 429) code = "RATE_LIMITED";
     else if (/balance|funds|credit|رصيد/i.test(String(rawErr))) code = "INSUFFICIENT_BALANCE";
     else if (/stock|empty|unavailable|نفد|غير متوفر/i.test(String(rawErr))) code = "OUT_OF_STOCK";
     else if (/price|changed/i.test(String(rawErr))) code = "PRICE_CHANGED";
 
+    logBotError("tgstorex.http", new Error(`HTTP ${res.status} (${code})`), { method, path: subPath, authMode: effectiveAuth });
+    updateDiagnostic({
+      configured: true,
+      status: code.toLowerCase(),
+      httpStatus: res.status,
+      authMode: effectiveAuth,
+      lastError: `HTTP ${res.status} @ ${subPath} (${effectiveAuth})`,
+    });
     return { ok: false, status: res.status, code, message: safeMsg };
   } catch (err) {
     const isTimeout = err?.code === "ECONNABORTED" || /timeout/i.test(String(err?.message || ""));
-    logBotError("tgstorex.request", err, { method, path: subPath });
+    logBotError("tgstorex.request", err, { method, path: subPath, authMode: effectiveAuth });
     lastSafeError = isTimeout
       ? "انتهت مهلة الاتصال بالخادم، يرجى المحاولة بعد قليل."
       : "تعذر الاتصال بالخادم حالياً، يرجى المحاولة لاحقاً.";
+    updateDiagnostic({
+      configured: true,
+      status: isTimeout ? "timeout" : "network_error",
+      authMode: effectiveAuth,
+      lastError: isTimeout ? "timeout" : "network_error",
+    });
     return { ok: false, code: isTimeout ? "TIMEOUT" : "NETWORK_ERROR", message: lastSafeError };
   }
+}
+
+async function probeGetEndpoint(candidatePaths, { params = null, provObj = null, timeout = 12000, cacheKey = "" } = {}) {
+  const cfg = getBaseConfig(provObj);
+  if (!cfg.apiKey) {
+    return { ok: false, code: "MISSING_CONFIG", message: "مفتاح API غير مضبوط." };
+  }
+  const bases = getCandidateBases(cfg);
+  const authModes = getCandidateAuthModes(cfg);
+  const uniquePaths = [];
+  if (cacheKey && workingProbeCache[cacheKey] && Date.now() - workingProbeCache.ts < PROBE_CACHE_TTL_MS) {
+    uniquePaths.push(workingProbeCache[cacheKey]);
+  }
+  for (const p of candidatePaths) {
+    const clean = String(p || "").trim();
+    if (clean && !uniquePaths.includes(clean)) uniquePaths.push(clean);
+  }
+
+  let lastRes = { ok: false, code: "NOT_FOUND", message: "لم يتم العثور على مسار صالح." };
+  const attempts = [];
+  for (const base of bases) {
+    for (const p of uniquePaths) {
+      for (const mode of authModes) {
+        const res = await tgstorexRequest("GET", p, {
+          params,
+          provObj,
+          baseOverride: base,
+          authModeOverride: mode,
+          timeout,
+        });
+        attempts.push({ path: p, authMode: mode, status: res.status || 0, code: res.code || "OK" });
+        if (res.ok) {
+          workingProbeCache = {
+            ...workingProbeCache,
+            base,
+            authMode: mode,
+            ...(cacheKey ? { [cacheKey]: p } : {}),
+            ts: Date.now(),
+          };
+          return { ...res, attempts };
+        }
+        lastRes = res;
+        // If 404 or HTML, no point trying other auth modes on the same missing path
+        if (res.code === "NOT_FOUND") break;
+        // If timeout/network error, abort remaining probes quickly
+        if (res.code === "TIMEOUT" || res.code === "NETWORK_ERROR") {
+          return { ...res, attempts };
+        }
+      }
+    }
+  }
+  return { ...lastRes, attempts };
 }
 
 function detectServiceCategory(item = {}) {
@@ -226,12 +365,34 @@ function saveDiskCache(items) {
 
 async function checkBalance(provObj = null) {
   const cfg = getBaseConfig(provObj);
-  const res = await tgstorexRequest("GET", cfg.paths.balance, { provObj, timeout: 12000 });
+  const res = await probeGetEndpoint(
+    [cfg.paths.balance, "/balance", "/account/balance", "/me", "/profile"],
+    { provObj, timeout: 12000, cacheKey: "balancePath" }
+  );
   if (!res.ok) return { ok: false, success: false, error: res.code, message: res.message };
   const payload = res.data?.data || res.data || {};
   const balance = Number(payload.balance ?? payload.amount ?? payload.credit ?? 0);
   const currency = String(payload.currency || cfg.currency || "USD").toUpperCase();
   return { ok: true, success: true, balance: Number.isFinite(balance) ? balance : 0, currency };
+}
+
+function extractRawArray(data, keys = []) {
+  if (Array.isArray(data)) return data;
+  if (!data || typeof data !== "object") return [];
+  for (const k of [...keys, "items", "results", "list", "data"]) {
+    if (Array.isArray(data[k])) return data[k];
+    if (data[k] && typeof data[k] === "object" && Array.isArray(data[k].items)) return data[k].items;
+    if (data[k] && typeof data[k] === "object" && Array.isArray(data[k].list)) return data[k].list;
+  }
+  // Some APIs return an object map keyed by country/service id
+  const inner = data.countries || data.services || data.products || data.data;
+  if (inner && typeof inner === "object" && !Array.isArray(inner)) {
+    const entries = Object.entries(inner)
+      .filter(([, v]) => v && typeof v === "object")
+      .map(([k, v]) => ({ id: v.id ?? v.country_id ?? v.code ?? k, ...v }));
+    if (entries.length > 0) return entries;
+  }
+  return [];
 }
 
 async function fetchServicesCatalog({ forceRefresh = false, category = null, provObj = null } = {}) {
@@ -245,18 +406,14 @@ async function fetchServicesCatalog({ forceRefresh = false, category = null, pro
     return category ? cached.filter((x) => x.category === category) : cached;
   }
 
-  const res = await tgstorexRequest("GET", cfg.paths.services, { provObj, timeout: 18000 });
+  const res = await probeGetEndpoint(
+    [cfg.paths.services, "/services", "/products", "/catalog", "/accounts"],
+    { provObj, timeout: 14000, cacheKey: "servicesPath" }
+  );
   if (res.ok) {
-    const rawList = Array.isArray(res.data)
-      ? res.data
-      : Array.isArray(res.data?.services)
-        ? res.data.services
-        : Array.isArray(res.data?.data)
-          ? res.data.data
-          : Array.isArray(res.data?.items)
-            ? res.data.items
-            : [];
+    const rawList = extractRawArray(res.data, ["services", "products", "catalog", "accounts"]);
     const normalized = rawList.map((item, idx) => normalizeServiceItem(item, idx)).filter((x) => x.id);
+    updateDiagnostic({ servicesCount: normalized.length });
     if (normalized.length > 0) {
       memCatalog = { ts: Date.now(), items: normalized };
       saveDiskCache(normalized);
@@ -274,40 +431,46 @@ async function getReadyCountries(serviceCode = "tg", provObj = null, { forceRefr
   }
   const cfg = getBaseConfig(provObj);
   if (!cfg.apiKey) {
-    return { ok: false, countries: [], code: "MISSING_CONFIG" };
+    lastSafeError = "مفتاح API غير مضبوط (TGSTOREX_API_KEY).";
+    updateDiagnostic({ configured: false, status: "missing_key", countriesCount: 0, lastError: lastSafeError });
+    return { ok: false, countries: [], code: "MISSING_CONFIG", message: lastSafeError };
   }
   if (!forceRefresh && memCountries.list.length > 0 && Date.now() - memCountries.ts < 60 * 1000) {
     return { ok: true, countries: memCountries.list };
   }
 
-  // Try dedicated countries endpoint first, then fallback to filtered /services catalog
-  const res = await tgstorexRequest("GET", cfg.paths.countries, { provObj, params: { service: "tg" }, timeout: 15000 });
+  const res = await probeGetEndpoint(
+    [
+      cfg.paths.countries,
+      "/numbers/countries",
+      "/countries",
+      "/telegram/countries",
+      "/ready/countries",
+      "/accounts/countries",
+    ],
+    { provObj, params: { service: "tg" }, timeout: 12000, cacheKey: "countriesPath" }
+  );
   let list = [];
   if (res.ok) {
-    const rawArr = Array.isArray(res.data)
-      ? res.data
-      : Array.isArray(res.data?.countries)
-        ? res.data.countries
-        : Array.isArray(res.data?.data)
-          ? res.data.data
-          : [];
+    const rawArr = extractRawArray(res.data, ["countries", "numbers", "accounts", "services"]);
     list = rawArr
       .map((c) => {
-        const priceUsd = Number(c?.price_usd ?? c?.price ?? c?.cost ?? 0);
-        const available = Number(c?.available ?? c?.stock ?? c?.count ?? 0);
-        const id = String(c?.country_id ?? c?.id ?? c?.code ?? "").trim();
+        const priceUsd = Number(c?.price_usd ?? c?.price ?? c?.cost ?? c?.rate ?? 0);
+        const rawAvail = c?.available ?? c?.stock ?? c?.count ?? c?.qty ?? c?.quantity;
+        const available = rawAvail !== undefined ? Number(rawAvail) : 10;
+        const id = String(c?.country_id ?? c?.id ?? c?.code ?? c?.iso ?? "").trim();
         if (!id || !(priceUsd > 0)) return null;
         return {
           id,
           iso: String(c?.iso ?? c?.country_code ?? "").trim().toUpperCase(),
-          dialCode: String(c?.dial_code ?? "").replace(/[^0-9]/g, ""),
-          name: sanitizeTgstorexPublicError(c?.name_ar || c?.name || c?.country_name || `دولة ${id}`, `دولة ${id}`),
+          dialCode: String(c?.dial_code ?? c?.phone_code ?? "").replace(/[^0-9]/g, ""),
+          name: sanitizeTgstorexPublicError(c?.name_ar || c?.name || c?.country_name || c?.title || `دولة ${id}`, `دولة ${id}`),
           flag: String(c?.flag || "🌍").trim(),
           priceUsd,
           available: Number.isFinite(available) ? available : 0,
         };
       })
-      .filter(Boolean);
+      .filter((c) => c && c.available > 0);
   }
 
   if (!list.length) {
@@ -325,11 +488,48 @@ async function getReadyCountries(serviceCode = "tg", provObj = null, { forceRefr
       }));
   }
 
+  updateDiagnostic({ countriesCount: list.length });
   if (list.length > 0) {
     memCountries = { ts: Date.now(), list };
     return { ok: true, countries: list };
   }
+  if (!lastSafeError) {
+    lastSafeError = "تم الاتصال ولكن لم يرجع الخادم أي أرقام تيليجرام متوفرة.";
+  }
   return { ok: false, countries: [], code: res.code || "EMPTY_LIST", message: res.message || lastSafeError };
+}
+
+async function diagnoseTgstorex(provObj = null) {
+  const cfg = getBaseConfig(provObj);
+  if (!cfg.apiKey) {
+    const diag = {
+      configured: false,
+      status: "missing_key",
+      workingBase: "",
+      workingEndpoint: "",
+      authMode: "",
+      countriesCount: 0,
+      servicesCount: 0,
+      lastError: "TGSTOREX_API_KEY is not set in environment or provider config",
+      checkedAt: new Date().toISOString(),
+    };
+    updateDiagnostic(diag);
+    return diag;
+  }
+  const countriesRes = await getReadyCountries("tg", provObj, { forceRefresh: true });
+  const catalog = await fetchServicesCatalog({ forceRefresh: true, provObj });
+  return {
+    configured: true,
+    status: countriesRes.ok ? "ok" : (countriesRes.code || "error").toLowerCase(),
+    workingBase: lastDiagnostic.workingBase || "",
+    workingEndpoint: lastDiagnostic.workingEndpoint || "",
+    authMode: lastDiagnostic.authMode || "",
+    httpStatus: lastDiagnostic.httpStatus || 0,
+    countriesCount: Array.isArray(countriesRes.countries) ? countriesRes.countries.length : 0,
+    servicesCount: Array.isArray(catalog) ? catalog.length : 0,
+    lastError: countriesRes.ok ? "" : (countriesRes.message || lastDiagnostic.lastError || ""),
+    checkedAt: new Date().toISOString(),
+  };
 }
 
 function extractOrderResult(resData) {
@@ -480,6 +680,8 @@ module.exports = {
   isTgstorexProvider,
   sanitizeTgstorexPublicError,
   getLastTgstorexError,
+  getLastDiagnostic,
+  diagnoseTgstorex,
   makeIdempotencyKey,
   checkBalance,
   fetchServicesCatalog,

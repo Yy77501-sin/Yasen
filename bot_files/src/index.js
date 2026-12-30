@@ -1903,6 +1903,446 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         return;
       }
 
+      // --- Digital Services Telegram Mini App (/webapp/services) ---
+      if (req.method === "GET" && requestUrl.pathname === "/webapp/services") {
+        try {
+          const fsMod = require("fs");
+          const pathMod = require("path");
+          const appPath = pathMod.join(__dirname, "webapp", "digital-services.html");
+          const html = fsMod.readFileSync(appPath, "utf8");
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          res.end(html);
+        } catch (err) {
+          logBotError("http.webapp.services", err);
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Digital services app unavailable.");
+        }
+        return;
+      }
+
+      if (req.method === "GET" && requestUrl.pathname === "/webapp/services/catalog") {
+        try {
+          const {
+            getCurrencyMeta,
+            getUserDisplayCurrency,
+            formatUserBalance,
+          } = require("./utils/formatters");
+          const { getStarsPricing, STAR_PRESETS } = require("./services/tgStarsFlowService");
+          const { getTgPremiumPricing } = require("./services/proAccountsFlowService");
+          const tgstorexMod = require("./services/tgstorexService");
+
+          const initData = String(req.headers?.["x-telegram-init-data"] || "").trim();
+          let user = null;
+          if (initData) {
+            const check = validateTelegramWebAppInitData(initData, BOT_TOKEN);
+            if (check.ok && check.user?.id) {
+              user = appStore.findUserById(Number(check.user.id)) || null;
+            }
+          }
+
+          const displayCode = getUserDisplayCurrency(user);
+          const currencyMeta = getCurrencyMeta(displayCode);
+          const balanceDisplay = user ? formatUserBalance(user) : "$0.00";
+
+          const starsPricing = getStarsPricing(appStore);
+          const premPricing = getTgPremiumPricing(appStore);
+
+          const starsItems = STAR_PRESETS.map((qty) => {
+            const rub = starsPricing.calcPackRub(qty);
+            const usd = Number((rub / starsPricing.rubPerUsd).toFixed(2));
+            return {
+              kind: "stars",
+              title: `${qty.toLocaleString("en-US")} نجمة تيليجرام`,
+              subtitle: "تسليم تلقائي عبر اليوزرنيم",
+              emoji: "⭐",
+              quantity: qty,
+              unitUsd: Number(((starsPricing.unitCostUsd * (1 + starsPricing.marginPercent / 100))).toFixed(5)),
+              priceUsd: usd,
+              badge: "تلقائي",
+              badgeTone: "green",
+            };
+          });
+
+          const premiumItems = [3, 6, 12].map((months) => {
+            const rub = premPricing.getPriceRub(months);
+            const usd = Number((rub / premPricing.rubPerUsd).toFixed(2));
+            return {
+              kind: "premium",
+              title: `تيليجرام بريميوم — ${months} أشهر`,
+              subtitle: "تفعيل مباشر عبر اليوزرنيم بدون كلمة مرور",
+              emoji: "💎",
+              months,
+              priceUsd: usd,
+              badge: "رسمي",
+              badgeTone: "green",
+            };
+          });
+
+          const gtCatalog = await getGameTopupCatalog();
+          const mapGameCard = (g) => {
+            const pkgs = Array.isArray(g.packages)
+              ? g.packages.map((p) => ({
+                  label: p.units_ar || p.units_en,
+                  priceUsd: Number(p.priceRub || 0),
+                }))
+              : [];
+            const minUsd = pkgs.length ? Math.min(...pkgs.map((p) => p.priceUsd).filter((n) => n > 0)) : 0;
+            return {
+              kind: "game_topup",
+              gameKey: g.key,
+              title: g.name_ar || g.name_en,
+              titleEn: g.name_en || "",
+              subtitle: `${pkgs.length} باقات متاحة`,
+              emoji: g.emoji || "🎮",
+              priceUsd: Number.isFinite(minUsd) ? minUsd : 0,
+              packages: pkgs,
+              badge: "شحن فوري",
+              badgeTone: "green",
+            };
+          };
+
+          const appsItems = (gtCatalog.games || [])
+            .filter((g) => g.categoryKey === "social_live")
+            .map(mapGameCard);
+          const gamesItems = (gtCatalog.games || [])
+            .filter((g) => g.categoryKey !== "social_live")
+            .map(mapGameCard);
+
+          let tgReadyItems = [];
+          let tgReadyStatus = "";
+          try {
+            const readyMeta = await getReadyCountries("tg", appStore, { withMeta: true });
+            if (readyMeta && Array.isArray(readyMeta.countries) && readyMeta.countries.length > 0) {
+              tgReadyItems = readyMeta.countries.slice(0, 60).map((c) => ({
+                kind: "tg_ready",
+                countryId: String(c.id),
+                title: c.name_ar || c.name_en || `دولة ${c.id}`,
+                titleEn: c.name_en || "",
+                subtitle: `المتوفر: ${c.stock} رقم`,
+                flag: c.flag || "🌍",
+                available: Number(c.stock || 0),
+                priceUsd: Number(c.priceUsd || 0),
+                badge: "جاهز",
+                badgeTone: "green",
+              }));
+            } else {
+              tgReadyStatus = readyMeta?.configuredProvidersCount === 0
+                ? "لم يتم ربط مفتاح خدمة الأرقام الجاهزة بعد في إعدادات الخادم."
+                : (tgstorexMod.getLastTgstorexError() || "لا توجد أرقام متوفرة لحظياً، حاول التحديث لاحقاً.");
+            }
+          } catch (_) {
+            tgReadyStatus = "تعذر جلب الأرقام المتاحة حالياً.";
+          }
+
+          const cardsItems = [
+            { kind: "bot_redirect", title: "بطاقات فيزا وماستركارد افتراضية", subtitle: "إصدار فوري للدفع عبر الإنترنت", emoji: "💳", priceUsd: 0, badge: "عبر البوت", description: "افتح قسم شراء البطاقات داخل البوت لاختيار الفئة وتأكيد الإصدار." },
+            { kind: "bot_redirect", title: "بطاقات المنصات والهدايا", subtitle: "Apple • Google Play • PlayStation • Steam", emoji: "🎁", priceUsd: 0, badge: "عبر البوت", description: "افتح قسم شحن الألعاب ← بطاقات المنصات داخل البوت لاختيار الفئة المطلوبة." },
+          ];
+          const softwareItems = [
+            { kind: "bot_redirect", title: "أدوات الذكاء الاصطناعي (AI)", subtitle: "اشتراكات رسمية ومضمونة", emoji: "🤖", priceUsd: 0, badge: "عبر البوت", description: "افتح قسم اشتراكات البرامج داخل البوت لاختيار التطبيق والخطة والمدة." },
+            { kind: "bot_redirect", title: "برامج التصميم والإنتاجية", subtitle: "حسابات مفعّلة بضمان كامل", emoji: "💻", priceUsd: 0, badge: "عبر البوت", description: "افتح قسم اشتراكات البرامج داخل البوت لاختيار الخطة المناسبة." },
+            { kind: "bot_redirect", title: "منصات الترفيه والبث", subtitle: "تفعيل رسمي وسريع", emoji: "🎬", priceUsd: 0, badge: "عبر البوت", description: "افتح قسم اشتراكات البرامج داخل البوت لعرض جميع الباقات." },
+          ];
+          const socialBoostItems = [
+            { kind: "bot_redirect", title: "رشق تيليجرام", subtitle: "أعضاء • مشاهدات • تفاعلات • تصويت", emoji: "✈️", priceUsd: 0, badge: "سيرفر 1 / 2", description: "افتح قسم رشق الحسابات والتطبيقات داخل البوت لاختيار السيرفر والخدمة بدقة." },
+            { kind: "bot_redirect", title: "رشق إنستجرام وتيك توك", subtitle: "متابعين • لايكات • مشاهدات • تعليقات", emoji: "📸", priceUsd: 0, badge: "سيرفر 1 / 2", description: "افتح قسم رشق الحسابات داخل البوت لعرض أحدث الخدمات والأسعار." },
+            { kind: "bot_redirect", title: "رشق يوتيوب وفيسبوك وإكس", subtitle: "خدمات متكاملة بأسعار الجملة", emoji: "🚀", priceUsd: 0, badge: "سيرفر 1 / 2", description: "افتح قسم رشق الحسابات داخل البوت لإتمام الطلب مع التتبع التلقائي." },
+          ];
+
+          sendJson(res, 200, {
+            ok: true,
+            currency: {
+              code: currencyMeta.code,
+              symbol: currencyMeta.symbol,
+              prefix: currencyMeta.prefix,
+              decimals: currencyMeta.decimals,
+              perUsd: currencyMeta.perUsd,
+            },
+            balanceDisplay,
+            tgReadyStatus,
+            catalog: {
+              tg_ready: tgReadyItems,
+              stars: starsItems,
+              premium: premiumItems,
+              apps: appsItems,
+              games: gamesItems,
+              cards: cardsItems,
+              software: softwareItems,
+              social_boost: socialBoostItems,
+            },
+          });
+        } catch (err) {
+          logBotError("http.webapp.services.catalog", err);
+          sendJson(res, 500, { ok: false, message: "تعذر تحميل قائمة الخدمات حالياً." });
+        }
+        return;
+      }
+
+      if (req.method === "POST" && requestUrl.pathname === "/webapp/services/order") {
+        let payload = {};
+        try {
+          payload = await readJsonBody(req);
+        } catch (_) {
+          sendJson(res, 400, { ok: false, message: "بيانات الطلب غير صالحة." });
+          return;
+        }
+        const verifiedUserId = requireWebAppUser(req, res, payload);
+        if (!verifiedUserId) return;
+
+        const kind = String(payload.kind || "").trim();
+        const idemKey = String(payload.idempotencyKey || "").trim().slice(0, 80);
+        if (!kind || !idemKey) {
+          sendJson(res, 400, { ok: false, message: "معلومات الطلب غير مكتملة." });
+          return;
+        }
+
+        const { formatUserBalance } = require("./utils/formatters");
+        const { getStarsPricing, normalizeTelegramUsername } = require("./services/tgStarsFlowService");
+        const { getTgPremiumPricing } = require("./services/proAccountsFlowService");
+        const { executeGameTopupOrder } = require("./services/gameTopupProviderService");
+        const { publishDigitalOrderSuccess, formatBoostOrderDisplayId } = require("./services/channelService");
+        const tgstorexMod = require("./services/tgstorexService");
+
+        await withUserLock(verifiedUserId, async () => {
+          if (appStore.hasIdempotencyKey && appStore.hasIdempotencyKey(idemKey)) {
+            sendJson(res, 409, { ok: false, message: "تم إرسال هذا الطلب مسبقاً." });
+            return;
+          }
+
+          const user = appStore.findUserById(verifiedUserId);
+          if (!user) {
+            sendJson(res, 404, { ok: false, message: "لم يتم العثور على حسابك داخل البوت." });
+            return;
+          }
+
+          if (kind === "stars") {
+            const username = normalizeTelegramUsername(payload.username);
+            const qty = Math.floor(Number(payload.quantity || 0));
+            if (!username || !Number.isFinite(qty) || qty < 50 || qty > 100000) {
+              sendJson(res, 400, { ok: false, message: "يرجى إدخال يوزرنيم صحيح وكمية بين 50 و 100,000 نجمة." });
+              return;
+            }
+            if (!tgstorexMod.isTgstorexConfigured()) {
+              sendJson(res, 503, { ok: false, message: "خدمة النجوم غير متاحة مؤقتاً. لم يتم خصم أي مبلغ." });
+              return;
+            }
+            const pricing = getStarsPricing(appStore);
+            const totalRub = pricing.calcPackRub(qty);
+            if (Number(user.balance || 0) < totalRub) {
+              sendJson(res, 400, { ok: false, message: "رصيدك غير كافٍ لإتمام هذه العملية." });
+              return;
+            }
+            appStore.deductBalance(verifiedUserId, totalRub);
+            if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: "wa_stars" });
+            const orderRes = await tgstorexMod.buyStarsOrder({ username, quantity: qty, idempotencyKey: idemKey });
+            if (!orderRes.ok) {
+              appStore.addBalance(verifiedUserId, totalRub);
+              sendJson(res, 502, { ok: false, message: tgstorexMod.sanitizeTgstorexPublicError(orderRes.message) + " تم استرجاع رصيدك تلقائياً." });
+              return;
+            }
+            const amountUsd = Number((totalRub / pricing.rubPerUsd).toFixed(2));
+            appStore.incrementTransactions(verifiedUserId);
+            const tx = appStore.addTransaction({
+              type: "tg_stars_order",
+              serviceKey: "tg_stars",
+              userId: verifiedUserId,
+              target: `@${username}`,
+              quantity: qty,
+              amount: totalRub,
+              amountUsd,
+              providerOrderId: String(orderRes.orderId || ""),
+              idempotencyKey: idemKey,
+              status: orderRes.status || "completed",
+            });
+            publishDigitalOrderSuccess(bot, {
+              orderId: tx?.id || orderRes.orderId,
+              title: "طلب نجوم تيليجرام ناجح",
+              sectionLabel: "نجوم تيليجرام (Mini App)",
+              serviceName: `إرسال ${qty.toLocaleString("en-US")} نجمة`,
+              quantityLabel: `${qty.toLocaleString("en-US")} ⭐`,
+              amountRub: totalRub,
+              amountUsd,
+              userId: verifiedUserId,
+              target: `@${username}`,
+              statusText: "تم التنفيذ بنجاح وجارٍ التسليم",
+              createdAt: tx?.createdAt || new Date(),
+            }).catch(() => {});
+            const after = appStore.findUserById(verifiedUserId);
+            sendJson(res, 200, {
+              ok: true,
+              orderId: formatBoostOrderDisplayId(tx?.id || orderRes.orderId),
+              balanceDisplay: formatUserBalance(after),
+              message: `✅ تم تنفيذ طلب ${qty} نجمة إلى @${username} بنجاح.`,
+            });
+            return;
+          }
+
+          if (kind === "premium") {
+            const username = normalizeTelegramUsername(payload.username);
+            const months = Number(payload.months || 0);
+            if (!username || ![3, 6, 12].includes(months)) {
+              sendJson(res, 400, { ok: false, message: "يرجى إدخال يوزرنيم ومدة صالحة (3 أو 6 أو 12 شهر)." });
+              return;
+            }
+            if (!tgstorexMod.isTgstorexConfigured()) {
+              sendJson(res, 503, { ok: false, message: "خدمة بريميوم غير متاحة مؤقتاً. لم يتم خصم أي مبلغ." });
+              return;
+            }
+            const pricing = getTgPremiumPricing(appStore);
+            const totalRub = pricing.getPriceRub(months);
+            if (Number(user.balance || 0) < totalRub) {
+              sendJson(res, 400, { ok: false, message: "رصيدك غير كافٍ لإتمام هذه العملية." });
+              return;
+            }
+            appStore.deductBalance(verifiedUserId, totalRub);
+            if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: "wa_premium" });
+            const orderRes = await tgstorexMod.buyPremiumOrder({ username, months, idempotencyKey: idemKey });
+            if (!orderRes.ok) {
+              appStore.addBalance(verifiedUserId, totalRub);
+              sendJson(res, 502, { ok: false, message: tgstorexMod.sanitizeTgstorexPublicError(orderRes.message) + " تم استرجاع رصيدك تلقائياً." });
+              return;
+            }
+            const amountUsd = Number((totalRub / pricing.rubPerUsd).toFixed(2));
+            appStore.incrementTransactions(verifiedUserId);
+            const tx = appStore.addTransaction({
+              type: "tg_premium_order",
+              serviceKey: "pro_accounts",
+              userId: verifiedUserId,
+              target: `@${username}`,
+              months,
+              amount: totalRub,
+              amountUsd,
+              providerOrderId: String(orderRes.orderId || ""),
+              idempotencyKey: idemKey,
+              status: orderRes.status || "completed",
+            });
+            publishDigitalOrderSuccess(bot, {
+              orderId: tx?.id || orderRes.orderId,
+              title: "تفعيل تيليجرام بريميوم ناجح",
+              sectionLabel: "اشتراكات بريميوم (Mini App)",
+              serviceName: `تيليجرام بريميوم ${months} أشهر`,
+              quantityLabel: `${months} أشهر`,
+              amountRub: totalRub,
+              amountUsd,
+              userId: verifiedUserId,
+              target: `@${username}`,
+              statusText: "تم التفعيل بنجاح",
+              createdAt: tx?.createdAt || new Date(),
+            }).catch(() => {});
+            const after = appStore.findUserById(verifiedUserId);
+            sendJson(res, 200, {
+              ok: true,
+              orderId: formatBoostOrderDisplayId(tx?.id || orderRes.orderId),
+              balanceDisplay: formatUserBalance(after),
+              message: `✅ تم تفعيل تيليجرام بريميوم (${months} أشهر) للحساب @${username}.`,
+            });
+            return;
+          }
+
+          if (kind === "game_topup") {
+            const gameKey = String(payload.gameKey || "").trim();
+            const pkgIndex = Math.floor(Number(payload.packageIndex || 0));
+            const playerId = String(payload.playerId || "").trim().slice(0, 64);
+            const catalog = await getGameTopupCatalog();
+            const game = getGameByKey(catalog, gameKey);
+            const pkg = game && Array.isArray(game.packages) ? game.packages[pkgIndex] : null;
+            if (!game || !pkg || !playerId) {
+              sendJson(res, 400, { ok: false, message: "بيانات اللعبة أو الباقة أو المعرف غير صالحة." });
+              return;
+            }
+            const priceUsd = Number(pkg.priceRub || 0);
+            const rubRate = Math.max(1, Number(appStore.getServiceSetting?.("game_topup")?.exchangeRateRubPerUsd || RUB_PER_USD || 85));
+            const totalRub = Number((priceUsd * rubRate).toFixed(2));
+            if (!(totalRub > 0) || Number(user.balance || 0) < totalRub) {
+              sendJson(res, 400, { ok: false, message: "رصيدك غير كافٍ لإتمام عملية الشحن." });
+              return;
+            }
+            appStore.deductBalance(verifiedUserId, totalRub);
+            if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: verifiedUserId, type: "wa_game_topup" });
+            const orderRes = await executeGameTopupOrder({
+              game,
+              playerId,
+              packageItem: pkg,
+              quantity: 1,
+              idempotencyKey: idemKey,
+            });
+            if (!orderRes.success) {
+              appStore.addBalance(verifiedUserId, totalRub);
+              sendJson(res, 502, { ok: false, message: "تعذر تنفيذ الشحن حالياً، تم إعادة المبلغ إلى رصيدك تلقائياً." });
+              return;
+            }
+            appStore.incrementTransactions(verifiedUserId);
+            const tx = appStore.addTransaction({
+              type: "game_topup_order",
+              serviceKey: "game_topup",
+              userId: verifiedUserId,
+              amount: totalRub,
+              amountUsd: priceUsd,
+              gameKey: game.key,
+              playerId,
+              packageLabel: pkg.units_ar || pkg.units_en,
+              providerOrderId: String(orderRes.orderId || ""),
+              idempotencyKey: idemKey,
+              status: "completed",
+            });
+            publishDigitalOrderSuccess(bot, {
+              orderId: tx?.id || orderRes.orderId,
+              title: "طلب شحن ألعاب وتطبيقات ناجح",
+              sectionLabel: "شحن الألعاب والتطبيقات (Mini App)",
+              serviceName: game.name_ar || game.name_en || game.key,
+              quantityLabel: pkg.units_ar || pkg.units_en,
+              amountRub: totalRub,
+              amountUsd: priceUsd,
+              userId: verifiedUserId,
+              target: playerId,
+              statusText: "تم التنفيذ بنجاح",
+              createdAt: tx?.createdAt || new Date(),
+            }).catch(() => {});
+            const after = appStore.findUserById(verifiedUserId);
+            sendJson(res, 200, {
+              ok: true,
+              orderId: formatBoostOrderDisplayId(tx?.id || orderRes.orderId),
+              balanceDisplay: formatUserBalance(after),
+              message: `✅ تم تنفيذ شحن ${game.name_ar || game.name_en} (${pkg.units_ar || pkg.units_en}) بنجاح.`,
+            });
+            return;
+          }
+
+          if (kind === "tg_ready") {
+            const countryId = String(payload.countryId || "").trim();
+            if (!countryId) {
+              sendJson(res, 400, { ok: false, message: "يرجى اختيار دولة صالحة." });
+              return;
+            }
+            const readyList = await getReadyCountries("tg", appStore, { forceRefresh: false });
+            const chosen = Array.isArray(readyList) ? readyList.find((c) => String(c.id) === countryId) : null;
+            if (!chosen) {
+              sendJson(res, 404, { ok: false, message: "الرقم غير متوفر حالياً، يرجى التحديث والمحاولة مجدداً." });
+              return;
+            }
+            if (Number(user.balance || 0) < Number(chosen.priceRub || 0)) {
+              sendJson(res, 400, { ok: false, message: "رصيدك غير كافٍ لشراء هذا الرقم." });
+              return;
+            }
+            const ok = await executeReadyBuy(bot, user.userId, user, countryId, 0, appStore, "tg", appContext);
+            const after = appStore.findUserById(verifiedUserId);
+            sendJson(res, ok ? 200 : 400, {
+              ok: Boolean(ok),
+              balanceDisplay: formatUserBalance(after),
+              message: ok ? "✅ تم حجز الرقم وإرساله إليك داخل البوت!" : "تم إرسال تفاصيل الحالة إلى محادثة البوت.",
+            });
+            return;
+          }
+
+          sendJson(res, 400, { ok: false, message: "نوع الخدمة غير مدعوم في الطلب المباشر." });
+        });
+        return;
+      }
+
       // --- Public API Documentation Telegram Mini App ---
       if (req.method === "GET" && requestUrl.pathname === "/webapp/api-docs") {
         try {

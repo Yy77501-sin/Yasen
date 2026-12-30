@@ -46,6 +46,16 @@ function getApiDocsWebAppUrl(lang = "ar") {
   return `${base.replace(/\/+$/, "")}/webapp/api-docs?lang=${safeLang}&v=${encodeURIComponent(version)}`;
 }
 
+function getDigitalServicesWebAppUrl(lang = "ar") {
+  const version = String(process.env.WEBAPP_VERSION || "2026-12-30-2");
+  const safeLang = lang === "en" ? "en" : "ar";
+  const base = String(
+    (typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "") || PUBLIC_BASE_URL || ""
+  ).trim();
+  if (!base || !/^https:\/\//i.test(base)) return "";
+  return `${base.replace(/\/+$/, "")}/webapp/services?lang=${safeLang}&v=${encodeURIComponent(version)}`;
+}
+
 function getMainMenuKeyboard(lang = "ar", options = {}) {
   const isAr = lang === "ar";
   const L = {
@@ -114,8 +124,22 @@ function getPersistentHomeReplyKeyboard(lang = "ar") {
 
 function getDigitalHubKeyboard(lang = "ar") {
   const isAr = lang === "ar";
+  const miniAppUrl = getDigitalServicesWebAppUrl(lang);
+  const miniAppBtn = miniAppUrl
+    ? {
+        text: isAr ? "🌐 تطبيق الخدمات المصغر" : "🌐 Services Mini App",
+        web_app: { url: miniAppUrl },
+        style: "primary",
+      }
+    : {
+        text: isAr ? "🌐 تطبيق الخدمات المصغر" : "🌐 Services Mini App",
+        callback_data: "digital_hub:webapp_fallback",
+        style: "primary",
+      };
+
   return {
     inline_keyboard: [
+      [miniAppBtn],
       [
         {
           text: isAr ? "🚀 رشق الحسابات والتطبيقات" : "🚀 Social Boost",
@@ -124,18 +148,23 @@ function getDigitalHubKeyboard(lang = "ar") {
         },
       ],
       [
-        { text: isAr ? "🎮 شحن الألعاب والتطبيقات" : "🎮 Game & App Top-up", callback_data: "service:game_topup", style: "primary" },
-        { text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "service:tg_stars", style: "primary" },
+        { text: isAr ? "✈️ أرقام تيليجرام جاهزة" : "✈️ Ready Telegram", callback_data: "tg_ready:hub" },
+        { text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "service:tg_stars" },
       ],
       [
-        { text: isAr ? "💎 حسابات بريميوم (Pro)" : "💎 Premium Accounts (Pro)", callback_data: "service:pro_accounts" },
-        { text: isAr ? "☁️ خدمات سحابية" : "☁️ Cloud Services", callback_data: "service:cloud_services" },
+        { text: isAr ? "💎 اشتراكات بريميوم" : "💎 Premium Plans", callback_data: "pro:tgprem" },
+        { text: isAr ? "💻 اشتراكات برامج" : "💻 Software Plans", callback_data: "service:pro_accounts" },
       ],
       [
+        { text: isAr ? "📱 شحن التطبيقات" : "📱 App Top-up", callback_data: "service:app_topup" },
+        { text: isAr ? "🎮 شحن الألعاب" : "🎮 Game Top-up", callback_data: "service:game_topup" },
+      ],
+      [
+        { text: isAr ? "💳 شراء بطاقات" : "💳 Buy Cards", callback_data: "service:virtual_visa" },
         { text: isAr ? "📧 إيميلات مؤقتة" : "📧 Temp Emails", callback_data: "service:temporary_emails" },
-        { text: isAr ? "💳 بطاقات افتراضية" : "💳 Virtual Cards", callback_data: "service:virtual_visa" },
       ],
       [
+        { text: isAr ? "☁️ خدمات سحابية" : "☁️ Cloud Services", callback_data: "service:cloud_services" },
         { text: t(lang, "common_back"), callback_data: "menu:main" },
       ],
     ],
@@ -421,6 +450,7 @@ function getServicesManagementKeyboard(services, mode = "toggle", lang = "ar") {
 module.exports = {
   getVaultXWebAppUrl,
   getApiDocsWebAppUrl,
+  getDigitalServicesWebAppUrl,
   getMainMenuKeyboard,
   getPersistentHomeReplyKeyboard,
   getDigitalHubKeyboard,

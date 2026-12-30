@@ -4,7 +4,7 @@ const { safeTelegramCall } = require("./telegramSafe");
 const { logBotError } = require("./errorLogger");
 const { getUserLang } = require("../locales");
 const { setUserState, getUserState, clearUserState } = require("./stateStore");
-const { escapeHtml, formatRuble, RUB_PER_USD } = require("../utils/formatters");
+const { escapeHtml, formatRubInCurrency, formatUserBalance, getUserDisplayCurrency, RUB_PER_USD } = require("../utils/formatters");
 const { withUserLock } = require("./userLock");
 const tgstorex = require("./tgstorexService");
 const { publishDigitalOrderSuccess, formatBoostOrderDisplayId } = require("./channelService");
@@ -64,12 +64,13 @@ async function sendTgStarsMenu(bot, chatId, user, options = {}) {
     );
   }
 
+  const displayCurrency = getUserDisplayCurrency(user);
   const rows = [];
   for (let i = 0; i < STAR_PRESETS.length; i += 2) {
     const pair = STAR_PRESETS.slice(i, i + 2);
     rows.push(
       pair.map((qty) => ({
-        text: `⭐ ${qty.toLocaleString("en-US")} — ${formatRuble(pricing.calcPackRub(qty))} ₽`,
+        text: `⭐ ${qty.toLocaleString("en-US")} — ${formatRubInCurrency(pricing.calcPackRub(qty), displayCurrency, pricing.rubPerUsd)}`,
         callback_data: `stars:pack:${qty}`,
       }))
     );
@@ -104,18 +105,19 @@ async function promptForUsername(bot, chatId, user, quantity, messageId, appStor
   const lang = getUserLang(user);
   const pricing = getStarsPricing(appStore);
   const totalRub = pricing.calcPackRub(quantity);
+  const totalDisplay = formatRubInCurrency(totalRub, getUserDisplayCurrency(user), pricing.rubPerUsd);
   setUserState(user.userId, "TG_STARS_WAIT_USERNAME", { quantity, totalRub });
 
   const text = lang === "en"
     ? [
         `⭐ <b>Selected:</b> <code>${quantity.toLocaleString("en-US")}</code> Stars`,
-        `💰 <b>Final Price:</b> <code>${formatRuble(totalRub)} ₽</code>`,
+        `💰 <b>Final Price:</b> <code>${escapeHtml(totalDisplay)}</code>`,
         FRAME,
         "Send the target Telegram <b>@username</b> (or t.me link):",
       ].join("\n")
     : [
         `⭐ <b>الكمية المختارة:</b> <code>${quantity.toLocaleString("en-US")}</code> نجمة`,
-        `💰 <b>السعر النهائي:</b> <code>${formatRuble(totalRub)} ₽</code>`,
+        `💰 <b>السعر النهائي:</b> <code>${escapeHtml(totalDisplay)}</code>`,
         FRAME,
         "أرسل الآن <b>يوزرنيم حساب تيليجرام</b> المستلم (مثال: <code>@username</code> أو رابط <code>t.me/username</code>):",
       ].join("\n");
@@ -213,12 +215,15 @@ async function handleTgStarsCallback(bot, query, appStore) {
         }
 
         const fresh = appStore.findUserById(user.userId);
+        const curCode = getUserDisplayCurrency(fresh || user);
+        const curPricing = getStarsPricing(appStore);
+        const requiredDisplay = formatRubInCurrency(totalRub, curCode, curPricing.rubPerUsd);
         if (!fresh || Number(fresh.balance || 0) < Number(totalRub || 0)) {
           await safeTelegramCall("stars.lowBalance", () =>
             bot.editMessageText(
               lang === "en"
-                ? `❌ Insufficient balance. Required: <b>${formatRuble(totalRub)} ₽</b>`
-                : `❌ رصيدك غير كافٍ. المطلوب: <b>${formatRuble(totalRub)} ₽</b>`,
+                ? `❌ Insufficient balance. Required: <b>${escapeHtml(requiredDisplay)}</b>`
+                : `❌ رصيدك غير كافٍ. المطلوب: <b>${escapeHtml(requiredDisplay)}</b>`,
               {
                 chat_id: chatId,
                 message_id: messageId,
@@ -344,8 +349,8 @@ async function handleTgStarsCallback(bot, query, appStore) {
               `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(dispId)}</code>`,
               `⭐ <b>الكمية:</b> <code>${quantity.toLocaleString("en-US")}</code> نجمة`,
               `👤 <b>المستلم:</b> <code>@${escapeHtml(username)}</code>`,
-              `💰 <b>المبلغ المخصوم:</b> <code>${formatRuble(totalRub)} ₽</code>`,
-              `💳 <b>الرصيد المتبقي:</b> <code>${formatRuble(after?.balance || 0)} ₽</code>`,
+              `💰 <b>المبلغ المخصوم:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, getUserDisplayCurrency(after || user), pricing.rubPerUsd))}</code>`,
+              `💳 <b>الرصيد المتبقي:</b> <code>${escapeHtml(formatUserBalance(after || user))}</code>`,
               FRAME,
               "شكراً لاختيارك TopSIM!",
             ].join("\n"),
@@ -436,7 +441,7 @@ async function handleTgStarsTextInput(bot, msg, appStore) {
           FRAME,
           `⭐ <b>الكمية:</b> <code>${quantity.toLocaleString("en-US")}</code> نجمة`,
           `👤 <b>الحساب المستلم:</b> <code>@${escapeHtml(username)}</code>`,
-          `💰 <b>الإجمالي النهائي:</b> <code>${formatRuble(totalRub)} ₽</code>`,
+          `💰 <b>الإجمالي النهائي:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, getUserDisplayCurrency(user), pricing.rubPerUsd))}</code>`,
           FRAME,
           "تأكد من صحة اليوزرنيم قبل التأكيد.",
         ].join("\n"),

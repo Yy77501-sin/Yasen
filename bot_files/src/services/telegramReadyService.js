@@ -137,6 +137,19 @@ function getReadyServiceConfig(serviceCode = "tg", appStore = null) {
 
 // Per-user selected server (in-memory for maximum speed; defaults to "all")
 const selectedReadyServers = new Map();
+const selectedReadyOrigins = new Map();
+
+function setReadyOrigin(userId, serviceCode = "tg", origin = "menu:main") {
+  const key = `${String(serviceCode === "wa" ? "wa" : "tg")}:${String(userId || 0)}`;
+  const val = origin === "menu:digital_hub" ? "menu:digital_hub" : "menu:main";
+  selectedReadyOrigins.set(key, val);
+  return val;
+}
+
+function getReadyOrigin(userId, serviceCode = "tg") {
+  const key = `${String(serviceCode === "wa" ? "wa" : "tg")}:${String(userId || 0)}`;
+  return selectedReadyOrigins.get(key) || "menu:main";
+}
 
 function setSelectedReadyServer(userId, serviceCode = "tg", providerKey = "all") {
   const key = `${String(serviceCode === "wa" ? "wa" : "tg")}:${String(userId || 0)}`;
@@ -424,7 +437,7 @@ async function getReadyTelegramCountries(appStore = null, options = {}) {
 /**
  * Build the Inline Keyboard for Ready Numbers (Telegram or WhatsApp)
  */
-function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode = "tg", displayCurrency = "USD") {
+function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode = "tg", displayCurrency = "USD", backCallback = "menu:main") {
   const meta = getReadyServiceMeta(serviceCode);
   const keyboard = [];
 
@@ -477,7 +490,7 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
   ]);
 
   keyboard.push([
-    { text: "🔙 القائمة الرئيسية", callback_data: "menu:main" },
+    { text: backCallback === "menu:digital_hub" ? "🔙 رجوع إلى الرشق والخدمات" : "🔙 القائمة الرئيسية", callback_data: backCallback },
   ]);
 
   return { inline_keyboard: keyboard };
@@ -559,7 +572,10 @@ async function sendReadyServersMenu(bot, chatId, user, options = {}, serviceCode
   } else {
     textLines.push(``, `${RLM}⚠️ لا توجد سيرفرات متوفرة حالياً.`);
   }
-  rows.push([{ text: "رجوع .", callback_data: "menu:main" }]);
+  const backCb = options.returnTo === "menu:digital_hub"
+    ? "menu:digital_hub"
+    : getReadyOrigin(user?.userId || chatId, meta.code);
+  rows.push([{ text: backCb === "menu:digital_hub" ? "🔙 رجوع إلى الرشق والخدمات" : "رجوع .", callback_data: backCb }]);
 
   const reply_markup = { inline_keyboard: rows };
   const text = textLines.join("\n");
@@ -621,13 +637,16 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
   if (!catalog.hasLiveData || allCountries.length === 0) {
     const isAdmin = isAdminUser(user?.userId || chatId);
     const adminErrLines = [];
+    const backCb = getReadyOrigin(user?.userId || chatId, meta.code);
     if (isAdmin && catalog.configuredProvidersCount > 0) {
       const candidates = getReadyProviderCandidates(meta.code, options.appStore || null);
       for (const pk of candidates) {
         const provObj = getSmsProvider(pk) || {};
-        const lastErr = stormService.isStormProvider(provObj)
-          ? stormService.getLastStormError(pk)
-          : getLastProviderError(pk);
+        const lastErr = tgstorexService.isTgstorexProvider(provObj)
+          ? tgstorexService.getLastTgstorexError()
+          : stormService.isStormProvider(provObj)
+            ? stormService.getLastStormError(pk)
+            : getLastProviderError(pk);
         if (lastErr) {
           adminErrLines.push(`• <code>${escapeHtml(pk)}</code>: <code>${escapeHtml(lastErr.slice(0, 140))}</code>`);
         }
@@ -638,7 +657,7 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
       `• ⚡ <b>${meta.titleAr}</b> ⚡ •`,
       `━━━━━━━━━━━━━━━━━━━━`,
       catalog.configuredProvidersCount === 0
-        ? `⚠️ <b>لم يتم ربط أي مزود API لقسم ${meta.appShortAr} حالياً.</b>\n\n<i>للحفاظ على دقة الأسعار ومنع أي خسارة، لا يتم عرض أسعار تقديرية أو عشوائية.</i>`
+        ? `⚠️ <b>لم يتم ربط أي مزود API لقسم ${meta.appShortAr} حالياً.</b>\n\n<i>للحفاظ على دقة الأسعار ومنع أي خسارة، لا يتم عرض أسعار تقديرية أو عشوائية.</i>${isAdmin ? "\n\n🔧 <i>للمالك: أضف <code>TGSTOREX_API_KEY</code> في متغيرات البيئة على Render أو أضف المزود من لوحة الإدارة.</i>" : ""}`
         : `🟡 <b>لا تتوفر أرقام حية حالياً أو تعذر جلب الأسعار من المزود.</b>\n\nاضغط «🔄 تحديث» للمحاولة مرة أخرى أو راجع إعدادات المزود من لوحة الإدارة.`,
       ...(adminErrLines.length ? [`\n🔧 <b>سبب الخطأ (ظاهر للمالك فقط):</b>\n${adminErrLines.join("\n")}`] : []),
       `━━━━━━━━━━━━━━━━━━━━`,
@@ -646,7 +665,7 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
     const emptyMarkup = {
       inline_keyboard: [
         [{ text: "🔄 تحديث الأسعار والكميات", callback_data: `${meta.prefix}:refresh:0` }],
-        [{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
+        [{ text: backCb === "menu:digital_hub" ? "🔙 رجوع إلى الرشق والخدمات" : "🔙 القائمة الرئيسية", callback_data: backCb }],
       ],
     };
     if (options.messageId) {
@@ -680,7 +699,7 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
   ].join("\n");
 
   const displayCurrency = getUserDisplayCurrency(user);
-  const reply_markup = buildReadyKeyboard(slice, safePage, totalPages, meta.code, displayCurrency);
+  const reply_markup = buildReadyKeyboard(slice, safePage, totalPages, meta.code, displayCurrency, getReadyOrigin(user?.userId || chatId, meta.code));
 
   if (options.messageId) {
     try {
@@ -827,7 +846,7 @@ async function handleReadyServiceSearch(bot, chatId, user, queryText, serviceCod
     `اختر الدولة للشراء مباشرة:`,
   ].join("\n");
 
-  const reply_markup = buildReadyKeyboard(filtered.slice(0, 20), 0, 1, meta.code, getUserDisplayCurrency(user));
+  const reply_markup = buildReadyKeyboard(filtered.slice(0, 20), 0, 1, meta.code, getUserDisplayCurrency(user), getReadyOrigin(user?.userId || chatId, meta.code));
   return await bot.sendMessage(chatId, text, {
     parse_mode: "HTML",
     reply_markup,
@@ -1780,6 +1799,8 @@ async function handleStormTgLogout(bot, chatId, query, providerKey, activationId
 
 module.exports = {
   READY_SERVICES,
+  setReadyOrigin,
+  getReadyOrigin,
   setSelectedReadyServer,
   getSelectedReadyServer,
   getReadyProvidersMeta,

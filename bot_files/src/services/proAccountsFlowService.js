@@ -4,7 +4,7 @@ const { safeTelegramCall } = require("./telegramSafe");
 const { logBotError } = require("./errorLogger");
 const { getUserLang } = require("../locales");
 const { setUserState, getUserState, clearUserState } = require("./stateStore");
-const { escapeHtml, formatRuble, RUB_PER_USD } = require("../utils/formatters");
+const { escapeHtml, formatRubInCurrency, formatUserBalance, getUserDisplayCurrency, RUB_PER_USD } = require("../utils/formatters");
 const { buildVaultxServiceCard } = require("../utils/serviceHeroCards");
 const { withUserLock } = require("./userLock");
 const tgstorexService = require("./tgstorexService");
@@ -1088,7 +1088,7 @@ async function handleProAccountsCallback(bot, query, appStore) {
         {
           inline_keyboard: [
             ...plans.map((p) => [{
-              text: `💎 ${p.label} — ${formatRuble(pricing.getPriceRub(p.months))} ₽`,
+              text: `💎 ${p.label} — ${formatRubInCurrency(pricing.getPriceRub(p.months), getUserDisplayCurrency(user), pricing.rubPerUsd)}`,
               callback_data: `pro:tgprem:plan:${p.months}`,
             }]),
             [{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "service:pro_accounts" }],
@@ -1105,13 +1105,14 @@ async function handleProAccountsCallback(bot, query, appStore) {
       if (![3, 6, 12].includes(months)) return true;
       const pricing = getTgPremiumPricing(appStore);
       const totalRub = pricing.getPriceRub(months);
+      const totalDisplay = formatRubInCurrency(totalRub, getUserDisplayCurrency(user), pricing.rubPerUsd);
       setUserState(user.userId, "PRO_AWAIT_TGPREM_USER", { months, totalRub });
       await sendOrEditMessage(
         bot,
         chatId,
         lang === "ar"
-          ? `💎 <b>تيليجرام بريميوم — ${months} أشهر</b>\n💰 <b>السعر النهائي:</b> <code>${formatRuble(totalRub)} ₽</code>\n${FRAME}\nأرسل الآن <b>يوزرنيم حساب تيليجرام</b> المستهدف (مثال: <code>@username</code>):`
-          : `💎 <b>Telegram Premium — ${months} Months</b>\n💰 <b>Price:</b> <code>${formatRuble(totalRub)} ₽</code>\n${FRAME}\nSend the target Telegram <b>@username</b>:`,
+          ? `💎 <b>تيليجرام بريميوم — ${months} أشهر</b>\n💰 <b>السعر النهائي:</b> <code>${escapeHtml(totalDisplay)}</code>\n${FRAME}\nأرسل الآن <b>يوزرنيم حساب تيليجرام</b> المستهدف (مثال: <code>@username</code>):`
+          : `💎 <b>Telegram Premium — ${months} Months</b>\n💰 <b>Price:</b> <code>${escapeHtml(totalDisplay)}</code>\n${FRAME}\nSend the target Telegram <b>@username</b>:`,
         {
           inline_keyboard: [[{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "pro:tgprem" }]],
         },
@@ -1132,10 +1133,12 @@ async function handleProAccountsCallback(bot, query, appStore) {
           return;
         }
         const fresh = appStore.findUserById(user.userId);
+        const curPricing = getTgPremiumPricing(appStore);
+        const reqDisplay = formatRubInCurrency(totalRub, getUserDisplayCurrency(fresh || user), curPricing.rubPerUsd);
         if (!fresh || Number(fresh.balance || 0) < Number(totalRub || 0)) {
           clearUserState(user.userId);
           await bot.editMessageText(
-            `❌ رصيدك غير كافٍ. المطلوب: <b>${formatRuble(totalRub)} ₽</b>`,
+            `❌ رصيدك غير كافٍ. المطلوب: <b>${escapeHtml(reqDisplay)}</b>`,
             { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع", callback_data: "menu:digital_hub" }]] } }
           );
           return;
@@ -1196,8 +1199,8 @@ async function handleProAccountsCallback(bot, query, appStore) {
             `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(formatBoostOrderDisplayId(tx?.id || res.orderId))}</code>`,
             `💎 <b>المدة:</b> ${months} أشهر`,
             `👤 <b>الحساب:</b> <code>@${escapeHtml(username)}</code>`,
-            `💰 <b>المبلغ المخصوم:</b> <code>${formatRuble(totalRub)} ₽</code>`,
-            `💳 <b>الرصيد المتبقي:</b> <code>${formatRuble(after?.balance || 0)} ₽</code>`,
+            `💰 <b>المبلغ المخصوم:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, getUserDisplayCurrency(after || user), pricing.rubPerUsd))}</code>`,
+            `💳 <b>الرصيد المتبقي:</b> <code>${escapeHtml(formatUserBalance(after || user))}</code>`,
           ].join("\n"),
           { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }]] } }
         );
@@ -1341,7 +1344,7 @@ async function handleProAccountsTextInput(bot, msg, appStore) {
           FRAME,
           `💎 <b>المدة:</b> ${months} أشهر`,
           `👤 <b>الحساب:</b> <code>@${escapeHtml(cleanUser)}</code>`,
-          `💰 <b>الإجمالي:</b> <code>${formatRuble(totalRub)} ₽</code>`,
+          `💰 <b>الإجمالي:</b> <code>${escapeHtml(formatRubInCurrency(totalRub, getUserDisplayCurrency(user), getTgPremiumPricing(appStore).rubPerUsd))}</code>`,
         ].join("\n"),
         {
           parse_mode: "HTML",

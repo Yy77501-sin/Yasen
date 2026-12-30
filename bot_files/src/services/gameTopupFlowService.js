@@ -1,6 +1,6 @@
 const { sendOrEditMessage } = require("./profileService");
 const { getUserLang } = require("../locales");
-const { formatRuble, escapeHtml } = require("../utils/formatters");
+const { escapeHtml, formatUsdInCurrency, getUserDisplayCurrency, RUB_PER_USD } = require("../utils/formatters");
 const { getUserState, setUserState, clearUserState } = require("./stateStore");
 const { logBotError } = require("./errorLogger");
 const { safeTelegramCall } = require("./telegramSafe");
@@ -19,7 +19,6 @@ const {
   getGameTopupRequestInfoKeyboard,
 } = require("../keyboards/serviceMenusKeyboard");
 
-const USD_TO_RUB = 30;
 const FRAME = "━━━━━━━━━━━━━━━━━━━";
 
 function topupCard(title, lines, footer) {
@@ -41,14 +40,15 @@ function gameName(lang, game) {
   return lang === "en" ? game.name_en : game.name_ar;
 }
 
-function toRub(usdValue) {
-  const usd = Number(usdValue || 0);
+// Note: legacy catalog field `priceRub` stores USD face values (e.g. 60 UC = 1 USD).
+function catalogPriceToUsd(val) {
+  const usd = Number(val || 0);
   if (!Number.isFinite(usd) || usd <= 0) return 0;
-  return Number((usd * USD_TO_RUB).toFixed(2));
+  return Number(usd.toFixed(4));
 }
 
-function priceRubLabel(amount) {
-  return `${Number(amount || 0).toFixed(2)} â‚½`;
+function formatPriceForUser(usdAmount, user) {
+  return formatUsdInCurrency(usdAmount, getUserDisplayCurrency(user));
 }
 
 function buildCategoriesText(lang, user) {
@@ -172,14 +172,14 @@ function buildInfoText(lang, game, packageItemRub) {
   );
 }
 
-function buildCustomAmountPrompt(lang, game) {
-  const unitPriceRub = toRub(game.custom.unitPriceRub);
+function buildCustomAmountPrompt(lang, game, user) {
+  const unitLabel = formatPriceForUser(catalogPriceToUsd(game.custom.unitPriceRub), user);
   if (lang === "ar") {
     return topupCard(
       "♦️ ❨ الـشـحـــن الـمـخـصـــص ❩ ♦️",
       [
         "💡 لقد اخترت إدخال كمية الشحن يدوياً حسب رغبتك.",
-        `💡 سعر الوحدة: <b>${unitPriceRub}$</b> | الحد الأدنى: <b>${game.custom.min}</b>.`,
+        `💡 سعر الوحدة: <b>${escapeHtml(unitLabel)}</b> | الحد الأدنى: <b>${game.custom.min}</b>.`,
         "💡 الرجاء إدخال أرقام صحيحة فقط (مثال: 500).",
       ],
       "⬇️ يرجى كتابة الكمية التي تريد شحنها وإرسالها الآن ⬇️"
@@ -190,7 +190,7 @@ function buildCustomAmountPrompt(lang, game) {
     "♦️ ❨ CUSTOM TOP-UP ❩ ♦️",
     [
       "💡 You selected custom amount input.",
-      `💡 Unit price: <b>${unitPriceRub}$</b> | Minimum: <b>${game.custom.min}</b>.`,
+      `💡 Unit price: <b>${escapeHtml(unitLabel)}</b> | Minimum: <b>${game.custom.min}</b>.`,
       "💡 Please send numbers only (example: 500).",
     ],
     "⬇️ Please type your desired amount and send it now ⬇️"
@@ -203,7 +203,7 @@ function buildConfirmationInvoiceText(lang, details) {
       "♦️ ❨ فـاتـــورة تـأكـيـــد الـشـحـــن ❩ ♦️",
       [
         `🎮 اللعبة: <b>${details.gameName}</b> | 🆔 الآيدي: <code>${escapeHtml(details.playerId)}</code>`,
-        `📦 الباقة: <b>${escapeHtml(details.packageLabel)}</b> | 💰 السعر: <b>${details.totalPrice}$</b>`,
+        `📦 الباقة: <b>${escapeHtml(details.packageLabel)}</b> | 💰 السعر: <b>${escapeHtml(details.totalPriceLabel)}</b>`,
         "💡 سيتم خصم الرصيد وتنفيذ الشحن فور التأكيد.",
       ],
       "⬇️ يرجى مراجعة بياناتك والضغط على تأكيد لإتمام الطلب ⬇️"
@@ -214,7 +214,7 @@ function buildConfirmationInvoiceText(lang, details) {
     "♦️ ❨ TOP-UP CONFIRMATION INVOICE ❩ ♦️",
     [
       `🎮 Game: <b>${details.gameName}</b> | 🆔 ID: <code>${escapeHtml(details.playerId)}</code>`,
-      `📦 Package: <b>${escapeHtml(details.packageLabel)}</b> | 💰 Price: <b>${details.totalPrice}$</b>`,
+      `📦 Package: <b>${escapeHtml(details.packageLabel)}</b> | 💰 Price: <b>${escapeHtml(details.totalPriceLabel)}</b>`,
       "💡 Balance will be deducted and order starts after confirmation.",
     ],
     "⬇️ Please review and press Confirm to place your order ⬇️"
@@ -226,11 +226,11 @@ function buildExecutionInvoiceText(lang, details) {
   return [
     tr(lang, "🧾 فاتورة تنفيذ العملية", "🧾 Execution Invoice"),
     "",
-    `➖ ${tr(lang, "رقم الطلب", "Order ID")} : <code>${details.orderId}</code>`,
+    `➖ ${tr(lang, "رقم الطلب", "Order ID")} : <code>${escapeHtml(details.orderId)}</code>`,
     `➖ ${tr(lang, "اللعبة", "Game")} : ${details.gameName}`,
     `➖ ${tr(lang, "الآيدي", "ID")} : <code>${escapeHtml(details.playerId)}</code>`,
     `➖ ${tr(lang, "الباقة", "Package")} : ${escapeHtml(details.packageLabel)}`,
-    `➖ ${tr(lang, "السعر", "Price")} : <b>${priceRubLabel(details.totalPrice)}</b>`,
+    `➖ ${tr(lang, "السعر", "Price")} : <b>${escapeHtml(details.totalPriceLabel)}</b>`,
     "",
     `➖ ${tr(lang, "حالة التنفيذ", "Execution")} : <b>${done}</b>`,
     `➖ ${tr(lang, "حالة المزود", "Provider")} : <b>${details.providerStatus}</b>`,
@@ -241,6 +241,7 @@ async function sendTopupConfirmationInvoice(bot, chatId, user, payload, options 
   const lang = getUserLang(user);
   setUserState(user.userId, "GAME_TOPUP_READY_CONFIRM", payload);
 
+  const amountUsd = Number(payload.totalPriceUsd || (Number(payload.totalPrice || 0) / RUB_PER_USD));
   return sendOrEditMessage(
     bot,
     chatId,
@@ -248,7 +249,7 @@ async function sendTopupConfirmationInvoice(bot, chatId, user, payload, options 
       gameName: `${payload.gameEmoji || "🎮"} ${payload.gameName}`,
       playerId: payload.playerId,
       packageLabel: payload.packageLabel,
-      totalPrice: Number(payload.totalPrice || 0).toFixed(2),
+      totalPriceLabel: formatPriceForUser(amountUsd, user),
     }),
     {
       inline_keyboard: [
@@ -304,7 +305,14 @@ async function sendGameTopupPackagesMenu(bot, chatId, user, gameKey, categoryKey
 
   const uiGame = {
     ...game,
-    packages: game.packages.map((pkg) => ({ ...pkg, priceRub: toRub(pkg.priceRub) })),
+    packages: game.packages.map((pkg) => {
+      const usd = catalogPriceToUsd(pkg.priceRub);
+      return {
+        ...pkg,
+        priceUsd: usd,
+        priceLabel: formatPriceForUser(usd, user),
+      };
+    }),
   };
 
   return sendOrEditMessage(
@@ -337,9 +345,8 @@ async function startGameTopupIdInput(bot, chatId, user, selection, options = {})
     packageIndex: selection.isCustom ? null : Number(selection.packageIndex),
   });
 
-  const packageItemRub = rawPackage
-    ? { ...rawPackage, priceRub: toRub(rawPackage.priceRub) }
-    : null;
+  const packageItemUsd = rawPackage ? catalogPriceToUsd(rawPackage.priceRub) : null;
+  const packageItemRub = rawPackage ? { ...rawPackage, priceUsd: packageItemUsd } : null;
 
   const category = getCategoryByKey(catalog, selection.categoryKey || game.categoryKey);
   const rowsData = packageItemRub
@@ -348,14 +355,14 @@ async function startGameTopupIdInput(bot, chatId, user, selection, options = {})
       categoryLabel: lang === "ar" ? (category?.name_ar || "-") : (category?.name_en || "-"),
       gameLabel: `${game.emoji} ${gameName(lang, game)}`,
       packageLabel: lang === "ar" ? packageItemRub.units_ar : packageItemRub.units_en,
-      packagePrice: priceRubLabel(packageItemRub.priceRub),
+      packagePrice: formatPriceForUser(packageItemUsd, user),
     })
     : buildRequestInfoRows(lang, {
       isCustom: true,
       categoryLabel: lang === "ar" ? (category?.name_ar || "-") : (category?.name_en || "-"),
       gameLabel: `${game.emoji} ${gameName(lang, game)}`,
       unitLabel: lang === "ar" ? game.custom.unitLabelAr : game.custom.unitLabelEn,
-      unitPrice: priceRubLabel(toRub(game.custom.unitPriceRub)),
+      unitPrice: formatPriceForUser(catalogPriceToUsd(game.custom.unitPriceRub), user),
     });
 
   return sendOrEditMessage(
@@ -499,7 +506,7 @@ async function processTopupOrder(bot, msg, appStore, payload) {
         gameName: `${game.emoji} ${gameName(lang, game)}`,
         playerId: payload.playerId,
         packageLabel: payload.packageLabel,
-        totalPrice,
+        totalPriceLabel: formatPriceForUser(Number(payload.totalPriceUsd || (totalPrice / rubRate)), user),
         providerStatus,
       }),
       {
@@ -552,7 +559,7 @@ async function handleGameTopupTextInput(bot, msg, appStore) {
           playerId: text,
         });
         await safeTelegramCall("gameTopup.customAmountPrompt", () =>
-          bot.sendMessage(msg.chat.id, buildCustomAmountPrompt(lang, game), { parse_mode: "HTML" })
+          bot.sendMessage(msg.chat.id, buildCustomAmountPrompt(lang, game, user), { parse_mode: "HTML" })
         );
         return true;
       }
@@ -563,6 +570,8 @@ async function handleGameTopupTextInput(bot, msg, appStore) {
         return true;
       }
 
+      const priceUsd = catalogPriceToUsd(packageItem.priceRub);
+      const rubRate = Math.max(1, Number(appStore.getServiceSetting?.("game_topup")?.exchangeRateRubPerUsd || RUB_PER_USD || 85));
       await sendTopupConfirmationInvoice(bot, msg.chat.id, user, {
         gameKey: game.key,
         gameName: gameName(lang, game),
@@ -571,7 +580,8 @@ async function handleGameTopupTextInput(bot, msg, appStore) {
         packageItem,
         quantity: 1,
         packageLabel: lang === "ar" ? packageItem.units_ar : packageItem.units_en,
-        totalPrice: toRub(packageItem.priceRub),
+        totalPriceUsd: priceUsd,
+        totalPrice: Number((priceUsd * rubRate).toFixed(2)),
         idempotencyKey: `gt_${user.userId}_${Date.now()}`,
       });
       return true;
@@ -599,7 +609,9 @@ async function handleGameTopupTextInput(bot, msg, appStore) {
       return true;
     }
 
-    const totalPrice = Number((quantity * toRub(game.custom.unitPriceRub)).toFixed(2));
+    const totalPriceUsd = Number((quantity * catalogPriceToUsd(game.custom.unitPriceRub)).toFixed(2));
+    const rubRate = Math.max(1, Number(appStore.getServiceSetting?.("game_topup")?.exchangeRateRubPerUsd || RUB_PER_USD || 85));
+    const totalPrice = Number((totalPriceUsd * rubRate).toFixed(2));
     const unitLabel = lang === "ar" ? game.custom.unitLabelAr : game.custom.unitLabelEn;
     await sendTopupConfirmationInvoice(bot, msg.chat.id, user, {
       gameKey: game.key,
@@ -608,7 +620,9 @@ async function handleGameTopupTextInput(bot, msg, appStore) {
       playerId: state.playerId,
       quantity,
       packageLabel: `${quantity} ${unitLabel}`,
+      totalPriceUsd,
       totalPrice,
+      idempotencyKey: `gt_${user.userId}_${Date.now()}`,
     });
     return true;
   } catch (error) {

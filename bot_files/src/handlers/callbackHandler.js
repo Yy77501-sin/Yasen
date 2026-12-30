@@ -127,6 +127,7 @@ const {
   CATEGORY_ORDER,
 } = require("../services/smmCacheService");
 const {
+  setReadyOrigin,
   setSelectedReadyServer,
   resolvePublicServerKey,
   sendReadyServersMenu,
@@ -2699,6 +2700,19 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         await sendApiKeyMenu(bot, chatId, user, { messageId, appStore });
         return true;
 
+      case "digital_hub:webapp_fallback": {
+        const lang = getUserLang(user);
+        await safeTelegramCall("digital_hub.webapp_fallback", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: lang === "ar"
+              ? "تطبيق الخدمات المصغر يحتاج رابط HTTPS (PUBLIC_BASE_URL) في إعدادات Render."
+              : "Services Mini App requires an HTTPS PUBLIC_BASE_URL in Render settings.",
+            show_alert: true,
+          })
+        );
+        return true;
+      }
+
       case "menu:open_webapp": {
         const lang = getUserLang(user);
         await safeTelegramCall("menu.openWebApp.fallback", () =>
@@ -3459,8 +3473,18 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         // Ready Telegram Numbers Flow (shows Server Selection FIRST)
+        if (query.data === "tg_ready:hub") {
+          clearUserState(user.userId);
+          setReadyOrigin(user.userId, "tg", "menu:digital_hub");
+          await sendReadyServersMenu(bot, chatId, user, { messageId, appStore, returnTo: "menu:digital_hub" }, "tg");
+          return true;
+        }
+
         if (query.data === "service:telegram_ready" || query.data === "service:social_accounts" || query.data === "tg_ready:servers") {
           clearUserState(user.userId);
+          if (query.data !== "tg_ready:servers") {
+            setReadyOrigin(user.userId, "tg", "menu:main");
+          }
           await sendReadyServersMenu(bot, chatId, user, { messageId, appStore }, "tg");
           return true;
         }
@@ -3640,6 +3664,12 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
         if (query.data === "service:virtual_visa") {
           await sendVirtualVisaMenu(bot, chatId, user, { messageId });
+          return true;
+        }
+
+        if (query.data === "service:app_topup") {
+          clearUserState(user.userId);
+          await sendGameTopupGamesMenu(bot, chatId, user, "social_live", { messageId });
           return true;
         }
 

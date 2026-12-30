@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TopSIM — مركز الخدمات الرقمية</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #080d18;
+      --surface: #0f172a;
+      --surface-2: #162036;
+      --surface-3: #1d2b47;
+      --line: rgba(148, 163, 184, 0.16);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --accent-soft: rgba(34, 197, 94, 0.14);
+      --blue: #3b82f6;
+      --blue-soft: rgba(59, 130, 246, 0.14);
+      --amber: #f59e0b;
+      --danger: #ef4444;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Arabic", sans-serif;
+      background:
+        radial-gradient(circle at top right, rgba(34, 197, 94, 0.10), transparent 44%),
+        radial-gradient(circle at top left, rgba(59, 130, 246, 0.12), transparent 42%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 14px 12px 92px;
+      line-height: 1.5;
+    }
+    .container { max-width: 760px; margin: 0 auto; }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: linear-gradient(135deg, rgba(15, 23, 42, 0.96), rgba(22, 32, 54, 0.92));
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 14px 15px;
+      margin-bottom: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .logo {
+      width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0;
+      background: linear-gradient(135deg, #22c55e, #0ea5e9);
+      display: grid; place-items: center; font-weight: 900; font-size: 16px; color: #06101b;
+    }
+    .brand h1 { font-size: 16px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .brand p { font-size: 11px; color: var(--muted); }
+    .wallet-box {
+      text-align: left;
+      background: var(--surface-2);
+      border: 1px solid rgba(34, 197, 94, 0.30);
+      border-radius: 12px;
+      padding: 7px 11px;
+      flex-shrink: 0;
+      direction: ltr;
+    }
+    .wallet-label { font-size: 10px; color: var(--muted); display: block; text-align: right; }
+    .wallet-val { font-size: 14px; font-weight: 800; color: #86efac; }
+    .search-wrap {
+      position: relative;
+      margin-bottom: 11px;
+    }
+    .search-input {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      padding: 11px 14px 11px 38px;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+    .search-input:focus { border-color: var(--blue); }
+    .search-icon {
+      position: absolute;
+      left: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted);
+      font-size: 14px;
+      pointer-events: none;
+    }
+    .tabs {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      padding: 2px 0 8px;
+      margin-bottom: 10px;
+      scrollbar-width: none;
+    }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tab {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: #cbd5e1;
+      border-radius: 12px;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+    .tab.active {
+      background: linear-gradient(135deg, rgba(34, 197, 94, 0.20), rgba(59, 130, 246, 0.20));
+      border-color: rgba(34, 197, 94, 0.55);
+      color: #ffffff;
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 4px 2px 10px;
+      gap: 8px;
+    }
+    .section-title { font-size: 14px; font-weight: 800; }
+    .section-meta { font-size: 11px; color: var(--muted); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 420px) {
+      .grid.single-col-sm { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 9px;
+      transition: border-color 0.15s ease, transform 0.12s ease;
+      cursor: pointer;
+    }
+    .card:active { transform: scale(0.98); }
+    .card:hover { border-color: rgba(59, 130, 246, 0.48); }
+    .card-top { display: flex; align-items: flex-start; gap: 9px; }
+    .card-icon {
+      width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      display: grid; place-items: center; font-size: 18px;
+    }
+    .card-title { font-size: 13px; font-weight: 800; color: var(--text); }
+    .card-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed rgba(148, 163, 184, 0.14);
+    }
+    .price {
+      font-size: 13px;
+      font-weight: 800;
+      color: #86efac;
+      direction: ltr;
+    }
+    .tag {
+      font-size: 10px;
+      font-weight: 700;
+      color: #93c5fd;
+      background: var(--blue-soft);
+      border: 1px solid rgba(59, 130, 246, 0.28);
+      border-radius: 8px;
+      padding: 2px 7px;
+      white-space: nowrap;
+    }
+    .tag.green {
+      color: #86efac;
+      background: var(--accent-soft);
+      border-color: rgba(34, 197, 94, 0.30);
+    }
+    .empty-state {
+      grid-column: 1 / -1;
+      text-align: center;
+      background: var(--surface);
+      border: 1px dashed var(--line);
+      border-radius: 16px;
+      padding: 28px 18px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .empty-state strong { display: block; color: var(--text); font-size: 14px; margin-bottom: 5px; }
+    .banner-btn {
+      margin-top: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .note-bar {
+      margin-top: 14px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 7, 18, 0.72);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      z-index: 50;
+      padding: 10px;
+    }
+    .backdrop.open { display: flex; }
+    .sheet {
+      width: 100%;
+      max-width: 560px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      padding: 18px 16px 20px;
+      max-height: 86vh;
+      overflow-y: auto;
+    }
+    .sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .sheet-title { font-size: 15px; font-weight: 800; }
+    .close-btn {
+      width: 32px; height: 32px; border-radius: 10px;
+      background: var(--surface-2); border: 1px solid var(--line);
+      color: var(--text); font-size: 16px; cursor: pointer;
+    }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; color: #cbd5e1; margin-bottom: 5px; font-weight: 700; }
+    .field input, .field select {
+      width: 100%;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      padding: 11px 12px;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    .field input:focus, .field select:focus { border-color: var(--accent); }
+    .summary-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 11px 13px;
+      margin: 12px 0;
+      font-size: 13px;
+    }
+    .summary-row strong { color: #86efac; font-size: 15px; direction: ltr; }
+    .primary-btn {
+      width: 100%;
+      border: none;
+      border-radius: 13px;
+      padding: 13px;
+      font-size: 14px;
+      font-weight: 800;
+      color: #052010;
+      background: linear-gradient(135deg, #22c55e, #4ade80);
+      cursor: pointer;
+    }
+    .primary-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .status-msg {
+      margin-top: 10px;
+      border-radius: 11px;
+      padding: 10px 12px;
+      font-size: 12px;
+      display: none;
+    }
+    .status-msg.ok { display: block; background: var(--accent-soft); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .status-msg.err { display: block; background: rgba(239, 68, 68, 0.14); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .loading-bar { text-align: center; padding: 36px 12px; color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">TS</div>
+        <div>
+          <h1>مركز الخدمات الرقمية</h1>
+          <p id="currencyHint">الأسعار بالدولار ($) افتراضياً</p>
+        </div>
+      </div>
+      <div class="wallet-box">
+        <span class="wallet-label">الرصيد</span>
+        <span class="wallet-val" id="walletBalance">$0.00</span>
+      </div>
+    </header>
+
+    <div class="search-wrap">
+      <span class="search-icon">🔍</span>
+      <input id="searchInput" class="search-input" type="search" placeholder="ابحث عن خدمة، لعبة، باقة أو دولة..." autocomplete="off" />
+    </div>
+
+    <nav class="tabs" id="tabsBar" aria-label="أقسام الخدمات"></nav>
+
+    <div class="section-head">
+      <div class="section-title" id="sectionTitle">الخدمات</div>
+      <div class="section-meta" id="sectionMeta"></div>
+    </div>
+
+    <main id="itemsGrid" class="grid">
+      <div class="loading-bar" style="grid-column: 1 / -1;">جاري تحميل الخدمات والأسعار الحية...</div>
+    </main>
+
+    <div class="note-bar">
+      الأسعار معروضة بعملة حسابك (الدولار الأمريكي USD افتراضياً)، وتتغير فقط عند تعديل العملة من إعدادات الحساب داخل البوت.
+    </div>
+  </div>
+
+  <div class="backdrop" id="orderBackdrop" role="dialog" aria-modal="true">
+    <div class="sheet">
+      <div class="sheet-head">
+        <div class="sheet-title" id="sheetTitle">تأكيد الطلب</div>
+        <button class="close-btn" id="sheetClose" type="button" aria-label="إغلاق">×</button>
+      </div>
+      <div id="sheetBody"></div>
+      <div class="summary-row">
+        <span>الإجمالي المستحق</span>
+        <strong id="sheetTotal">$0.00</strong>
+      </div>
+      <button class="primary-btn" id="sheetSubmit" type="button">✅ تأكيد ودفع الآن</button>
+      <div class="status-msg" id="sheetStatus"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+      if (tg) {
+        try { tg.ready(); tg.expand(); } catch (_) {}
+      }
+
+      const TABS = [
+        { key: "tg_ready", icon: "✈️", label: "أرقام تيليجرام" },
+        { key: "stars", icon: "⭐", label: "نجوم تيليجرام" },
+        { key: "premium", icon: "💎", label: "بريميوم" },
+        { key: "apps", icon: "📱", label: "شحن التطبيقات" },
+        { key: "games", icon: "🎮", label: "شحن الألعاب" },
+        { key: "cards", icon: "💳", label: "شراء بطاقات" },
+        { key: "software", icon: "💻", label: "اشتراكات برامج" },
+        { key: "social_boost", icon: "🚀", label: "الرشق" }
+      ];
+
+      const state = {
+        activeTab: "tg_ready",
+        search: "",
+        currency: { code: "USD", symbol: "$", prefix: true, decimals: 2, perUsd: 1 },
+        balanceDisplay: "$0.00",
+        catalog: {
+          tg_ready: [],
+          stars: [],
+          premium: [],
+          apps: [],
+          games: [],
+          cards: [],
+          software: [],
+          social_boost: []
+        },
+        tgReadyStatus: "",
+        activeOrder: null
+      };
+
+      const elTabs = document.getElementById("tabsBar");
+      const elGrid = document.getElementById("itemsGrid");
+      const elSearch = document.getElementById("searchInput");
+      const elTitle = document.getElementById("sectionTitle");
+      const elMeta = document.getElementById("sectionMeta");
+      const elWallet = document.getElementById("walletBalance");
+      const elCurrencyHint = document.getElementById("currencyHint");
+      const elBackdrop = document.getElementById("orderBackdrop");
+      const elSheetTitle = document.getElementById("sheetTitle");
+      const elSheetBody = document.getElementById("sheetBody");
+      const elSheetTotal = document.getElementById("sheetTotal");
+      const elSheetSubmit = document.getElementById("sheetSubmit");
+      const elSheetStatus = document.getElementById("sheetStatus");
+
+      function fmtPrice(usdVal) {
+        const cur = state.currency || { code: "USD", symbol: "$", prefix: true, decimals: 2, perUsd: 1 };
+        const n = Number(usdVal || 0) * Number(cur.perUsd || 1);
+        const safe = Number.isFinite(n) ? n : 0;
+        const formatted = cur.decimals === 0 ? String(Math.round(safe)) : safe.toFixed(cur.decimals);
+        return cur.prefix ? cur.symbol + formatted : formatted + " " + cur.symbol;
+      }
+
+      function makeEl(tag, className, text) {
+        const el = document.createElement(tag);
+        if (className) el.className = className;
+        if (text !== undefined && text !== null) el.textContent = String(text);
+        return el;
+      }
+
+      function closeSheet() {
+        elBackdrop.classList.remove("open");
+        elSheetStatus.className = "status-msg";
+        elSheetStatus.textContent = "";
+        state.activeOrder = null;
+      }
+
+      function showStatus(msg, ok) {
+        elSheetStatus.className = "status-msg " + (ok ? "ok" : "err");
+        elSheetStatus.textContent = msg;
+      }
+
+      function makeIdemKey(prefix) {
+        const rnd = Math.random().toString(36).slice(2, 10);
+        return "wa_" + prefix + "_" + Date.now() + "_" + rnd;
+      }
+
+      function openOrderSheet(item) {
+        state.activeOrder = item;
+        elSheetTitle.textContent = item.sheetTitle || item.title;
+        elSheetBody.textContent = "";
+        elSheetStatus.className = "status-msg";
+        elSheetStatus.textContent = "";
+        elSheetSubmit.disabled = false;
+
+        if (item.kind === "stars") {
+          const fUser = makeEl("div", "field");
+          fUser.appendChild(makeEl("label", "", "يوزرنيم حساب تيليجرام المستلم"));
+          const inpUser = makeEl("input");
+          inpUser.type = "text";
+          inpUser.id = "ordTarget";
+          inpUser.placeholder = "@username";
+          inpUser.dir = "ltr";
+          fUser.appendChild(inpUser);
+          elSheetBody.appendChild(fUser);
+
+          const fQty = makeEl("div", "field");
+          fQty.appendChild(makeEl("label", "", "عدد النجوم"));
+          const inpQty = makeEl("input");
+          inpQty.type = "number";
+          inpQty.id = "ordQty";
+          inpQty.min = "50";
+          inpQty.max = "100000";
+          inpQty.value = String(item.quantity || 100);
+          inpQty.addEventListener("input", () => {
+            const q = Math.max(50, Math.floor(Number(inpQty.value || 0)));
+            elSheetTotal.textContent = fmtPrice(q * Number(item.unitUsd || 0.018));
+          });
+          fQty.appendChild(inpQty);
+          elSheetBody.appendChild(fQty);
+
+          elSheetTotal.textContent = fmtPrice(item.priceUsd);
+          elSheetSubmit.textContent = "✅ تأكيد ودفع النجوم";
+        } else if (item.kind === "premium") {
+          const fUser = makeEl("div", "field");
+          fUser.appendChild(makeEl("label", "", "يوزرنيم حساب تيليجرام المستهدف"));
+          const inpUser = makeEl("input");
+          inpUser.type = "text";
+          inpUser.id = "ordTarget";
+          inpUser.placeholder = "@username";
+          inpUser.dir = "ltr";
+          fUser.appendChild(inpUser);
+          elSheetBody.appendChild(fUser);
+
+          const info = makeEl("div", "field");
+          info.appendChild(makeEl("label", "", "مدة الاشتراك"));
+          const val = makeEl("input");
+          val.type = "text";
+          val.readOnly = true;
+          val.value = item.months + " أشهر";
+          info.appendChild(val);
+          elSheetBody.appendChild(info);
+
+          elSheetTotal.textContent = fmtPrice(item.priceUsd);
+          elSheetSubmit.textContent = "✅ تفعيل الاشتراك الآن";
+        } else if (item.kind === "game_topup") {
+          const fPkg = makeEl("div", "field");
+          fPkg.appendChild(makeEl("label", "", "اختر الباقة"));
+          const sel = makeEl("select");
+          sel.id = "ordPkgIdx";
+          (item.packages || []).forEach((p, idx) => {
+            const opt = makeEl("option", "", p.label + " — " + fmtPrice(p.priceUsd));
+            opt.value = String(idx);
+            sel.appendChild(opt);
+          });
+          sel.addEventListener("change", () => {
+            const chosen = (item.packages || [])[Number(sel.value || 0)];
+            elSheetTotal.textContent = fmtPrice(chosen ? chosen.priceUsd : 0);
+          });
+          fPkg.appendChild(sel);
+          elSheetBody.appendChild(fPkg);
+
+          const fId = makeEl("div", "field");
+          fId.appendChild(makeEl("label", "", "معرف اللاعب / الحساب (ID)"));
+          const inpId = makeEl("input");
+          inpId.type = "text";
+          inpId.id = "ordTarget";
+          inpId.placeholder = "أدخل ID هنا";
+          inpId.dir = "ltr";
+          fId.appendChild(inpId);
+          elSheetBody.appendChild(fId);
+
+          const firstPkg = (item.packages || [])[0];
+          elSheetTotal.textContent = fmtPrice(firstPkg ? firstPkg.priceUsd : item.priceUsd);
+          elSheetSubmit.textContent = "✅ تأكيد الشحن الآن";
+        } else if (item.kind === "tg_ready") {
+          const info = makeEl("div", "field");
+          info.appendChild(makeEl("label", "", "الدولة المختارة"));
+          const inp = makeEl("input");
+          inp.type = "text";
+          inp.readOnly = true;
+          inp.value = (item.flag || "🌍") + " " + item.title;
+          info.appendChild(inp);
+          elSheetBody.appendChild(info);
+
+          const stock = makeEl("div", "field");
+          stock.appendChild(makeEl("label", "", "المتوفر حالياً"));
+          const inpS = makeEl("input");
+          inpS.type = "text";
+          inpS.readOnly = true;
+          inpS.value = String(item.available || 0) + " رقم";
+          stock.appendChild(inpS);
+          elSheetBody.appendChild(stock);
+
+          elSheetTotal.textContent = fmtPrice(item.priceUsd);
+          elSheetSubmit.textContent = "✅ شراء الرقم الآن";
+        } else {
+          const p = makeEl("p", "", item.description || "هذا القسم متاح عبر أزرار البوت المباشرة للوصول الكامل إلى جميع الخيارات.");
+          p.style.fontSize = "13px";
+          p.style.color = "#cbd5e1";
+          elSheetBody.appendChild(p);
+          elSheetTotal.textContent = item.priceUsd > 0 ? fmtPrice(item.priceUsd) : "حسب الباقة";
+          elSheetSubmit.textContent = "↩️ العودة إلى البوت لإتمام الطلب";
+        }
+
+        elBackdrop.classList.add("open");
+      }
+
+      async function submitActiveOrder() {
+        const item = state.activeOrder;
+        if (!item) return;
+
+        if (item.kind === "bot_redirect") {
+          if (tg && typeof tg.close === "function") tg.close();
+          else closeSheet();
+          return;
+        }
+
+        const initData = tg && tg.initData ? tg.initData : "";
+        if (!initData) {
+          showStatus("يرجى فتح التطبيق من داخل بوت تيليجرام لإتمام الطلب.", false);
+          return;
+        }
+
+        const payload = {
+          initData,
+          kind: item.kind,
+          idempotencyKey: makeIdemKey(item.kind)
+        };
+
+        if (item.kind === "stars") {
+          const target = String(document.getElementById("ordTarget")?.value || "").trim();
+          const qty = Math.floor(Number(document.getElementById("ordQty")?.value || 0));
+          if (!target || qty < 50) {
+            showStatus("يرجى إدخال يوزرنيم صحيح وكمية لا تقل عن 50 نجمة.", false);
+            return;
+          }
+          payload.username = target;
+          payload.quantity = qty;
+        } else if (item.kind === "premium") {
+          const target = String(document.getElementById("ordTarget")?.value || "").trim();
+          if (!target) {
+            showStatus("يرجى إدخال يوزرنيم حساب تيليجرام المستهدف.", false);
+            return;
+          }
+          payload.username = target;
+          payload.months = Number(item.months || 3);
+        } else if (item.kind === "game_topup") {
+          const target = String(document.getElementById("ordTarget")?.value || "").trim();
+          const pkgIndex = Number(document.getElementById("ordPkgIdx")?.value || 0);
+          if (!target) {
+            showStatus("يرجى إدخال معرف اللاعب أو الحساب (ID).", false);
+            return;
+          }
+          payload.gameKey = item.gameKey;
+          payload.packageIndex = pkgIndex;
+          payload.playerId = target;
+        } else if (item.kind === "tg_ready") {
+          payload.countryId = String(item.countryId || "");
+        }
+
+        elSheetSubmit.disabled = true;
+        showStatus("جاري تنفيذ الطلب وتأمين العملية...", true);
+
+        try {
+          const res = await fetch("/webapp/services/order", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Telegram-Init-Data": initData
+            },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            showStatus(data.message || "تعذر إتمام الطلب، لم يتم خصم أي مبلغ.", false);
+            elSheetSubmit.disabled = false;
+            return;
+          }
+          if (data.balanceDisplay) {
+            state.balanceDisplay = data.balanceDisplay;
+            elWallet.textContent = data.balanceDisplay;
+          }
+          showStatus(data.message || "✅ تم تنفيذ طلبك بنجاح!", true);
+          setTimeout(() => {
+            closeSheet();
+            loadCatalog();
+          }, 1600);
+        } catch (_) {
+          showStatus("تعذر الاتصال بالخادم حالياً، حاول مرة أخرى.", false);
+          elSheetSubmit.disabled = false;
+        }
+      }
+
+      function renderTabs() {
+        elTabs.textContent = "";
+        TABS.forEach((tab) => {
+          const btn = makeEl("button", "tab" + (state.activeTab === tab.key ? " active" : ""));
+          btn.type = "button";
+          btn.appendChild(makeEl("span", "", tab.icon));
+          btn.appendChild(makeEl("span", "", tab.label));
+          btn.addEventListener("click", () => {
+            state.activeTab = tab.key;
+            renderTabs();
+            renderGrid();
+          });
+          elTabs.appendChild(btn);
+        });
+      }
+
+      function renderGrid() {
+        const tabDef = TABS.find((t) => t.key === state.activeTab) || TABS[0];
+        elTitle.textContent = tabDef.icon + " " + tabDef.label;
+
+        const q = state.search.trim().toLowerCase();
+        const rawList = state.catalog[state.activeTab] || [];
+        const items = q
+          ? rawList.filter((it) => {
+              const hay = ((it.title || "") + " " + (it.subtitle || "") + " " + (it.titleEn || "")).toLowerCase();
+              return hay.includes(q);
+            })
+          : rawList;
+
+        elMeta.textContent = items.length > 0 ? items.length + " خيار" : "";
+        elGrid.textContent = "";
+
+        if (!items.length) {
+          const empty = makeEl("div", "empty-state");
+          if (state.activeTab === "tg_ready") {
+            empty.appendChild(makeEl("strong", "", "لا توجد أرقام تيليجرام جاهزة معروضة حالياً"));
+            empty.appendChild(makeEl("div", "", state.tgReadyStatus || "بمجرد تفعيل المزود وتوفر المخزون ستظهر الأرقام والأسعار هنا تلقائياً."));
+          } else {
+            empty.appendChild(makeEl("strong", "", "لا توجد نتائج مطابقة"));
+            empty.appendChild(makeEl("div", "", "جرّب كلمة بحث أخرى أو اختر قسماً آخر."));
+          }
+          const btn = makeEl("button", "banner-btn", "↩️ العودة إلى البوت");
+          btn.type = "button";
+          btn.addEventListener("click", () => { if (tg && tg.close) tg.close(); });
+          empty.appendChild(btn);
+          elGrid.appendChild(empty);
+          return;
+        }
+
+        items.forEach((item) => {
+          const card = makeEl("article", "card");
+          const top = makeEl("div", "card-top");
+          const icon = makeEl("div", "card-icon", item.flag || item.emoji || tabDef.icon);
+          const textBox = makeEl("div");
+          textBox.appendChild(makeEl("div", "card-title", item.title));
+          if (item.subtitle) textBox.appendChild(makeEl("div", "card-sub", item.subtitle));
+          top.appendChild(icon);
+          top.appendChild(textBox);
+
+          const foot = makeEl("div", "card-foot");
+          const price = makeEl("span", "price", item.priceLabel || (item.priceUsd > 0 ? fmtPrice(item.priceUsd) : "حسب الباقة"));
+          const tag = makeEl("span", "tag" + (item.badgeTone === "green" ? " green" : ""), item.badge || "طلب فوري");
+          foot.appendChild(price);
+          foot.appendChild(tag);
+
+          card.appendChild(top);
+          card.appendChild(foot);
+          card.addEventListener("click", () => openOrderSheet(item));
+          elGrid.appendChild(card);
+        });
+      }
+
+      async function loadCatalog() {
+        const initData = tg && tg.initData ? tg.initData : "";
+        try {
+          const res = await fetch("/webapp/services/catalog", {
+            headers: initData ? { "X-Telegram-Init-Data": initData } : {}
+          });
+          const data = await res.json();
+          if (data && data.ok) {
+            if (data.currency) state.currency = data.currency;
+            if (data.balanceDisplay) {
+              state.balanceDisplay = data.balanceDisplay;
+              elWallet.textContent = data.balanceDisplay;
+            }
+            elCurrencyHint.textContent = "العملة النشطة: " + (state.currency.code || "USD") + " (" + (state.currency.symbol || "$") + ")";
+            if (data.catalog) state.catalog = data.catalog;
+            state.tgReadyStatus = data.tgReadyStatus || "";
+          }
+        } catch (_) {
+          state.tgReadyStatus = "تعذر تحديث القائمة حالياً.";
+        }
+        renderTabs();
+        renderGrid();
+      }
+
+      elSearch.addEventListener("input", (e) => {
+        state.search = String(e.target.value || "");
+        renderGrid();
+      });
+      document.getElementById("sheetClose").addEventListener("click", closeSheet);
+      elBackdrop.addEventListener("click", (e) => { if (e.target === elBackdrop) closeSheet(); });
+      elSheetSubmit.addEventListener("click", submitActiveOrder);
+
+      renderTabs();
+      loadCatalog();
+    })();
+  </script>
+</body>
+</html>

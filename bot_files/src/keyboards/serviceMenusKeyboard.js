@@ -348,7 +348,7 @@ function getGameTopupPackagesKeyboard(game, categoryKey, pageIndex, lang = "ar")
     const callback = `gt:p:${game.key}:${index}:${categoryKey}`;
     rows.push([
       { text: lang === "ar" ? item.units_ar : item.units_en, callback_data: callback },
-      { text: `${Number(item.priceRub).toFixed(2)} ₽`, callback_data: callback },
+      { text: item.priceLabel || `$${Number(item.priceUsd ?? item.priceRub ?? 0).toFixed(2)}`, callback_data: callback },
     ]);
   });
 
