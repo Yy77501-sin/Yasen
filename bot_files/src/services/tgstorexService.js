@@ -22,6 +22,7 @@ let lastDiagnostic = {
   countriesCount: 0,
   servicesCount: 0,
   lastError: "",
+  attempts: [],
   checkedAt: null,
 };
 let workingProbeCache = {
@@ -277,6 +278,7 @@ async function probeGetEndpoint(candidatePaths, { params = null, provObj = null,
   }
 
   let lastRes = { ok: false, code: "NOT_FOUND", message: "لم يتم العثور على مسار صالح." };
+  let priorityErr = null;
   const attempts = [];
   for (const base of bases) {
     for (const p of uniquePaths) {
@@ -288,7 +290,7 @@ async function probeGetEndpoint(candidatePaths, { params = null, provObj = null,
           authModeOverride: mode,
           timeout,
         });
-        attempts.push({ path: p, authMode: mode, status: res.status || 0, code: res.code || "OK" });
+        attempts.push({ path: `${base}${p}`, authMode: mode, status: res.status || 0, code: res.code || "OK" });
         if (res.ok) {
           workingProbeCache = {
             ...workingProbeCache,
@@ -297,19 +299,38 @@ async function probeGetEndpoint(candidatePaths, { params = null, provObj = null,
             ...(cacheKey ? { [cacheKey]: p } : {}),
             ts: Date.now(),
           };
+          updateDiagnostic({ attempts: attempts.slice(-12) });
           return { ...res, attempts };
         }
         lastRes = res;
+        // Preserve actionable non-404 responses (401/403/405/422) so a trailing 404 never hides them
+        if (!priorityErr && res.code !== "NOT_FOUND") {
+          priorityErr = { ...res, failedUrl: `${base}${p}` };
+        }
         // If 404 or HTML, no point trying other auth modes on the same missing path
         if (res.code === "NOT_FOUND") break;
         // If timeout/network error, abort remaining probes quickly
         if (res.code === "TIMEOUT" || res.code === "NETWORK_ERROR") {
+          updateDiagnostic({ attempts: attempts.slice(-12) });
           return { ...res, attempts };
         }
       }
     }
   }
-  return { ...lastRes, attempts };
+  const finalErr = priorityErr || lastRes;
+  const summary = attempts
+    .slice(0, 6)
+    .map((a) => `${a.path.replace(/^https?:\/\/[^/]+/, "")} -> ${a.status || a.code}`)
+    .join(" | ");
+  const friendlyMsg = priorityErr
+    ? `${priorityErr.message} (HTTP ${priorityErr.status || priorityErr.code})`
+    : `لم تتطابق مسارات المزود التلقائية (404). اضبط TGSTOREX_SERVICES_PATH / TGSTOREX_COUNTRIES_PATH حسب مستندات API.`;
+  lastSafeError = friendlyMsg;
+  updateDiagnostic({
+    attempts: attempts.slice(-12),
+    lastError: `${friendlyMsg}${summary ? ` [${summary}]` : ""}`.slice(0, 320),
+  });
+  return { ...finalErr, message: friendlyMsg, attempts };
 }
 
 function detectServiceCategory(item = {}) {
@@ -407,7 +428,7 @@ async function fetchServicesCatalog({ forceRefresh = false, category = null, pro
   }
 
   const res = await probeGetEndpoint(
-    [cfg.paths.services, "/services", "/products", "/catalog", "/accounts"],
+    [cfg.paths.services, "/services", "/products", "/catalog"],
     { provObj, timeout: 14000, cacheKey: "servicesPath" }
   );
   if (res.ok) {

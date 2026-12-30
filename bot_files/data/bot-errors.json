@@ -1,0 +1,24 @@
+[
+  {
+    "scope": "tgstorex.http",
+    "message": "HTTP 401 (UNAUTHORIZED)",
+    "stack": "Error: HTTP 401 (UNAUTHORIZED)\n    at tgstorexRequest (/app/applet/bot_files/src/services/tgstorexService.js:239:34)\n    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)\n    at async probeGetEndpoint (/app/applet/bot_files/src/services/tgstorexService.js:286:21)\n    at async Object.fetchServicesCatalog (/app/applet/bot_files/src/services/tgstorexService.js:430:15)",
+    "meta": {
+      "method": "GET",
+      "path": "/services",
+      "authMode": "bearer"
+    },
+    "createdAt": "2026-12-30T17:14:26.506Z"
+  },
+  {
+    "scope": "tgstorex.http",
+    "message": "HTTP 404 (NOT_FOUND)",
+    "stack": "Error: HTTP 404 (NOT_FOUND)\n    at tgstorexRequest (/app/applet/bot_files/src/services/tgstorexService.js:239:34)\n    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)\n    at async probeGetEndpoint (/app/applet/bot_files/src/services/tgstorexService.js:286:21)\n    at async Object.fetchServicesCatalog (/app/applet/bot_files/src/services/tgstorexService.js:430:15)",
+    "meta": {
+      "method": "GET",
+      "path": "/products",
+      "authMode": "bearer"
+    },
+    "createdAt": "2026-12-30T17:14:26.509Z"
+  }
+]
