@@ -270,7 +270,7 @@ function mainKeyboard(lang) {
     const category = DIGITAL_CATALOG[key];
     return [{ text: categoryLabel(lang, category), callback_data: `ds:cat:${key}` }];
   });
-  rows.push([{ text: txt(lang, "↩️ Back to Main Menu", "🔙 عودة للقائمة الرئيسية"), callback_data: "menu:main" }]);
+  rows.push([{ text: txt(lang, "🔙 Back", "🔙 رجوع"), callback_data: "menu:digital_hub" }]);
   return { inline_keyboard: rows };
 }
 
@@ -508,7 +508,7 @@ async function handleDigitalServicesTextInput(bot, msg, appStore) {
         bot.sendMessage(msg.chat.id, confirmationCard(lang), {
           parse_mode: "HTML",
           reply_markup: {
-            inline_keyboard: [[{ text: "🔙 العودة للقائمة الرئيسية", callback_data: "menu:main" }]],
+            inline_keyboard: [[{ text: "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }]],
           },
         })
       );

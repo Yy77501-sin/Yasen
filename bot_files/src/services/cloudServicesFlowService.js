@@ -305,7 +305,7 @@ async function sendCloudServicesHome(bot, chatId, user, options = {}) {
       [{ text: t.domains, callback_data: "cloud:domain:start" }],
       [{ text: t.hosting, callback_data: "cloud:hosting:type" }],
       [{ text: t.vpn, callback_data: "cloud:vpn:type" }],
-      [{ text: t.backMain, callback_data: "menu:main" }],
+      [{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:digital_hub" }],
     ]),
     options.messageId,
     "cloud.home"
@@ -726,7 +726,7 @@ async function handleCloudServicesCallback(bot, query, appStore) {
         bot,
         chatId,
         t.success,
-        keyboard([[{ text: t.backMain, callback_data: "menu:main" }]]),
+        keyboard([[{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:digital_hub" }]]),
         messageId,
         "cloud.confirm.success"
       );
@@ -739,7 +739,7 @@ async function handleCloudServicesCallback(bot, query, appStore) {
         bot,
         chatId,
         t.cancelled,
-        keyboard([[{ text: t.backMain, callback_data: "menu:main" }]]),
+        keyboard([[{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:digital_hub" }]]),
         messageId,
         "cloud.cancel"
       );

@@ -79,6 +79,7 @@ const {
   sendCustomServicePrompt,
 } = require("../services/serviceMenusService");
 const { sendProAccountsHome, handleProAccountsCallback } = require("../services/proAccountsFlowService");
+const { handleTgStarsCallback } = require("../services/tgStarsFlowService");
 const { sendCloudServicesHome, handleCloudServicesCallback } = require("../services/cloudServicesFlowService");
 const { handleDigitalServicesCallback } = require("../services/digitalServicesFlowService");
 const {
@@ -2587,6 +2588,13 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
       }
     }
 
+    if (data === "service:tg_stars" || data.startsWith("stars:")) {
+      const starsHandled = await handleTgStarsCallback(bot, query, appStore);
+      if (starsHandled) {
+        return true;
+      }
+    }
+
     if (data.startsWith("pro:") || data.startsWith("service_menu:pro_accounts:")) {
       const proHandled = await handleProAccountsCallback(bot, query, appStore);
       if (proHandled) {
@@ -3321,7 +3329,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
                   chat_id: chatId,
                   message_id: messageId,
                   parse_mode: "HTML",
-                  reply_markup: { inline_keyboard: [[{ text: "🔙 القائمة الرئيسية", callback_data: "menu:main" }]] },
+                  reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }]] },
                 }
               )
             );

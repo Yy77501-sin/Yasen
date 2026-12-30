@@ -383,40 +383,80 @@ async function processTopupOrder(bot, msg, appStore, payload) {
   if (!Number.isFinite(totalPrice) || totalPrice <= 0) {
     clearUserState(msg.from.id);
     await safeTelegramCall("gameTopup.invalidPrice", () =>
-      bot.sendMessage(msg.chat.id, tr(lang, "â‌Œ ط³ط¹ط± ط§ظ„ط·ظ„ط¨ ط؛ظٹط± طµط§ظ„ط­.", "â‌Œ Invalid order price."))
+      bot.sendMessage(msg.chat.id, tr(lang, "❌ سعر الطلب غير صالح.", "❌ Invalid order price."))
     );
     return true;
   }
 
-  if (user.balance < totalPrice) {
-    await safeTelegramCall("gameTopup.insufficientBalance", () =>
-      bot.sendMessage(msg.chat.id, tr(lang, "â‌Œ ط±طµظٹط¯ظƒ ط؛ظٹط± ظƒط§ظپظچ ظ„ط¥طھظ…ط§ظ… ط§ظ„ط·ظ„ط¨.", "â‌Œ Insufficient balance."))
+  const idemKey = String(payload.idempotencyKey || `gt_${user.userId}_${Date.now()}`);
+  if (appStore.hasIdempotencyKey && appStore.hasIdempotencyKey(idemKey)) {
+    clearUserState(user.userId);
+    await safeTelegramCall("gameTopup.dup", () =>
+      bot.sendMessage(msg.chat.id, tr(lang, "⚠️ تم إرسال هذا الطلب مسبقاً.", "⚠️ This order was already submitted."))
     );
     return true;
   }
+
+  const freshUser = appStore.findUserById(user.userId) || user;
+  if (Number(freshUser.balance || 0) < totalPrice) {
+    await safeTelegramCall("gameTopup.insufficientBalance", () =>
+      bot.sendMessage(msg.chat.id, tr(lang, "❌ رصيدك غير كافٍ لإتمام الطلب.", "❌ Insufficient balance."))
+    );
+    return true;
+  }
+
+  appStore.deductBalance(user.userId, totalPrice);
+  if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: user.userId, type: "game_topup" });
 
   const orderResult = await executeGameTopupOrder({
     game,
     playerId: payload.playerId,
     packageItem: payload.packageItem || null,
     quantity: payload.quantity || null,
+    idempotencyKey: idemKey,
   });
 
   if (!orderResult.success) {
+    // Auto-refund full amount immediately on provider failure
+    appStore.addBalance(user.userId, totalPrice);
+    clearUserState(user.userId);
     await safeTelegramCall("gameTopup.orderFailed", () =>
-      bot.sendMessage(msg.chat.id, tr(lang, "â‌Œ طھط¹ط°ط± طھظ†ظپظٹط° ط§ظ„ط·ظ„ط¨ ظ…ظ† ط§ظ„ظ…ط²ظˆط¯ ط­ط§ظ„ظٹط§ظ‹.", "â‌Œ Provider could not process order now."))
+      bot.sendMessage(
+        msg.chat.id,
+        tr(
+          lang,
+          `❌ تعذر تنفيذ الطلب حالياً.\n${orderResult.error ? escapeHtml(orderResult.error) + "\n" : ""}♻️ تم إعادة كامل المبلغ إلى رصيدك تلقائياً.`,
+          "❌ Order could not be processed right now. Your full balance was refunded automatically."
+        ),
+        {
+          parse_mode: "HTML",
+          reply_markup: {
+            inline_keyboard: [[{ text: tr(lang, "🔙 رجوع", "🔙 Back"), callback_data: "menu:digital_hub" }]],
+          },
+        }
+      )
     );
     return true;
   }
 
-  appStore.deductBalance(user.userId, totalPrice);
+  const cfg = appStore.getServiceSetting ? appStore.getServiceSetting("game_topup") : null;
+  const rubRate = Math.max(1, Number(cfg?.exchangeRateRubPerUsd || process.env.RUB_PER_USD || 85));
+  const marginPct = Math.max(0, Number(cfg?.profitMarginPercent ?? 25));
+  const supplierCostUsd = Number(orderResult.costUsd || 0);
+  const profitRub = supplierCostUsd > 0
+    ? Math.max(0, Number((totalPrice - supplierCostUsd * rubRate).toFixed(2)))
+    : Math.max(0, Number((totalPrice - totalPrice / (1 + marginPct / 100)).toFixed(2)));
+
   appStore.incrementTransactions(user.userId);
-  appStore.addProfit(totalPrice);
-  appStore.addTransaction({
+  appStore.addProfit(profitRub);
+  const tx = appStore.addTransaction({
     type: "game_topup_order",
     serviceKey: "game_topup",
     userId: user.userId,
     amount: totalPrice,
+    amountUsd: Number((totalPrice / rubRate).toFixed(2)),
+    profitRub,
+    supplierCostUsd,
     gameKey: game.key,
     gameNameAr: game.name_ar,
     gameNameEn: game.name_en,
@@ -426,13 +466,30 @@ async function processTopupOrder(bot, msg, appStore, payload) {
     providerOrderId: orderResult.orderId,
     provider: orderResult.provider,
     providerStatus: orderResult.status,
+    idempotencyKey: idemKey,
+    status: "completed",
   });
 
   clearUserState(user.userId);
 
-  const providerStatus = orderResult.provider === "remote"
-    ? tr(lang, "طھظ… ط§ظ„ط¥ط±ط³ط§ظ„ ط¥ظ„ظ‰ ط§ظ„ظ…ط²ظˆط¯", "Submitted to provider")
-    : tr(lang, "طھظ… ط§ظ„ط­ط¬ط² ظ…ط­ظ„ظٹط§ظ‹ (ط¨ط¯ظˆظ† ظ…ط²ظˆط¯)", "Saved locally (provider disabled)");
+  try {
+    const { publishDigitalOrderSuccess } = require("./channelService");
+    publishDigitalOrderSuccess(bot, {
+      orderId: tx?.id || orderResult.orderId,
+      title: "طلب شحن ألعاب وتطبيقات ناجح",
+      sectionLabel: "شحن الألعاب والتطبيقات",
+      serviceName: game.name_ar || game.name_en || game.key,
+      quantityLabel: payload.packageLabel || String(payload.quantity || 1),
+      amountRub: totalPrice,
+      amountUsd: Number((totalPrice / rubRate).toFixed(2)),
+      userId: user.userId,
+      target: String(payload.playerId || ""),
+      statusText: "تم التنفيذ بنجاح",
+      createdAt: tx?.createdAt || new Date(),
+    }).catch(() => {});
+  } catch (_) {}
+
+  const providerStatus = tr(lang, "تم التنفيذ وجارٍ الشحن", "Submitted for fulfillment");
 
   await safeTelegramCall("gameTopup.orderSuccess", () =>
     bot.sendMessage(
@@ -449,7 +506,8 @@ async function processTopupOrder(bot, msg, appStore, payload) {
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [{ text: tr(lang, "ط±ط¬ظˆط¹", "Back"), callback_data: "service:game_topup" }],
+            [{ text: tr(lang, "🔙 رجوع إلى شحن الألعاب", "🔙 Back to Games"), callback_data: "service:game_topup" }],
+            [{ text: tr(lang, "🔙 رجوع إلى الرشق والخدمات", "🔙 Back to Digital Hub"), callback_data: "menu:digital_hub" }],
           ],
         },
       }
@@ -471,10 +529,10 @@ async function handleGameTopupTextInput(bot, msg, appStore) {
     const text = String(msg.text || "").trim();
     if (!text) return true;
 
-    if (["cancel", "ط¥ظ„ط؛ط§ط،", "ط§ظ„ط؛ط§ط،"].includes(text.toLowerCase())) {
+    if (["cancel", "إلغاء", "الغاء"].includes(text.toLowerCase())) {
       clearUserState(user.userId);
       await safeTelegramCall("gameTopup.cancel", () =>
-        bot.sendMessage(msg.chat.id, tr(lang, "طھظ… ط¥ظ„ط؛ط§ط، ط§ظ„ط¹ظ…ظ„ظٹط©.", "Operation cancelled."))
+        bot.sendMessage(msg.chat.id, tr(lang, "تم إلغاء العملية.", "Operation cancelled."))
       );
       return true;
     }
@@ -514,13 +572,14 @@ async function handleGameTopupTextInput(bot, msg, appStore) {
         quantity: 1,
         packageLabel: lang === "ar" ? packageItem.units_ar : packageItem.units_en,
         totalPrice: toRub(packageItem.priceRub),
+        idempotencyKey: `gt_${user.userId}_${Date.now()}`,
       });
       return true;
     }
 
     if (!/^\d+$/.test(text)) {
       await safeTelegramCall("gameTopup.invalidAmountFormat", () =>
-        bot.sendMessage(msg.chat.id, tr(lang, "â‌Œ ط§ظ„ط±ط¬ط§ط، ط¥ط±ط³ط§ظ„ ط§ظ„ظƒظ…ظٹط© ط£ط±ظ‚ط§ظ… ظپظ‚ط·.", "â‌Œ Please send quantity as numbers only."))
+        bot.sendMessage(msg.chat.id, tr(lang, "❌ الرجاء إرسال الكمية أرقام فقط.", "❌ Please send quantity as numbers only."))
       );
       return true;
     }
@@ -532,8 +591,8 @@ async function handleGameTopupTextInput(bot, msg, appStore) {
           msg.chat.id,
           tr(
             lang,
-            `â‌Œ ط§ظ„ظƒظ…ظٹط© ط®ط§ط±ط¬ ط§ظ„ظ†ط·ط§ظ‚ ط§ظ„ظ…ط³ظ…ظˆط­ (${game.custom.min} - ${game.custom.max}).`,
-            `â‌Œ Quantity out of allowed range (${game.custom.min} - ${game.custom.max}).`
+            `❌ الكمية خارج النطاق المسموح (${game.custom.min} - ${game.custom.max}).`,
+            `❌ Quantity out of allowed range (${game.custom.min} - ${game.custom.max}).`
           )
         )
       );

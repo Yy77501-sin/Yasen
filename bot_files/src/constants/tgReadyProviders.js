@@ -15,6 +15,21 @@ function buildDefaultTgReadyProviders() {
       enabled: Boolean(stormUrl && stormKey),
     };
   }
+  const tgstorexKey = String(process.env.TGSTOREX_API_KEY || "").trim();
+  const tgstorexUrl = String(process.env.TGSTOREX_API_V1_URL || "https://tgstorex.com/api/v1").trim();
+  const tgstorexCurr = String(process.env.TGSTOREX_CURRENCY || "USD").trim().toUpperCase();
+  if (tgstorexKey) {
+    out.tg_tgstorex = {
+      key: "tg_tgstorex",
+      type: "tgstorex",
+      name: String(process.env.TGSTOREX_NAME || "Server 2").trim(),
+      baseUrl: tgstorexUrl,
+      apiUrl: String(process.env.TGSTOREX_API_URL || "https://tgstorex.com/api").trim(),
+      apiKey: tgstorexKey,
+      currency: tgstorexCurr,
+      enabled: true,
+    };
+  }
   return out;
 }
 

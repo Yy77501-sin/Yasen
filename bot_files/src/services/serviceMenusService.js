@@ -1284,7 +1284,7 @@ async function sendSocialAccountsPlatformsMenu(bot, chatId, user, categoryKey, o
 async function sendServiceSelectionPlaceholder(bot, chatId, user, title, options = {}) {
   const lang = getUserLang(user);
   const text = [`<b>=== ${title} ===</b>`, "", t(lang, "common_placeholder_saved")].join("\n");
-  const replyMarkup = { inline_keyboard: [[{ text: t(lang, "common_back"), callback_data: options.backCallback || "menu:main" }]] };
+  const replyMarkup = { inline_keyboard: [[{ text: t(lang, "common_back"), callback_data: options.backCallback || "menu:digital_hub" }]] };
 
   if (options.messageId) {
     return safeTelegramCall("sendServiceSelectionPlaceholder.edit", () => bot.editMessageText(text, { chat_id: chatId, message_id: options.messageId, parse_mode: "HTML", reply_markup: replyMarkup }));

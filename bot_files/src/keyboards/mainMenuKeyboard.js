@@ -64,11 +64,11 @@ function getMainMenuKeyboard(lang = "ar", options = {}) {
 
   const rows = [
     [
-      buildMenuButton(L.digital_hub, "btn_smm", { callback_data: "menu:digital_hub", style: "success" }),
-    ],
-    [
       buildMenuButton(L.whatsapp_ready, "btn_whatsapp", { callback_data: "service:whatsapp_ready", style: "success" }),
       buildMenuButton(L.telegram_ready, "btn_telegram", { callback_data: "service:telegram_ready", style: "success" }),
+    ],
+    [
+      buildMenuButton(L.digital_hub, "btn_smm", { callback_data: "menu:digital_hub", style: "success" }),
     ],
     [
       buildMenuButton(L.recharge, "btn_topup", { callback_data: "service:balance_topup", style: "primary" }),
@@ -76,7 +76,7 @@ function getMainMenuKeyboard(lang = "ar", options = {}) {
     ],
     [
       buildMenuButton(L.support, "btn_support", { url: SUPPORT_URL }),
-      buildMenuButton(L.api_key, "btn_api_key", { callback_data: "menu:api_key", style: "primary" }),
+      buildMenuButton(L.api_key, "btn_api_key", { callback_data: "menu:api_key" }),
     ],
     [
       buildMenuButton(L.more, "btn_more", { callback_data: "menu:more" }),
@@ -125,7 +125,7 @@ function getDigitalHubKeyboard(lang = "ar") {
       ],
       [
         { text: isAr ? "🎮 شحن الألعاب والتطبيقات" : "🎮 Game & App Top-up", callback_data: "service:game_topup", style: "primary" },
-        { text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "topup:auto:stars", style: "primary" },
+        { text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "service:tg_stars", style: "primary" },
       ],
       [
         { text: isAr ? "💎 حسابات بريميوم (Pro)" : "💎 Premium Accounts (Pro)", callback_data: "service:pro_accounts" },

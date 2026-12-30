@@ -41,6 +41,12 @@ function getRuntimePublicBaseUrl() {
 const PUBLIC_BASE_URL = resolveInitialPublicBaseUrl();
 const TELEGRAM_WEBAPP_URL = String(process.env.TELEGRAM_WEBAPP_URL || "").trim();
 const API_DOCS_URL = String(process.env.API_DOCS_URL || "").trim();
+const TGSTOREX_API_URL = String(process.env.TGSTOREX_API_URL || "https://tgstorex.com/api").trim().replace(/\/+$/, "");
+const TGSTOREX_API_V1_URL = String(process.env.TGSTOREX_API_V1_URL || "https://tgstorex.com/api/v1").trim().replace(/\/+$/, "");
+const TGSTOREX_API_KEY = String(process.env.TGSTOREX_API_KEY || "").trim();
+const TGSTOREX_CURRENCY = String(process.env.TGSTOREX_CURRENCY || "USD").trim().toUpperCase();
+const TGSTOREX_AUTH_MODE = String(process.env.TGSTOREX_AUTH_MODE || "bearer").trim().toLowerCase();
+const TGSTOREX_PROFIT_MARGIN_PERCENT = Math.max(0, Number(process.env.TGSTOREX_PROFIT_MARGIN_PERCENT || 25));
 const SMS_WEBHOOK_TOKEN = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
 const JEEB_ACCOUNT_ID = String(process.env.JEEB_ACCOUNT_ID || "").trim();
 const JEEB_ACCOUNT_NAME = String(process.env.JEEB_ACCOUNT_NAME || "").trim();
@@ -138,6 +144,12 @@ module.exports = {
   getRuntimePublicBaseUrl,
   TELEGRAM_WEBAPP_URL,
   API_DOCS_URL,
+  TGSTOREX_API_URL,
+  TGSTOREX_API_V1_URL,
+  TGSTOREX_API_KEY,
+  TGSTOREX_CURRENCY,
+  TGSTOREX_AUTH_MODE,
+  TGSTOREX_PROFIT_MARGIN_PERCENT,
   SMS_WEBHOOK_TOKEN,
   JEEB_ACCOUNT_ID,
   JEEB_ACCOUNT_NAME,

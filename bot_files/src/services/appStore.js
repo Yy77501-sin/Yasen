@@ -176,6 +176,26 @@ class AppStore {
       };
     }
 
+    // Unified provider: tgstorex.com (Telegram Ready Numbers, Stars, Premium, Game Top-up)
+    if (kind === "tg") {
+      const tgstorexKey = String(process.env.TGSTOREX_API_KEY || "").trim();
+      const tgstorexUrl = String(process.env.TGSTOREX_API_V1_URL || "https://tgstorex.com/api/v1").trim();
+      const tgstorexApiUrl = String(process.env.TGSTOREX_API_URL || "https://tgstorex.com/api").trim();
+      const tgstorexCurr = String(process.env.TGSTOREX_CURRENCY || "USD").trim().toUpperCase();
+      if (tgstorexKey) {
+        out.tg_tgstorex = {
+          key: "tg_tgstorex",
+          type: "tgstorex",
+          name: String(process.env.TGSTOREX_NAME || "TG Ready Server 2").trim(),
+          baseUrl: tgstorexUrl,
+          apiUrl: tgstorexApiUrl,
+          apiKey: tgstorexKey,
+          currency: tgstorexCurr,
+          enabled: true,
+        };
+      }
+    }
+
     // Optional explicit per-service Render providers (1, 2, 3) — only added if URL or KEY is explicitly supplied
     for (const idx of [1, 2, 3]) {
       const name = String(process.env[`${prefix}_PROVIDER_${idx}_NAME`] || "").trim();
@@ -1750,6 +1770,25 @@ class AppStore {
   }
 
   // --- Isolated Per-Service Settings ---
+  hasIdempotencyKey(key) {
+    const k = String(key || "").trim();
+    if (!k) return false;
+    if (!this._idempotencyKeys) this._idempotencyKeys = new Map();
+    if (this._idempotencyKeys.has(k)) return true;
+    return Array.isArray(this.transactions) && this.transactions.some((tx) => String(tx?.idempotencyKey || "") === k);
+  }
+
+  recordIdempotencyKey(key, meta = {}) {
+    const k = String(key || "").trim();
+    if (!k) return;
+    if (!this._idempotencyKeys) this._idempotencyKeys = new Map();
+    this._idempotencyKeys.set(k, { ...meta, createdAt: Date.now() });
+    if (this._idempotencyKeys.size > 5000) {
+      const firstKey = this._idempotencyKeys.keys().next().value;
+      this._idempotencyKeys.delete(firstKey);
+    }
+  }
+
   getServiceSetting(serviceKey) {
     const defaults = this.getDefaultConfig().serviceSettings;
     const all = this.config.serviceSettings || {};

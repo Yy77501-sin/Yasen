@@ -107,7 +107,7 @@ function getSocialBoostServersKeyboard(servers, lang = "ar") {
   });
 
   rows.push([
-    { text: lang === "ar" ? "🔙 القائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" },
+    { text: lang === "ar" ? "🔙 رجوع إلى الرشق والخدمات" : "🔙 Back to Digital Hub", callback_data: "menu:digital_hub" },
   ]);
 
   return { inline_keyboard: rows };
@@ -269,7 +269,7 @@ function getCloudServicesKeyboard(items, lang = "ar") {
   return {
     inline_keyboard: [
       ...chunkButtons(items, (item, index) => ({ text: item, callback_data: `service_menu:cloud_services:item:${index}` })),
-      [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
+      [{ text: t(lang, "common_back"), callback_data: "menu:digital_hub" }],
     ],
   };
 }
@@ -278,7 +278,7 @@ function getTemporaryEmailsKeyboard(items, lang = "ar") {
   return {
     inline_keyboard: [
       ...chunkButtons(items, (item, index) => ({ text: item, callback_data: `service_menu:temporary_emails:item:${index}` })),
-      [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
+      [{ text: t(lang, "common_back"), callback_data: "menu:digital_hub" }],
     ],
   };
 }
@@ -299,7 +299,7 @@ function getVirtualVisaKeyboard(items, lang = "ar") {
   return {
     inline_keyboard: [
       ...chunkButtons(items, (item, index) => ({ text: item, callback_data: `service_menu:virtual_visa:item:${index}` })),
-      [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
+      [{ text: t(lang, "common_back"), callback_data: "menu:digital_hub" }],
     ],
   };
 }
@@ -310,7 +310,7 @@ function getGameTopupKeyboard(items, pageIndex, totalPages, lang = "ar") {
   if (pageIndex < totalPages - 1) navigationRow.push({ text: t(lang, "common_next"), callback_data: `service_menu:game_topup:page:${pageIndex + 1}` });
   if (pageIndex > 0) navigationRow.push({ text: t(lang, "common_previous"), callback_data: `service_menu:game_topup:page:${pageIndex - 1}` });
   if (navigationRow.length) rows.push(navigationRow);
-  rows.push([{ text: t(lang, "common_back"), callback_data: "menu:main" }]);
+  rows.push([{ text: t(lang, "common_back"), callback_data: "menu:digital_hub" }]);
   return { inline_keyboard: rows };
 }
 
@@ -322,7 +322,7 @@ function getGameTopupCategoriesKeyboard(categories, lang = "ar") {
     },
   ]));
 
-  rows.push([{ text: lang === "ar" ? "رجوع" : "Back", callback_data: "menu:main" }]);
+  rows.push([{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:digital_hub" }]);
   return { inline_keyboard: rows };
 }
 

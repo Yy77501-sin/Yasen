@@ -4,8 +4,11 @@ const { safeTelegramCall } = require("./telegramSafe");
 const { logBotError } = require("./errorLogger");
 const { getUserLang } = require("../locales");
 const { setUserState, getUserState, clearUserState } = require("./stateStore");
-const { escapeHtml } = require("../utils/formatters");
+const { escapeHtml, formatRuble, RUB_PER_USD } = require("../utils/formatters");
 const { buildVaultxServiceCard } = require("../utils/serviceHeroCards");
+const { withUserLock } = require("./userLock");
+const tgstorexService = require("./tgstorexService");
+const { publishDigitalOrderSuccess, formatBoostOrderDisplayId } = require("./channelService");
 
 const FRAME = "━━━━━━━━━━━━━━━━━━━";
 
@@ -557,12 +560,33 @@ function findDuration(plan, durationKey) {
   return plan?.durations?.find((item) => item.key === durationKey) || null;
 }
 
+function getTgPremiumPricing(appStore = null) {
+  const cfg = appStore?.getServiceSetting ? appStore.getServiceSetting("tg_premium") : {};
+  const marginPct = Math.max(0, Number(cfg?.profitMarginPercent ?? process.env.TGSTOREX_PROFIT_MARGIN_PERCENT ?? 25));
+  const rubPerUsd = Math.max(1, Number(cfg?.exchangeRateRubPerUsd || RUB_PER_USD || 85));
+  const overrides = cfg?.overrides && typeof cfg.overrides === "object" ? cfg.overrides : {};
+  const baseUsd = { 3: 11.99, 6: 15.99, 12: 28.99 };
+  const getPriceRub = (months) => {
+    const ov = Number(overrides[String(months)] || 0);
+    if (ov > 0) return Number(ov.toFixed(2));
+    return Number((Number(baseUsd[months] || 11.99) * (1 + marginPct / 100) * rubPerUsd).toFixed(2));
+  };
+  return { marginPct, rubPerUsd, getPriceRub };
+}
+
 function buildCategoryKeyboard(lang) {
-  const rows = PRO_CATALOG.map((category) => ([{
-    text: getLabel(lang, category),
-    callback_data: `pro:cat:${category.key}`,
-  }]));
-  rows.push([{ text: getTexts(lang).backMain, callback_data: "menu:main" }]);
+  const rows = [
+    [{
+      text: lang === "ar" ? "💎 تيليجرام بريميوم (تلقائي فوري)" : "💎 Telegram Premium (Instant)",
+      callback_data: "pro:tgprem",
+      style: "primary",
+    }],
+    ...PRO_CATALOG.map((category) => ([{
+      text: getLabel(lang, category),
+      callback_data: `pro:cat:${category.key}`,
+    }])),
+  ];
+  rows.push([{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:digital_hub" }]);
   return { inline_keyboard: rows };
 }
 
@@ -944,7 +968,7 @@ async function confirmOrder(bot, query, appStore) {
     bot.editMessageText(texts.confirmSent, {
       chat_id: query.message.chat.id,
       message_id: query.message.message_id,
-      reply_markup: { inline_keyboard: [[{ text: texts.backMain, callback_data: "menu:main" }]] },
+      reply_markup: { inline_keyboard: [[{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:digital_hub" }]] },
     })
   );
 
@@ -960,7 +984,7 @@ async function cancelOrder(bot, query, appStore) {
     bot.editMessageText(texts.cancelled, {
       chat_id: query.message.chat.id,
       message_id: query.message.message_id,
-      reply_markup: { inline_keyboard: [[{ text: texts.backMain, callback_data: "menu:main" }]] },
+      reply_markup: { inline_keyboard: [[{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:digital_hub" }]] },
     })
   );
   return true;
@@ -1037,7 +1061,149 @@ async function handleProAccountsCallback(bot, query, appStore) {
     const user = query.__cachedUser || appStore.getOrCreateUser(query.from);
     const chatId = query.message.chat.id;
     const messageId = query.message.message_id;
+    const lang = getUserLang(user);
     let data = String(query.data);
+
+    // Automated Telegram Premium flow
+    if (data === "pro:tgprem") {
+      clearUserState(user.userId);
+      const pricing = getTgPremiumPricing(appStore);
+      const plans = [
+        { months: 3, label: lang === "ar" ? "3 أشهر" : "3 Months" },
+        { months: 6, label: lang === "ar" ? "6 أشهر" : "6 Months" },
+        { months: 12, label: lang === "ar" ? "12 شهراً (سنة)" : "12 Months" },
+      ];
+      await sendOrEditMessage(
+        bot,
+        chatId,
+        [
+          "💎 <b>تيليجرام بريميوم (Telegram Premium)</b>",
+          FRAME,
+          lang === "ar"
+            ? "تفعيل رسمي ومباشر على حسابك عبر اليوزرنيم بدون كلمة مرور!"
+            : "Official direct activation via @username — no password needed!",
+          FRAME,
+          lang === "ar" ? "⬇️ اختر مدة الاشتراك:" : "⬇️ Choose subscription duration:",
+        ].join("\n"),
+        {
+          inline_keyboard: [
+            ...plans.map((p) => [{
+              text: `💎 ${p.label} — ${formatRuble(pricing.getPriceRub(p.months))} ₽`,
+              callback_data: `pro:tgprem:plan:${p.months}`,
+            }]),
+            [{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "service:pro_accounts" }],
+          ],
+        },
+        messageId,
+        "pro.tgprem.menu"
+      );
+      return true;
+    }
+
+    if (data.startsWith("pro:tgprem:plan:")) {
+      const months = Number(data.split(":")[3] || 3);
+      if (![3, 6, 12].includes(months)) return true;
+      const pricing = getTgPremiumPricing(appStore);
+      const totalRub = pricing.getPriceRub(months);
+      setUserState(user.userId, "PRO_AWAIT_TGPREM_USER", { months, totalRub });
+      await sendOrEditMessage(
+        bot,
+        chatId,
+        lang === "ar"
+          ? `💎 <b>تيليجرام بريميوم — ${months} أشهر</b>\n💰 <b>السعر النهائي:</b> <code>${formatRuble(totalRub)} ₽</code>\n${FRAME}\nأرسل الآن <b>يوزرنيم حساب تيليجرام</b> المستهدف (مثال: <code>@username</code>):`
+          : `💎 <b>Telegram Premium — ${months} Months</b>\n💰 <b>Price:</b> <code>${formatRuble(totalRub)} ₽</code>\n${FRAME}\nSend the target Telegram <b>@username</b>:`,
+        {
+          inline_keyboard: [[{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "pro:tgprem" }]],
+        },
+        messageId,
+        "pro.tgprem.promptUser"
+      );
+      return true;
+    }
+
+    if (data === "pro:tgprem:confirm") {
+      await withUserLock(user.userId, async () => {
+        const st = getUserState(user.userId);
+        if (!st || st.name !== "PRO_TGPREM_CONFIRM") return;
+        const { months, username, totalRub, idempotencyKey } = st;
+        const idemKey = idempotencyKey || tgstorexService.makeIdempotencyKey(`prem_${user.userId}`);
+        if (appStore.hasIdempotencyKey && appStore.hasIdempotencyKey(idemKey)) {
+          clearUserState(user.userId);
+          return;
+        }
+        const fresh = appStore.findUserById(user.userId);
+        if (!fresh || Number(fresh.balance || 0) < Number(totalRub || 0)) {
+          clearUserState(user.userId);
+          await bot.editMessageText(
+            `❌ رصيدك غير كافٍ. المطلوب: <b>${formatRuble(totalRub)} ₽</b>`,
+            { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع", callback_data: "menu:digital_hub" }]] } }
+          );
+          return;
+        }
+        if (!tgstorexService.isTgstorexConfigured()) {
+          clearUserState(user.userId);
+          await bot.editMessageText(
+            "⚠️ <b>الخدمة غير متاحة مؤقتاً حالياً.</b>\nلم يتم خصم أي مبلغ من رصيدك.",
+            { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع", callback_data: "menu:digital_hub" }]] } }
+          );
+          return;
+        }
+        appStore.deductBalance(user.userId, totalRub);
+        if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: user.userId, type: "tg_premium" });
+        const res = await tgstorexService.buyPremiumOrder({ username, months, idempotencyKey: idemKey });
+        clearUserState(user.userId);
+        if (!res.ok) {
+          appStore.addBalance(user.userId, totalRub);
+          await bot.editMessageText(
+            `❌ <b>تعذر تفعيل الاشتراك حالياً</b>\n${escapeHtml(tgstorexService.sanitizeTgstorexPublicError(res.message))}\n♻️ <b>تم إعادة كامل المبلغ إلى رصيدك تلقائياً.</b>`,
+            { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع", callback_data: "menu:digital_hub" }]] } }
+          );
+          return;
+        }
+        const pricing = getTgPremiumPricing(appStore);
+        const amountUsd = Number((totalRub / pricing.rubPerUsd).toFixed(2));
+        appStore.incrementTransactions(user.userId);
+        const tx = appStore.addTransaction({
+          type: "tg_premium_order",
+          serviceKey: "pro_accounts",
+          userId: user.userId,
+          target: `@${username}`,
+          months,
+          amount: totalRub,
+          amountUsd,
+          providerOrderId: String(res.orderId || ""),
+          idempotencyKey: idemKey,
+          status: res.status || "completed",
+        });
+        publishDigitalOrderSuccess(bot, {
+          orderId: tx?.id || res.orderId,
+          title: "تفعيل تيليجرام بريميوم ناجح",
+          sectionLabel: "حسابات بريميوم (Pro)",
+          serviceName: `تيليجرام بريميوم ${months} أشهر`,
+          quantityLabel: `${months} أشهر`,
+          amountRub: totalRub,
+          amountUsd,
+          userId: user.userId,
+          target: `@${username}`,
+          statusText: "تم التفعيل بنجاح",
+          createdAt: tx?.createdAt || new Date(),
+        }).catch(() => {});
+        const after = appStore.findUserById(user.userId);
+        await bot.editMessageText(
+          [
+            "✅ <b>تم تنفيذ طلب تيليجرام بريميوم بنجاح!</b>",
+            FRAME,
+            `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(formatBoostOrderDisplayId(tx?.id || res.orderId))}</code>`,
+            `💎 <b>المدة:</b> ${months} أشهر`,
+            `👤 <b>الحساب:</b> <code>@${escapeHtml(username)}</code>`,
+            `💰 <b>المبلغ المخصوم:</b> <code>${formatRuble(totalRub)} ₽</code>`,
+            `💳 <b>الرصيد المتبقي:</b> <code>${formatRuble(after?.balance || 0)} ₽</code>`,
+          ].join("\n"),
+          { chat_id: chatId, message_id: messageId, parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "🔙 رجوع إلى الرشق والخدمات", callback_data: "menu:digital_hub" }]] } }
+        );
+      });
+      return true;
+    }
     if (data.startsWith("service_menu:pro_accounts:category:")) {
       const idx = Number(data.split(":")[3]);
       const categoryMap = ["ai_tools", "entertainment", "verification_badges"];
@@ -1155,6 +1321,38 @@ async function handleProAccountsTextInput(bot, msg, appStore) {
     if (value.toLowerCase() === "cancel" || value === "إلغاء") {
       clearUserState(user.userId);
       await safeTelegramCall("pro.text.cancel", () => bot.sendMessage(msg.chat.id, texts.cancelled));
+      return true;
+    }
+
+    if (state.name === "PRO_AWAIT_TGPREM_USER") {
+      const cleanUser = value.replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, "").replace(/^@+/, "").replace(/[/?#].*$/, "").trim();
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(cleanUser)) {
+        await bot.sendMessage(msg.chat.id, "⚠️ يرجى إرسال يوزرنيم تيليجرام صحيح (مثال: <code>@username</code>).", { parse_mode: "HTML" });
+        return true;
+      }
+      const months = Number(state.months || state.data?.months || 3);
+      const totalRub = Number(state.totalRub || state.data?.totalRub || 0);
+      const idempotencyKey = tgstorexService.makeIdempotencyKey(`prem_${user.userId}`);
+      setUserState(user.userId, "PRO_TGPREM_CONFIRM", { months, username: cleanUser, totalRub, idempotencyKey });
+      await bot.sendMessage(
+        msg.chat.id,
+        [
+          "🧾 <b>تأكيد طلب تيليجرام بريميوم</b>",
+          FRAME,
+          `💎 <b>المدة:</b> ${months} أشهر`,
+          `👤 <b>الحساب:</b> <code>@${escapeHtml(cleanUser)}</code>`,
+          `💰 <b>الإجمالي:</b> <code>${formatRuble(totalRub)} ₽</code>`,
+        ].join("\n"),
+        {
+          parse_mode: "HTML",
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "✅ تأكيد ودفع الآن", callback_data: "pro:tgprem:confirm", style: "success" }],
+              [{ text: "❌ إلغاء", callback_data: "pro:tgprem", style: "danger" }],
+            ],
+          },
+        }
+      );
       return true;
     }
 

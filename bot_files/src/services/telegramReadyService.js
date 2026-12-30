@@ -1,5 +1,6 @@
 const { getServicePrices, requestNumber, getSmsStatus, setSmsStatus, getLastProviderError } = require("./grizzlyService");
 const stormService = require("./stormService");
+const tgstorexService = require("./tgstorexService");
 const { getSmsProvider } = require("../constants/smsProviders");
 const { getAllTgReadyProviders } = require("../constants/tgReadyProviders");
 const { isAdminUser } = require("../config");
@@ -234,6 +235,15 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
     const settled = await Promise.allSettled(
       candidates.map(async (provKey) => {
         const provObj = getSmsProvider(provKey) || {};
+        if (tgstorexService.isTgstorexProvider(provObj)) {
+          const tgRes = await tgstorexService.getReadyCountries(meta.code, provObj, {
+            forceRefresh: Boolean(options.forceRefresh),
+          });
+          if (!tgRes.ok || !Array.isArray(tgRes.countries) || tgRes.countries.length === 0) {
+            return null;
+          }
+          return { provKey, currency: "USD", isStorm: true, isTgstorex: true, stormCountries: tgRes.countries };
+        }
         if (stormService.isStormProvider(provObj)) {
           const stormRes = await stormService.getCountries(meta.code, provObj, {
             forceRefresh: Boolean(options.forceRefresh),
@@ -954,6 +964,30 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
 
   for (const provKey of orderedProviders) {
     const provObj = getSmsProvider(provKey) || {};
+    if (tgstorexService.isTgstorexProvider(provObj)) {
+      const ref = `topsim_tg_${user.userId}_${Date.now()}`;
+      const buyRes = await tgstorexService.buyReadyNumber(meta.code, provObj, {
+        countryId: country.id,
+        maxPriceUsd: country.supplierUsd,
+        clientRef: ref,
+        idempotencyKey: ref,
+      });
+      if (buyRes.ok && buyRes.orderId) {
+        chosenProvider = provKey;
+        activationId = buyRes.orderId;
+        phoneNumber = buyRes.phoneNumber;
+        isStormOrder = true;
+        stormOrderStatus = buyRes.status;
+        stormTwoFa = buyRes.twoFactorPassword || null;
+        stormClientRef = buyRes.idempotencyKey || ref;
+        break;
+      }
+      stormError = buyRes;
+      if (["INSUFFICIENT_BALANCE", "PRICE_CHANGED", "RATE_LIMITED", "UNAUTHORIZED"].includes(buyRes.code)) {
+        break;
+      }
+      continue;
+    }
     if (stormService.isStormProvider(provObj)) {
       const ref = `topsim_${meta.code}_${user.userId}_${Date.now()}`;
       const buyRes = await stormService.buyNumber(meta.code, provObj, {
@@ -1000,15 +1034,15 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
 
     let errMessage = `⚠️ <b>عذراً، نفد المخزون المؤقت لـ ${meta.itemAr} في دولة ${country.flag} ${country.name_ar}!</b>`;
     if (stormError?.code === "INSUFFICIENT_BALANCE") {
-      errMessage = `⚠️ <b>عذراً، الخدمة غير متاحة مؤقتاً حالياً.</b>\n${isAdminUser(user.userId) ? `\n🔧 <i>للمالك فقط: رصيد حساب المزود (ستورم) غير كافٍ لشراء هذا الرقم.</i>` : "يرجى المحاولة لاحقاً أو التواصل مع الدعم."}`;
+      errMessage = `⚠️ <b>عذراً، الخدمة غير متاحة مؤقتاً حالياً.</b>\n${isAdminUser(user.userId) ? `\n🔧 <i>للمالك فقط: رصيد حساب المزود غير كافٍ لشراء هذا الرقم.</i>` : "يرجى المحاولة لاحقاً أو التواصل مع الدعم."}`;
     } else if (stormError?.code === "PRICE_CHANGED") {
-      errMessage = `⚠️ <b>تغيّر سعر الرقم لدى المزود للتو!</b>\nتم إيقاف الشراء تلقائياً لحمايتك ولم يتم خصم أي مبلغ. اضغط «تحديث القائمة» لعرض السعر الجديد.`;
+      errMessage = `⚠️ <b>تغيّر سعر الرقم للتو!</b>\nتم إيقاف الشراء تلقائياً لحمايتك ولم يتم خصم أي مبلغ. اضغط «تحديث القائمة» لعرض السعر الجديد.`;
     } else if (stormError?.code === "ORDERS_PAUSED" || stormError?.code === "SERVICE_UNAVAILABLE") {
-      errMessage = `⏸️ <b>استقبال الطلبات متوقف مؤقتاً لدى المزود.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد قليل.`;
+      errMessage = `⏸️ <b>استقبال الطلبات متوقف مؤقتاً.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد قليل.`;
     } else if (stormError?.code === "RATE_LIMITED") {
-      errMessage = `⏳ <b>ضغط طلبات مؤقت لدى المزود.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد دقيقة.`;
+      errMessage = `⏳ <b>ضغط طلبات مؤقت على الخادم.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد دقيقة.`;
     } else if (stormError?.code === "SERVICE_DISABLED") {
-      errMessage = `⚠️ <b>هذه الخدمة غير مفعّلة حالياً على مفتاح المزود.</b>\n${isAdminUser(user.userId) ? `🔧 <i>للمالك فقط: فعّل خدمة ${meta.appShortAr} في إعدادات API بوت ستورم.</i>` : ""}`;
+      errMessage = `⚠️ <b>هذه الخدمة غير مفعّلة حالياً.</b>\n${isAdminUser(user.userId) ? `🔧 <i>للمالك فقط: فعّل خدمة ${meta.appShortAr} في إعدادات API للمزود.</i>` : ""}`;
     }
 
     return await bot.sendMessage(
@@ -1418,8 +1452,10 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
       ? appStore.getLatestTransactionByActivationId(activationId)
       : null;
 
-    if (stormService.isStormProvider(provObj) || tx?.details?.isStorm) {
-      const st = await stormService.checkOrderStatus(meta.code, provObj, activationId);
+    if (tgstorexService.isTgstorexProvider(provObj) || stormService.isStormProvider(provObj) || tx?.details?.isStorm) {
+      const st = tgstorexService.isTgstorexProvider(provObj)
+        ? await tgstorexService.getOrderStatus(activationId, provObj)
+        : await stormService.checkOrderStatus(meta.code, provObj, activationId);
       if (!st.ok) {
         await safeTelegramCall("handleCheckSms.stormErr", () =>
           bot.answerCallbackQuery(query.id, {

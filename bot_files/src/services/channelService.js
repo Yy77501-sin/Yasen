@@ -796,6 +796,98 @@ async function publishSocialBoostOrderSuccess(bot, payload = {}, appContext = nu
   }
 }
 
+/**
+ * Publish a unified TopSIM order notification to ACTIVATIONS_CHANNEL_ID for
+ * Telegram Stars, Telegram Premium, and Game/App Top-up orders.
+ * Strictly masks customer ID and target, and never leaks real provider names/URLs.
+ */
+async function publishDigitalOrderSuccess(bot, payload = {}, appContext = null) {
+  try {
+    const rawOrderId = String(payload.orderId || "").trim();
+    if (rawOrderId) {
+      if (publishedBoostOrders.has(`dig:${rawOrderId}`)) return false;
+      publishedBoostOrders.add(`dig:${rawOrderId}`);
+    }
+
+    const displayOrderId = formatBoostOrderDisplayId(rawOrderId);
+    const title = scrubPublicProviderText(payload.title || "طلب رقمي ناجح", "طلب رقمي ناجح");
+    const sectionLabel = scrubPublicProviderText(payload.sectionLabel || "الخدمات الرقمية", "الخدمات الرقمية");
+    const serviceName = scrubPublicProviderText(payload.serviceName || "خدمة رقمية", "خدمة رقمية");
+    const qtyLabel = scrubPublicProviderText(payload.quantityLabel || "1", "1");
+
+    const amountRubNum = Number(payload.amountRub ?? 0);
+    const rubText = Number.isFinite(amountRubNum) && amountRubNum > 0
+      ? `${amountRubNum.toFixed(2)} ₽`
+      : "0.00 ₽";
+    const usdNum = Number(payload.amountUsd);
+    const costText = Number.isFinite(usdNum) && usdNum > 0
+      ? `${rubText} ($${usdNum.toFixed(2)})`
+      : rubText;
+
+    const maskedCustomer = maskCustomerId(payload.userId);
+    const rawTarget = String(payload.target || "").trim();
+    let maskedTarget = "—";
+    if (rawTarget) {
+      if (rawTarget.startsWith("@")) {
+        const clean = rawTarget.slice(1);
+        maskedTarget = `@${clean.slice(0, Math.min(3, clean.length))}***`;
+      } else if (/^\d+$/.test(rawTarget)) {
+        maskedTarget = `${rawTarget.slice(0, Math.min(4, rawTarget.length))}***`;
+      } else {
+        maskedTarget = maskBoostLink(rawTarget);
+      }
+    }
+
+    const dateTimeStr = formatArabicDateTime(payload.createdAt || new Date());
+    const statusText = scrubPublicProviderText(payload.statusText || "تم التنفيذ بنجاح", "تم التنفيذ بنجاح");
+
+    const text = [
+      `⚡ <b>تفعيلات TopSIM | ${escapeHtml(title)}</b> ⚡`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(displayOrderId)}</code>`,
+      `📂 <b>القسم:</b> ${escapeHtml(sectionLabel)}`,
+      `👑 <b>الخدمة:</b> ${escapeHtml(serviceName)}`,
+      `📦 <b>الكمية/الباقة:</b> ${escapeHtml(qtyLabel)}`,
+      `💰 <b>التكلفة:</b> ${escapeHtml(costText)}`,
+      `👤 <b>العميل:</b> <code>${escapeHtml(maskedCustomer)}</code>`,
+      `🎯 <b>المستهدف:</b> <code>${escapeHtml(maskedTarget)}</code>`,
+      `🗓 <b>التاريخ والوقت:</b> ${escapeHtml(dateTimeStr)}`,
+      `✅ <b>الحالة:</b> ${escapeHtml(statusText)}`,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `🚀 <i>اطلب الآن عبر البوت</i>`,
+    ].join("\n");
+
+    const botUsername = await resolveBotUsername(bot, appContext);
+    const reply_markup = botUsername
+      ? {
+          inline_keyboard: [
+            [{ text: "🚀 اطلب الآن عبر البوت", url: `https://t.me/${botUsername}` }],
+          ],
+        }
+      : undefined;
+
+    const activationsChannel = REQUIRED_CHANNELS.find((c) => c.key === "activations") || {
+      key: "activations",
+      chatId: getTargetActivationsChannel(),
+      fallbackChatId: "@TopSiMMM",
+    };
+
+    await safeTelegramCall("publishDigitalOrderSuccess", () =>
+      callWithChannelFallback(activationsChannel, (targetChatId) =>
+        bot.sendMessage(targetChatId, text, {
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+          ...(reply_markup ? { reply_markup } : {}),
+        })
+      )
+    );
+    return true;
+  } catch (err) {
+    warnChannelOnce("publish_digital_err", `Failed to publish digital order card: ${err?.message || err}`);
+    return false;
+  }
+}
+
 module.exports = {
   REQUIRED_CHANNELS,
   getTargetActivationsChannel,
@@ -813,4 +905,5 @@ module.exports = {
   ensureUserSubscribed,
   publishActivationSuccess,
   publishSocialBoostOrderSuccess,
+  publishDigitalOrderSuccess,
 };
