@@ -13,9 +13,19 @@ const smmNetworkOptions = getAxiosNetworkOptions(smmProxyUrl);
 
 const SMM_REQ_HEADERS = {
   "Content-Type": "application/x-www-form-urlencoded",
-  "User-Agent": "TopSIM-Bot/2.0 (+SMMTigers)",
+  "User-Agent": "TopSIM-Bot/2.0",
   Accept: "application/json, text/plain, */*",
 };
+
+const SMM_SERVERS = [
+  { key: "s1", icon: "1️⃣", label_ar: "سيرفر 1", label_en: "Server 1" },
+  { key: "s2", icon: "2️⃣", label_en: "Server 2", label_ar: "سيرفر 2" },
+];
+
+const SMM_SERVER_MAP = Object.fromEntries(SMM_SERVERS.map((s) => [s.key, s]));
+
+const ESTIMATED_TIME_FALLBACK_AR = "حسب ضغط السيرفر";
+const ESTIMATED_TIME_FALLBACK_EN = "Depends on server load";
 
 const PLATFORM_DEFS = [
   { key: "telegram", icon: "✈️", label_ar: "تيليجرام", label_en: "Telegram" },
@@ -110,6 +120,147 @@ function getPlatformDef(platformKey) {
 
 function getCategoryDef(categoryKey) {
   return CATEGORY_DEFS[String(categoryKey || "").toLowerCase()] || CATEGORY_DEFS.general;
+}
+
+function normalizeSmmServerKey(rawServerKey) {
+  const k = String(rawServerKey || "").trim().toLowerCase();
+  if (k === "s1" || k === "server1" || k === "1") return "s1";
+  if (k === "s2" || k === "server2" || k === "2") return "s2";
+  return "";
+}
+
+function resolveSmmServerKey(entryOrProvider = null) {
+  if (!entryOrProvider) return "s2";
+  const explicit = normalizeSmmServerKey(entryOrProvider.serverKey);
+  if (explicit) return explicit;
+
+  const haystack = [
+    entryOrProvider.providerId,
+    entryOrProvider.id,
+    entryOrProvider.providerName,
+    entryOrProvider.name,
+    entryOrProvider.providerUrl,
+    entryOrProvider.url,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  if (/(storm|vwlbot|ستورم|storm_smm|s1\b)/i.test(haystack)) {
+    return "s1";
+  }
+  if (/(tiger|smmtigers|تيجر|تايجر|default_smm|smm_env_default|s2\b)/i.test(haystack)) {
+    return "s2";
+  }
+  return "s2";
+}
+
+function getSmmServerLabel(serverKey, lang = "ar") {
+  const norm = normalizeSmmServerKey(serverKey) || resolveSmmServerKey({ serverKey });
+  const def = SMM_SERVER_MAP[norm] || SMM_SERVERS[1];
+  return lang === "en" ? def.label_en : def.label_ar;
+}
+
+/**
+ * Strictly remove any real provider names, URLs, domains, or bot usernames from customer-facing text.
+ */
+function sanitizePublicSmmText(rawText, fallback = "") {
+  let text = String(rawText || "").trim();
+  if (!text) return fallback;
+
+  text = text
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/www\.\S+/gi, "")
+    .replace(/@[a-z0-9_]{3,}/gi, "")
+    .replace(/\b[a-z0-9-]+\.(com|net|org|io|ru|me|shop|store|pro|info|cc|xyz|co|app|site|online|panel|biz)\b/gi, "")
+    .replace(/(smm\s*tigers?|tigers?|\bstorm\s*bot\b|\bstorm\b|vwlbot|بوت\s*ستورم|موقع\s*تيجر|ستورم|تيجر|تايجر)/gi, "")
+    .replace(/[\[\(]\s*[\]\)]/g, "")
+    .replace(/(\|\s*){2,}/g, "| ")
+    .replace(/(-\s*){2,}/g, "- ")
+    .replace(/^[\s|:\-•]+|[\s|:\-•]+$/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  return text || fallback;
+}
+
+function formatEstimatedTime(rawValue, lang = "ar") {
+  const fallback = lang === "en" ? ESTIMATED_TIME_FALLBACK_EN : ESTIMATED_TIME_FALLBACK_AR;
+  if (rawValue === null || rawValue === undefined) return fallback;
+  let text = sanitizePublicSmmText(String(rawValue).trim(), "");
+  if (!text) return fallback;
+
+  const low = text.toLowerCase();
+  if (
+    /^(n\/?a|none|null|undefined|-+|—+|\?|unknown|not\s*enough\s*data|no\s*data|غير\s*معروف|غير\s*متاح|غير\s*محدد)$/i.test(low) ||
+    /not\s*enough\s*data/i.test(low)
+  ) {
+    return fallback;
+  }
+
+  if (lang === "en") {
+    return text.slice(0, 64);
+  }
+
+  text = text
+    .replace(/\binstant(?:ly)?\b/gi, "فوري")
+    .replace(/\bapprox(?:imately)?\.?\b/gi, "تقريباً")
+    .replace(/\baverage\s*time\s*[:\-]?\s*/gi, "")
+    .replace(/\bavg\.?\s*time\s*[:\-]?\s*/gi, "")
+    .replace(/\bless\s*than\b/gi, "أقل من")
+    .replace(/\bup\s*to\b/gi, "حتى")
+    .replace(/\b(\d+)\s*(?:hours?|hrs?|h)\b/gi, "$1 ساعة")
+    .replace(/\b(\d+)\s*(?:minutes?|mins?|m)\b/gi, "$1 دقيقة")
+    .replace(/\b(\d+)\s*(?:seconds?|secs?|s)\b/gi, "$1 ثانية")
+    .replace(/\b(\d+)\s*(?:days?|d)\b/gi, "$1 يوم")
+    .replace(/\bhours?|hrs?\b/gi, "ساعة")
+    .replace(/\bminutes?|mins?\b/gi, "دقيقة")
+    .replace(/\bseconds?|secs?\b/gi, "ثانية")
+    .replace(/\bdays?\b/gi, "يوم")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return text ? text.slice(0, 64) : fallback;
+}
+
+function extractEstimatedTime(apiService = {}) {
+  const directCandidates = [
+    apiService.average_time,
+    apiService.avg_time,
+    apiService.averageTime,
+    apiService.avgTime,
+    apiService.delivery_time,
+    apiService.completion_time,
+    apiService.eta,
+    apiService.time,
+  ];
+  for (const val of directCandidates) {
+    if (val === null || val === undefined) continue;
+    const str = sanitizePublicSmmText(String(val).trim(), "");
+    if (!str) continue;
+    if (/^(n\/?a|none|null|undefined|-+|—+|\?|unknown|not\s*enough\s*data|no\s*data)$/i.test(str)) continue;
+    if (/not\s*enough\s*data/i.test(str)) continue;
+    return str;
+  }
+
+  const combined = [apiService.desc, apiService.description, apiService.name].filter(Boolean).join("\n");
+  const fromText = findMetaValue(combined, [
+    /average\s*time\s*[:\-]\s*([^\n|•]+)/i,
+    /avg\.?\s*time\s*[:\-]\s*([^\n|•]+)/i,
+    /estimated\s*time\s*[:\-]\s*([^\n|•]+)/i,
+    /completion\s*time\s*[:\-]\s*([^\n|•]+)/i,
+    /delivery\s*time\s*[:\-]\s*([^\n|•]+)/i,
+    /الوقت\s*المقدر(?:\s*لإتمام\s*الخدمة|\s*للتنفيذ)?\s*[:\-]\s*([^\n|•]+)/i,
+    /المدة\s*المقدرة\s*[:\-]\s*([^\n|•]+)/i,
+  ]);
+  if (fromText) {
+    const cleaned = sanitizePublicSmmText(fromText, "");
+    if (cleaned && !/not\s*enough\s*data|n\/?a|none|unknown/i.test(cleaned)) {
+      return cleaned;
+    }
+  }
+
+  return "";
 }
 
 function getSmmPricingConfig(appStore = null) {
@@ -377,6 +528,8 @@ function cleanServiceNameAr(rawName = "", platformLabelAr = "", categoryLabelAr 
     text = text.replace(item.en, item.ar);
   }
 
+  text = sanitizePublicSmmText(text, "");
+
   // Keep emojis, Arabic letters, digits, basic symbols like + % ; clean latin noise
   text = text.replace(/[a-zA-Z]+/g, " ");
   text = text.replace(/[\[\]\(\)\{\}\|\\]+/g, " ");
@@ -386,7 +539,7 @@ function cleanServiceNameAr(rawName = "", platformLabelAr = "", categoryLabelAr 
     text = `${categoryLabelAr || "خدمة"} ${platformLabelAr || "رشق"}`.trim();
   }
 
-  return text.slice(0, 56);
+  return sanitizePublicSmmText(text, `${categoryLabelAr || "خدمة"} ${platformLabelAr || "رشق"}`.trim()).slice(0, 56);
 }
 
 function hydrateServicePricing(entry, appStore = null) {
@@ -413,8 +566,29 @@ function hydrateServicePricing(entry, appStore = null) {
     ? Number((pricePer1000Rub / 1000).toFixed(6))
     : null;
 
+  const serverKey = resolveSmmServerKey(entry);
+  const serverLabelAr = getSmmServerLabel(serverKey, "ar");
+  const serverLabelEn = getSmmServerLabel(serverKey, "en");
+  const publicNameAr = sanitizePublicSmmText(entry.nameAr || entry.name, `${category.label_ar} ${platform.label_ar}`.trim());
+  const publicNameEn = sanitizePublicSmmText(entry.nameEn || entry.name, `${category.label_en} ${platform.label_en}`.trim());
+  const publicDescription = sanitizePublicSmmText(entry.description || "", "");
+  const rawEstTime = entry.estimatedTime || entry.averageTime || "";
+  const estimatedTimeAr = formatEstimatedTime(rawEstTime, "ar");
+  const estimatedTimeEn = formatEstimatedTime(rawEstTime, "en");
+
   return {
     ...entry,
+    serverKey,
+    serverLabelAr,
+    serverLabelEn,
+    nameAr: publicNameAr,
+    nameEn: publicNameEn,
+    publicNameAr,
+    publicNameEn,
+    publicDescription,
+    estimatedTime: estimatedTimeAr,
+    estimatedTimeAr,
+    estimatedTimeEn,
     platformKey: platform.key,
     platformIcon: platform.icon,
     platformLabelAr: entry.platformLabelAr || platform.label_ar,
@@ -447,15 +621,17 @@ function buildEntry(apiService, providerInfo = null) {
   if (!Number.isFinite(rateUsdPer1000) || rateUsdPer1000 <= 0) return null;
 
   const meta = parseServiceMeta(apiService);
-  const description = String(apiService.desc || apiService.description || "").trim();
+  const description = sanitizePublicSmmText(String(apiService.desc || apiService.description || "").trim(), "");
+  const serverKey = resolveSmmServerKey(providerInfo);
+  const rawEstimatedTime = extractEstimatedTime(apiService);
 
   const nameAr = cleanServiceNameAr(rawName, platform.label_ar, category.label_ar);
-  const nameEn = rawName || "SMM Service";
+  const nameEn = sanitizePublicSmmText(rawName, `${platform.label_en} ${category.label_en}`.trim());
 
   return {
     service: Number(serviceId) || serviceId,
     serviceId,
-    name: rawName,
+    name: nameEn,
     nameAr,
     nameEn,
     type: apiService.type || "Default",
@@ -474,14 +650,17 @@ function buildEntry(apiService, providerInfo = null) {
     platformLabelAr: platform.label_ar,
     platformLabelEn: platform.label_en,
     description,
-    startTime: meta.startTime || "فوري ⚡",
-    speed: meta.speed || "سريع 🚀",
-    dropRate: meta.dropRate || "حسب الفئة 🛡️",
+    averageTime: rawEstimatedTime,
+    estimatedTime: formatEstimatedTime(rawEstimatedTime, "ar"),
+    startTime: meta.startTime ? sanitizePublicSmmText(meta.startTime, "حسب ضغط السيرفر") : "حسب ضغط السيرفر",
+    speed: meta.speed ? sanitizePublicSmmText(meta.speed, "سريع 🚀") : "سريع 🚀",
+    dropRate: meta.dropRate ? sanitizePublicSmmText(meta.dropRate, "حسب الفئة 🛡️") : "حسب الفئة 🛡️",
     quality: meta.quality || "high",
     refillStatus: apiService.refill === true ? "available" : (meta.refillText || "unavailable"),
     cancelStatus: apiService.cancel === true ? "available" : "unavailable",
+    serverKey,
     providerId: providerInfo?.id ? String(providerInfo.id) : null,
-    providerName: providerInfo?.name || "SMMTigers",
+    providerName: providerInfo?.name || (serverKey === "s1" ? "STORM Bot" : "SMMTigers"),
     providerUrl: normalizeSmmApiUrl(providerInfo?.url || ""),
     isManual: false,
     executionMode: "provider",
@@ -499,25 +678,45 @@ function getCollectedSmmProviders(appStore = null) {
       const cleanKey = String(sp.key || "").trim();
       if (!cleanUrl || !cleanKey) continue;
       seenUrls.add(cleanUrl);
+      const id = String(sp.id || `smm_${providers.length + 1}`);
+      const name = sp.name || (cleanUrl.toLowerCase().includes("smmtigers") ? "SMMTigers" : "SMM Provider");
       providers.push({
-        id: String(sp.id || `smm_${providers.length + 1}`),
-        name: sp.name || (cleanUrl.toLowerCase().includes("smmtigers") ? "SMMTigers" : "SMM Provider"),
+        id,
+        name,
         url: cleanUrl,
         key: cleanKey,
+        serverKey: resolveSmmServerKey({ id, name, url: cleanUrl, serverKey: sp.serverKey }),
         enabled: true,
       });
     }
   }
 
+  // Server 1 env fallback (Storm Bot)
+  const stormUrl = normalizeSmmApiUrl(process.env.STORM_SMM_API_URL || process.env.STORM_API_URL || "");
+  const stormKey = String(process.env.STORM_API_KEY || "").trim();
+  if (stormUrl && stormKey && !seenUrls.has(stormUrl)) {
+    seenUrls.add(stormUrl);
+    providers.push({
+      id: "storm_smm",
+      name: String(process.env.STORM_NAME || "STORM Bot").trim(),
+      url: stormUrl,
+      key: stormKey,
+      serverKey: "s1",
+      enabled: true,
+    });
+  }
+
+  // Server 2 env fallback (SMMTigers)
   const envUrl = normalizeSmmApiUrl(process.env.SMM_API_URL || "");
   const envKey = String(process.env.SMM_API_KEY || "").trim();
   if (envUrl && envKey && !seenUrls.has(envUrl)) {
     seenUrls.add(envUrl);
     providers.push({
-      id: "smm_env_default",
+      id: "default_smm",
       name: String(process.env.SMM_PROVIDER_NAME || (envUrl.toLowerCase().includes("smmtigers") ? "SMMTigers" : "SMM Provider")).trim(),
       url: envUrl,
       key: envKey,
+      serverKey: "s2",
       enabled: true,
     });
   }
@@ -711,13 +910,16 @@ function getEffectiveSmmCatalog(appStore = null, { includeDisabled = false } = {
         refill: Boolean(m.refill),
         refillStatus: m.refill ? "available" : "unavailable",
         cancelStatus: "unavailable",
-        description: m.description || "",
-        startTime: m.executionMode === "provider" ? "تلقائي ⚡" : "تنفيذ يدوي من الإدارة 👤",
+        description: sanitizePublicSmmText(m.description || "", ""),
+        averageTime: m.estimatedTime || "",
+        estimatedTime: formatEstimatedTime(m.estimatedTime || "", "ar"),
+        startTime: m.executionMode === "provider" ? "حسب ضغط السيرفر" : "تنفيذ يدوي من الإدارة 👤",
         speed: m.executionMode === "provider" ? "سريع 🚀" : "حسب التنفيذ اليدوي",
         dropRate: m.refill ? "مضمون مع تعويض 🛡️" : "قياسي",
         quality: "high",
         isManual: true,
         executionMode: m.executionMode === "provider" && m.providerServiceId ? "provider" : "manual",
+        serverKey: resolveSmmServerKey(m),
         providerId: m.providerId || null,
         providerName: m.providerName || (m.executionMode === "provider" ? "SMMTigers" : "تنفيذ يدوي (المالك)"),
         providerServiceId: m.providerServiceId || null,
@@ -762,8 +964,28 @@ function getCachedSmmServiceById(serviceId, appStore = null) {
   ) || null;
 }
 
-function getSmmPlatformsCatalog(appStore = null, lang = "ar") {
+function getSmmServersCatalog(appStore = null, lang = "ar") {
   const all = getEffectiveSmmCatalog(appStore, { includeDisabled: false });
+  const counts = { s1: 0, s2: 0 };
+  for (const s of all) {
+    const sk = resolveSmmServerKey(s);
+    counts[sk] = (counts[sk] || 0) + 1;
+  }
+  return SMM_SERVERS.map((srv) => ({
+    key: srv.key,
+    icon: srv.icon,
+    label_ar: srv.label_ar,
+    label_en: srv.label_en,
+    name: lang === "en" ? srv.label_en : srv.label_ar,
+    count: counts[srv.key] || 0,
+  }));
+}
+
+function getSmmPlatformsCatalog(appStore = null, lang = "ar", serverKey = null) {
+  const targetSrv = normalizeSmmServerKey(serverKey);
+  const all = getEffectiveSmmCatalog(appStore, { includeDisabled: false }).filter(
+    (s) => !targetSrv || s.serverKey === targetSrv
+  );
   const counts = new Map();
   for (const s of all) {
     counts.set(s.platformKey, (counts.get(s.platformKey) || 0) + 1);
@@ -780,10 +1002,11 @@ function getSmmPlatformsCatalog(appStore = null, lang = "ar") {
     }));
 }
 
-function getSmmCategoriesForPlatform(appStore = null, platformKey = "telegram", lang = "ar") {
+function getSmmCategoriesForPlatform(appStore = null, platformKey = "telegram", lang = "ar", serverKey = null) {
   const pKey = String(platformKey || "").toLowerCase();
+  const targetSrv = normalizeSmmServerKey(serverKey);
   const list = getEffectiveSmmCatalog(appStore, { includeDisabled: false }).filter(
-    (s) => s.platformKey === pKey
+    (s) => s.platformKey === pKey && (!targetSrv || s.serverKey === targetSrv)
   );
   const counts = new Map();
   for (const s of list) {
@@ -804,11 +1027,12 @@ function getSmmCategoriesForPlatform(appStore = null, platformKey = "telegram", 
     });
 }
 
-function getCachedSmmServicesByCategory(platformKey, categoryKey, appStore = null) {
+function getCachedSmmServicesByCategory(platformKey, categoryKey, appStore = null, serverKey = null) {
   const pKey = String(platformKey || "").toLowerCase();
   const cKey = String(categoryKey || "").toLowerCase();
+  const targetSrv = normalizeSmmServerKey(serverKey);
   const list = getEffectiveSmmCatalog(appStore, { includeDisabled: false }).filter(
-    (s) => s.platformKey === pKey && s.categoryKey === cKey
+    (s) => s.platformKey === pKey && s.categoryKey === cKey && (!targetSrv || s.serverKey === targetSrv)
   );
   return list.sort((a, b) => {
     if (Boolean(a.isManual) !== Boolean(b.isManual)) return a.isManual ? -1 : 1;
@@ -818,11 +1042,14 @@ function getCachedSmmServicesByCategory(platformKey, categoryKey, appStore = nul
   });
 }
 
-function searchSmmServices(query, appStore = null, limit = 24) {
+function searchSmmServices(query, appStore = null, limit = 24, serverKey = null) {
   const q = String(query || "").trim().toLowerCase();
   if (!q) return [];
+  const targetSrv = normalizeSmmServerKey(serverKey);
   const tokens = q.split(/\s+/).filter(Boolean);
-  const catalog = getEffectiveSmmCatalog(appStore, { includeDisabled: false });
+  const catalog = getEffectiveSmmCatalog(appStore, { includeDisabled: false }).filter(
+    (s) => !targetSrv || s.serverKey === targetSrv
+  );
   const matches = catalog.filter((s) => {
     const hay = [
       s.serviceId,
@@ -862,40 +1089,51 @@ function getCacheStats() {
   };
 }
 
-function resolveCandidateProvidersForOrder(serviceMeta, appStore = null) {
+function resolveCandidateProvidersForOrder(serviceMeta, appStore = null, preferredServerKey = null) {
   const candidates = [];
   const seen = new Set();
+  const targetSrv = normalizeSmmServerKey(preferredServerKey || serviceMeta?.serverKey);
 
   const pushUnique = (p) => {
     if (!p || !p.url || !p.key) return;
     const norm = normalizeSmmApiUrl(p.url);
     if (!norm || seen.has(`${norm}|${p.key}`)) return;
     seen.add(`${norm}|${p.key}`);
-    candidates.push({ ...p, url: norm });
+    candidates.push({ ...p, url: norm, serverKey: resolveSmmServerKey(p) });
   };
 
   if (serviceMeta?.providerId && appStore && typeof appStore.getSmmProviderById === "function") {
     const byId = appStore.getSmmProviderById(serviceMeta.providerId);
     if (byId && byId.enabled !== false) pushUnique(byId);
   }
+  const all = getCollectedSmmProviders(appStore);
   if (serviceMeta?.providerUrl) {
-    const all = getCollectedSmmProviders(appStore);
     const normTarget = normalizeSmmApiUrl(serviceMeta.providerUrl);
     const matched = all.find((p) => p.url === normTarget);
     if (matched) pushUnique(matched);
   }
-  for (const p of getCollectedSmmProviders(appStore)) {
-    pushUnique(p);
+  // Strictly scope fallback candidates to the SAME server (s1=Storm, s2=SMMTigers)
+  if (targetSrv) {
+    for (const p of all) {
+      if (resolveSmmServerKey(p) === targetSrv) pushUnique(p);
+    }
+  } else {
+    for (const p of all) {
+      pushUnique(p);
+    }
   }
   return candidates;
 }
 
 /**
- * Execute SMM Order via Provider API (SMMTigers / SMM v2)
- * Notice: respects manual services & manual-linked providerServiceId!
+ * Execute SMM Order via Provider API (Server 1 = Storm Bot, Server 2 = SMMTigers)
+ * Notice: respects manual services, server scoping, and masks provider names for customer output.
  */
-async function createSmmOrder({ serviceId, link, quantity, appStore = null }) {
+async function createSmmOrder({ serviceId, link, quantity, appStore = null, serverKey = null }) {
   const serviceMeta = getCachedSmmServiceById(serviceId, appStore);
+  const resolvedServerKey = normalizeSmmServerKey(serverKey) || resolveSmmServerKey(serviceMeta);
+  const serverLabelAr = getSmmServerLabel(resolvedServerKey, "ar");
+  const serverLabelEn = getSmmServerLabel(resolvedServerKey, "en");
   const remoteServiceId = String(serviceMeta?.providerServiceId || serviceMeta?.serviceId || serviceId).trim();
 
   if (serviceMeta?.isManual && serviceMeta.executionMode === "manual") {
@@ -904,15 +1142,18 @@ async function createSmmOrder({ serviceId, link, quantity, appStore = null }) {
       success: true,
       manual: true,
       orderId: manualOrderId,
+      serverKey: resolvedServerKey,
+      serverLabelAr,
+      serverLabelEn,
       providerId: "manual",
       providerName: serviceMeta.providerName || "تنفيذ يدوي (المالك)",
       raw: { manual: true },
     };
   }
 
-  const candidateProviders = resolveCandidateProvidersForOrder(serviceMeta, appStore);
+  const candidateProviders = resolveCandidateProvidersForOrder(serviceMeta, appStore, resolvedServerKey);
   if (!candidateProviders.length) {
-    return { success: false, error: "missing_env" };
+    return { success: false, error: "missing_env", serverKey: resolvedServerKey, serverLabelAr, serverLabelEn };
   }
 
   let lastError = "network_error";
@@ -937,10 +1178,14 @@ async function createSmmOrder({ serviceId, link, quantity, appStore = null }) {
       });
       const data = postResponse?.data;
       if (data && (data.order || data.id)) {
+        const srvKey = resolveSmmServerKey(provider);
         return {
           success: true,
           manual: false,
           orderId: String(data.order || data.id),
+          serverKey: srvKey,
+          serverLabelAr: getSmmServerLabel(srvKey, "ar"),
+          serverLabelEn: getSmmServerLabel(srvKey, "en"),
           providerId: provider.id,
           providerName: provider.name,
           raw: data,
@@ -970,10 +1215,14 @@ async function createSmmOrder({ serviceId, link, quantity, appStore = null }) {
       });
       const data = getResponse?.data;
       if (data && (data.order || data.id)) {
+        const srvKey = resolveSmmServerKey(provider);
         return {
           success: true,
           manual: false,
           orderId: String(data.order || data.id),
+          serverKey: srvKey,
+          serverLabelAr: getSmmServerLabel(srvKey, "ar"),
+          serverLabelEn: getSmmServerLabel(srvKey, "en"),
           providerId: provider.id,
           providerName: provider.name,
           raw: data,
@@ -991,7 +1240,7 @@ async function createSmmOrder({ serviceId, link, quantity, appStore = null }) {
     }
   }
 
-  return { success: false, error: lastError, raw: lastRaw };
+  return { success: false, error: sanitizePublicSmmText(lastError, "network_error"), raw: lastRaw, serverKey: resolvedServerKey };
 }
 
 async function checkSmmOrderStatus(orderId, { providerId = null, appStore = null } = {}) {
@@ -1034,7 +1283,7 @@ async function checkSmmOrderStatus(orderId, { providerId = null, appStore = null
       lastError = err?.response?.data?.error || err?.message || lastError;
     }
   }
-  return { ok: false, error: lastError };
+  return { ok: false, error: sanitizePublicSmmText(lastError, "network_error") };
 }
 
 async function requestSmmOrderRefill(orderId, { providerId = null, appStore = null } = {}) {
@@ -1069,7 +1318,7 @@ async function requestSmmOrderRefill(orderId, { providerId = null, appStore = nu
       lastError = err?.response?.data?.error || err?.message || lastError;
     }
   }
-  return { ok: false, error: lastError };
+  return { ok: false, error: sanitizePublicSmmText(lastError, "network_error") };
 }
 
 module.exports = {
@@ -1077,7 +1326,16 @@ module.exports = {
   PLATFORM_DEFS,
   CATEGORY_DEFS,
   CATEGORY_ORDER,
+  SMM_SERVERS,
+  ESTIMATED_TIME_FALLBACK_AR,
+  ESTIMATED_TIME_FALLBACK_EN,
   normalizeSmmApiUrl,
+  normalizeSmmServerKey,
+  resolveSmmServerKey,
+  getSmmServerLabel,
+  sanitizePublicSmmText,
+  formatEstimatedTime,
+  extractEstimatedTime,
   getPlatformDef,
   getCategoryDef,
   getSmmPricingConfig,
@@ -1089,6 +1347,7 @@ module.exports = {
   getEffectiveSmmCatalog,
   getCachedSmmServices,
   getCachedSmmServiceById,
+  getSmmServersCatalog,
   getSmmPlatformsCatalog,
   getSmmCategoriesForPlatform,
   getCachedSmmServicesByCategory,

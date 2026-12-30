@@ -74,13 +74,19 @@ const {
 const {
   fetchAndCacheSmmServices,
   getCachedSmmServiceById,
+  getSmmServersCatalog,
   getSmmPlatformsCatalog,
   getSmmCategoriesForPlatform,
   getCachedSmmServicesByCategory,
   getEffectiveSmmCatalog,
+  getSmmServerLabel,
+  normalizeSmmServerKey,
+  sanitizePublicSmmText,
+  formatEstimatedTime,
   searchSmmServices,
   createSmmOrder,
 } = require("./services/smmCacheService");
+const { publishSocialBoostOrderSuccess } = require("./services/channelService");
 const { getGameTopupCatalog, getGamesByCategory, getGameByKey } = require("./services/gameTopupCatalogService");
 const { executeGameTopupOrder } = require("./services/gameTopupProviderService");
 const {
@@ -1389,9 +1395,18 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         return;
       }
 
+      if (req.method === "GET" && requestUrl.pathname === "/webapp/social-boost/servers") {
+        const lang = String(req.query?.lang || "ar").toLowerCase() === "en" ? "en" : "ar";
+        const servers = getSmmServersCatalog(appStore, lang);
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: true, servers }));
+        return;
+      }
+
       if (req.method === "GET" && requestUrl.pathname === "/webapp/social-boost/platforms") {
         const lang = String(req.query?.lang || "ar").toLowerCase() === "en" ? "en" : "ar";
-        const platforms = getSmmPlatformsCatalog(appStore, lang).map((p) => ({
+        const serverKey = normalizeSmmServerKey(req.query?.server) || null;
+        const platforms = getSmmPlatformsCatalog(appStore, lang, serverKey).map((p) => ({
           key: p.key,
           name: p.name,
           icon: p.icon,
@@ -1404,8 +1419,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
       if (req.method === "GET" && requestUrl.pathname === "/webapp/social-boost/categories") {
         const lang = String(req.query?.lang || "ar").toLowerCase() === "en" ? "en" : "ar";
+        const serverKey = normalizeSmmServerKey(req.query?.server) || null;
         const platformKey = String(req.query?.platform || "").toLowerCase();
-        const cats = getSmmCategoriesForPlatform(appStore, platformKey, lang);
+        const cats = getSmmCategoriesForPlatform(appStore, platformKey, lang, serverKey);
         const totalCount = cats.reduce((sum, c) => sum + Number(c.count || 0), 0);
         const categories = cats.length > 1
           ? [
@@ -1435,33 +1451,43 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
       if (req.method === "GET" && requestUrl.pathname === "/webapp/social-boost/services") {
         const lang = String(req.query?.lang || "ar").toLowerCase() === "en" ? "en" : "ar";
+        const serverKey = normalizeSmmServerKey(req.query?.server) || null;
         const platformKey = String(req.query?.platform || "").toLowerCase();
         const categoryKey = String(req.query?.category || "").toLowerCase();
         const query = String(req.query?.q || "").trim();
 
         let list = [];
         if (query) {
-          list = searchSmmServices(query, appStore, 60);
+          list = searchSmmServices(query, appStore, 60, serverKey);
         } else if (categoryKey === "all") {
           list = getEffectiveSmmCatalog(appStore, { includeDisabled: false })
-            .filter((s) => s.platformKey === platformKey)
+            .filter((s) => s.platformKey === platformKey && (!serverKey || s.serverKey === serverKey))
             .sort((a, b) => Number(a.pricePer1000Rub || 0) - Number(b.pricePer1000Rub || 0));
         } else {
-          list = getCachedSmmServicesByCategory(platformKey, categoryKey, appStore);
+          list = getCachedSmmServicesByCategory(platformKey, categoryKey, appStore, serverKey);
         }
 
         const services = list
           .map((cached) => {
             const unit = Number(cached?.pricePerUnitRub || 0);
             const per1k = Number(cached?.pricePer1000Rub || 0);
+            const srvKey = cached.serverKey || "s2";
             return {
               id: String(cached.serviceId),
-              name: lang === "ar" ? (cached.nameAr || cached.name) : (cached.nameEn || cached.name),
+              serverKey: srvKey,
+              serverLabel: getSmmServerLabel(srvKey, lang),
+              name: sanitizePublicSmmText(
+                lang === "ar" ? (cached.publicNameAr || cached.nameAr || cached.name) : (cached.publicNameEn || cached.nameEn || cached.name),
+                lang === "ar" ? "خدمة رشق" : "Boost Service"
+              ),
               pricePerUnitRub: Number.isFinite(unit) ? Number(unit.toFixed(6)) : 0,
               pricePer1000Rub: Number.isFinite(per1k) ? Number(per1k.toFixed(2)) : 0,
               sellUsdPer1000: Number(cached.sellUsdPer1000 || 0),
               min: Number(cached.min || 1),
               max: Number(cached.max || 100000),
+              estimatedTime: lang === "en"
+                ? (cached.estimatedTimeEn || formatEstimatedTime(cached.averageTime || cached.estimatedTime, "en"))
+                : (cached.estimatedTimeAr || formatEstimatedTime(cached.averageTime || cached.estimatedTime, "ar")),
               refill: Boolean(cached.refill),
               isManual: Boolean(cached.isManual),
             };
@@ -1488,6 +1514,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const serviceId = String(payload?.service_id || "").trim();
             const link = String(payload?.link || "").trim();
             const quantity = Math.floor(Number(payload?.quantity || 0));
+            const requestedSrv = normalizeSmmServerKey(payload?.server_key) || null;
             const user = appStore.findUserById(userId);
             const cached = getCachedSmmServiceById(serviceId, appStore);
             if (!user || !cached || !link || !Number.isFinite(quantity) || quantity <= 0) {
@@ -1514,10 +1541,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               res.end(JSON.stringify({ ok: false, error: "insufficient_balance", need: total, balance: Number(user.balance || 0) }));
               return;
             }
-            const order = await createSmmOrder({ serviceId, link, quantity, appStore });
+            const serverKey = requestedSrv || cached.serverKey || "s2";
+            const order = await createSmmOrder({ serviceId, link, quantity, appStore, serverKey });
             if (!order?.success) {
               res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
-              res.end(JSON.stringify({ ok: false, error: order?.error || "provider_failed" }));
+              res.end(JSON.stringify({ ok: false, error: "order_unavailable", message: "تعذر تنفيذ الطلب حالياً، يرجى المحاولة لاحقاً أو اختيار السيرفر الآخر." }));
               return;
             }
             appStore.deductBalance(userId, total);
@@ -1533,23 +1561,49 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               ? Math.max(0, Number((total - supplierCostUsd * rubRateSmm).toFixed(2)))
               : (smmMargin > 0 ? Math.max(0, Number((total - total / (1 + smmMargin / 100)).toFixed(2))) : 0);
 
+            const finalServerKey = order.serverKey || serverKey;
+            const finalServerLabelAr = getSmmServerLabel(finalServerKey, "ar");
+            const safeServiceName = sanitizePublicSmmText(cached.publicNameAr || cached.nameAr || cached.name, "خدمة رشق");
+            const estimatedTime = cached.estimatedTimeAr || formatEstimatedTime(cached.averageTime || cached.estimatedTime, "ar");
+
             appStore.addProfit(profitRub);
             const tx = appStore.addTransaction({
               type: "social_boost_order",
               userId,
               serviceKey: "social_boost",
-              providerKey: order.providerId || (order.manual ? "manual" : "smmtigers"),
-              providerName: order.providerName || cached.providerName || "SMMTigers",
+              serverKey: finalServerKey,
+              serverLabel: finalServerLabelAr,
+              providerKey: order.providerId || (order.manual ? "manual" : "smm"),
+              providerName: order.providerName || cached.providerName || "",
               serviceId: String(cached.serviceId),
-              serviceName: String(cached.nameAr || cached.name || serviceId),
+              serviceName: safeServiceName,
               link,
               quantity,
               amount: total,
               profitRub,
               supplierCostUsd,
+              estimatedTime,
               providerOrderId: String(order.orderId || ""),
               status: order.manual ? "pending" : "completed",
             });
+
+            const internalOrderId = String(tx?.id || order.orderId || "");
+            const updatedUser = appStore.findUserById(userId);
+
+            publishSocialBoostOrderSuccess(bot, {
+              orderId: internalOrderId,
+              serverKey: finalServerKey,
+              serverLabel: finalServerLabelAr,
+              platformLabel: cached.platformLabelAr || "خدمات التواصل",
+              serviceName: safeServiceName,
+              quantity,
+              amountRub: total,
+              amountLabel: `${total.toFixed(2)} ₽`,
+              estimatedTime,
+              userId,
+              username: user.username || "",
+              manual: Boolean(order.manual),
+            }).catch(() => {});
 
             if (order.manual && ADMIN_ID) {
               safeTelegramCall(
@@ -1559,11 +1613,12 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                     [
                       "🛠️ <b>طلب رشق يدوي جديد (WebApp)</b>",
                       `👤 العميل: <code>${userId}</code>`,
-                      `📦 الخدمة: <b>${cached.nameAr || serviceId}</b>`,
+                      `🖥️ السيرفر: <b>${finalServerLabelAr}</b>`,
+                      `📦 الخدمة: <b>${safeServiceName}</b>`,
                       `🔢 الكمية: <b>${quantity}</b>`,
                       `🔗 الرابط: <code>${link}</code>`,
                       `💰 المدفوع: <b>${total} RUB</b>`,
-                      `🆔 العملية: <code>${tx.id}</code>`,
+                      `🆔 العملية: <code>${internalOrderId}</code>`,
                     ].join("\n"),
                     {
                       parse_mode: "HTML",
@@ -1585,8 +1640,13 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             res.end(
               JSON.stringify({
                 ok: true,
-                order_id: String(order.orderId || ""),
+                order_id: internalOrderId,
+                internal_order_id: internalOrderId,
                 tx_id: String(tx.id || ""),
+                server_key: finalServerKey,
+                server_label: finalServerLabelAr,
+                estimated_time: estimatedTime,
+                remaining_balance: Number(updatedUser?.balance ?? 0),
                 manual: Boolean(order.manual),
                 charged_rub: total,
               })

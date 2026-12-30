@@ -116,6 +116,8 @@ const {
   checkSmmOrderStatus,
   requestSmmOrderRefill,
   getPlatformDef,
+  normalizeSmmServerKey,
+  sanitizePublicSmmText,
   PLATFORM_DEFS,
   CATEGORY_DEFS,
   CATEGORY_ORDER,
@@ -3218,8 +3220,12 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           return true;
         }
 
-        if (query.data === "sb:search") {
-          setUserState(user.userId, "SMM_AWAIT_SEARCH", {});
+        if (query.data === "sb:search" || query.data.startsWith("sb:sq:")) {
+          const serverKey = query.data.startsWith("sb:sq:")
+            ? normalizeSmmServerKey(query.data.split(":")[2]) || null
+            : null;
+          setUserState(user.userId, "SMM_AWAIT_SEARCH", serverKey ? { serverKey } : {});
+          const backCb = serverKey ? `sb:v:${serverKey}` : "service:social_boost";
           await safeTelegramCall("sb.searchPrompt", () =>
             bot.sendMessage(
               chatId,
@@ -3227,7 +3233,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
               {
                 parse_mode: "HTML",
                 reply_markup: {
-                  inline_keyboard: [[{ text: "🔙 إلغاء", callback_data: "service:social_boost" }]],
+                  inline_keyboard: [[{ text: "🔙 إلغاء", callback_data: backCb }]],
                 },
               }
             )
@@ -3235,31 +3241,53 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           return true;
         }
 
+        if (query.data.startsWith("sb:v:")) {
+          clearUserState(user.userId);
+          const serverKey = normalizeSmmServerKey(query.data.split(":")[2]) || "s2";
+          await sendSocialBoostMenu(bot, chatId, user, { messageId, appStore, serverKey });
+          return true;
+        }
+
         if (query.data.startsWith("sb:p:")) {
           clearUserState(user.userId);
-          const platformKey = query.data.split(":")[2];
-          await sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, { messageId, appStore });
+          const parts = query.data.split(":");
+          const maybeSrv = normalizeSmmServerKey(parts[2]);
+          const serverKey = maybeSrv || "s2";
+          const platformKey = maybeSrv ? parts[3] : parts[2];
+          await sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, { messageId, appStore, serverKey });
           return true;
         }
 
         if (query.data.startsWith("sb:c:")) {
           clearUserState(user.userId);
-          const [, , platformKey, categoryKey] = query.data.split(":");
-          await sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, { messageId, appStore, page: 1 });
+          const parts = query.data.split(":");
+          const maybeSrv = normalizeSmmServerKey(parts[2]);
+          const serverKey = maybeSrv || "s2";
+          const platformKey = maybeSrv ? parts[3] : parts[2];
+          const categoryKey = maybeSrv ? parts[4] : parts[3];
+          await sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, { messageId, appStore, serverKey, page: 1 });
           return true;
         }
 
         if (query.data.startsWith("sb:sp:")) {
           clearUserState(user.userId);
-          const [, , platformKey, categoryKey, pageStr] = query.data.split(":");
+          const parts = query.data.split(":");
+          const maybeSrv = normalizeSmmServerKey(parts[2]);
+          const serverKey = maybeSrv || "s2";
+          const platformKey = maybeSrv ? parts[3] : parts[2];
+          const categoryKey = maybeSrv ? parts[4] : parts[3];
+          const pageStr = maybeSrv ? parts[5] : parts[4];
           const page = parseInt(pageStr, 10) || 1;
-          await sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, { messageId, appStore, page });
+          await sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, { messageId, appStore, serverKey, page });
           return true;
         }
 
         if (query.data.startsWith("sb:s:")) {
-          const serviceId = query.data.split(":").slice(2).join(":");
-          await sendSocialBoostServiceDetails(bot, chatId, user, null, null, serviceId, { messageId, appStore });
+          const parts = query.data.split(":");
+          const maybeSrv = normalizeSmmServerKey(parts[2]);
+          const serverKey = maybeSrv || null;
+          const serviceId = maybeSrv ? parts.slice(3).join(":") : parts.slice(2).join(":");
+          await sendSocialBoostServiceDetails(bot, chatId, user, null, null, serviceId, { messageId, appStore, serverKey });
           return true;
         }
 
@@ -3273,12 +3301,12 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           const st = await checkSmmOrderStatus(tx.providerOrderId, { providerId: tx.providerKey, appStore });
           if (st.ok) {
             await bot.answerCallbackQuery(query.id, {
-              text: `📊 الحالة: ${st.status}\n📍 البداية: ${st.startCount ?? "-"}\n⏳ المتبقي: ${st.remains ?? "-"}`,
+              text: `📊 الحالة: ${sanitizePublicSmmText(st.status, "قيد التنفيذ")}\n📍 البداية: ${st.startCount ?? "-"}\n⏳ المتبقي: ${st.remains ?? "-"}`,
               show_alert: true,
             });
           } else {
             await bot.answerCallbackQuery(query.id, {
-              text: `⚠️ تعذر تحديث الحالة الآن (${st.error || "حاول لاحقاً"})`,
+              text: "⚠️ تعذر تحديث الحالة الآن، يرجى المحاولة لاحقاً.",
               show_alert: true,
             });
           }
@@ -3294,7 +3322,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           }
           const rf = await requestSmmOrderRefill(tx.providerOrderId, { providerId: tx.providerKey, appStore });
           await bot.answerCallbackQuery(query.id, {
-            text: rf.ok ? "✅ تم إرسال طلب التعويض (Refill) بنجاح!" : `⚠️ ${rf.error || "التعويض غير متاح حالياً لهذا الطلب"}`,
+            text: rf.ok ? "✅ تم إرسال طلب التعويض (Refill) بنجاح!" : "⚠️ التعويض غير متاح حالياً لهذا الطلب.",
             show_alert: true,
           });
           return true;

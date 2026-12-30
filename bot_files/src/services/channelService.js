@@ -529,6 +529,89 @@ async function checkChannelsBotAdminStatus(bot) {
   );
 }
 
+const publishedBoostOrders = new Set();
+
+/**
+ * Publish a formatted Social Boost (SMM) order notification to ACTIVATIONS_CHANNEL_ID.
+ * Strictly displays only public server labels ("سيرفر 1" / "سيرفر 2"), never real provider names.
+ */
+async function publishSocialBoostOrderSuccess(bot, payload = {}, appContext = null) {
+  try {
+    const orderId = String(payload.orderId || "").trim();
+    if (orderId) {
+      if (publishedBoostOrders.has(orderId)) return false;
+      publishedBoostOrders.add(orderId);
+      if (publishedBoostOrders.size > 5000) {
+        const first = publishedBoostOrders.values().next().value;
+        publishedBoostOrders.delete(first);
+      }
+    }
+
+    const serverLabel = escapeHtml(payload.serverLabel || (payload.serverKey === "s1" ? "سيرفر 1" : "سيرفر 2"));
+    const platformLabel = escapeHtml(payload.platformLabel || "خدمات التواصل");
+    const serviceName = escapeHtml(payload.serviceName || "خدمة رشق");
+    const quantity = escapeHtml(String(payload.quantity ?? "—"));
+    const amountLabel = escapeHtml(payload.amountLabel || `${Number(payload.amountRub || 0).toFixed(2)} ₽`);
+    const estimatedTime = escapeHtml(payload.estimatedTime || "حسب ضغط السيرفر");
+    const userId = escapeHtml(String(payload.userId || "0"));
+    const cleanUsername = String(payload.username || "").replace(/^@/, "").trim();
+    const customerTag = cleanUsername
+      ? `<tg-spoiler>${userId}</tg-spoiler> (@${escapeHtml(cleanUsername)})`
+      : `<tg-spoiler>${userId}</tg-spoiler>`;
+    const createdAt = formatTimestamp(payload.createdAt || new Date());
+    const statusText = payload.manual ? "قيد المراجعة والتنفيذ اليدوي ⏳" : "تم استلام الطلب وجارٍ التنفيذ ✅";
+
+    const text = [
+      `<b>TopSIM | طلب رشق جديد</b>`,
+      `━━━━━━━━━━━━━━━━━━━`,
+      `🆔 <b>رقم الطلب:</b> <code>${escapeHtml(orderId || "—")}</code>`,
+      `🖥️ <b>السيرفر:</b> ${serverLabel}`,
+      `📂 <b>نوع الخدمة:</b> ${platformLabel} — ${serviceName}`,
+      `📗 <b>الكمية:</b> <code>${quantity}</code>`,
+      `💰 <b>المبلغ:</b> <code>${amountLabel}</code>`,
+      `⏱ <b>الوقت المقدر:</b> ${estimatedTime}`,
+      `👤 <b>العميل:</b> ${customerTag}`,
+      `🕒 <b>الوقت:</b> <code>${createdAt}</code>`,
+      `📌 <b>الحالة:</b> ${statusText}`,
+      `━━━━━━━━━━━━━━━━━━━`,
+    ].join("\n");
+
+    const botUsername = await resolveBotUsername(bot, appContext);
+    const reply_markup = botUsername
+      ? {
+          inline_keyboard: [
+            [
+              {
+                text: "🚀 اطلب خدمة رشق الآن",
+                url: `https://t.me/${botUsername}`,
+              },
+            ],
+          ],
+        }
+      : undefined;
+
+    const activationsChannel = REQUIRED_CHANNELS.find((c) => c.key === "activations") || {
+      key: "activations",
+      chatId: getTargetActivationsChannel(),
+      fallbackChatId: "@TopSiMMM",
+    };
+
+    await safeTelegramCall("publishSocialBoostOrderSuccess", () =>
+      callWithChannelFallback(activationsChannel, (targetChatId) =>
+        bot.sendMessage(targetChatId, text, {
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+          ...(reply_markup ? { reply_markup } : {}),
+        })
+      )
+    );
+    return true;
+  } catch (err) {
+    warnChannelOnce("publish_smm_err", `Failed to publish SMM order card: ${err?.message || err}`);
+    return false;
+  }
+}
+
 module.exports = {
   REQUIRED_CHANNELS,
   getTargetActivationsChannel,
@@ -538,4 +621,5 @@ module.exports = {
   buildForceJoinPayload,
   ensureUserSubscribed,
   publishActivationSuccess,
+  publishSocialBoostOrderSuccess,
 };

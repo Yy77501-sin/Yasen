@@ -87,12 +87,39 @@ function getVirtualNumberCountryDetailsKeyboard(appName, countryId, pageIndex, l
   };
 }
 
-function getSocialBoostPlatformsKeyboard(platforms, lang = "ar") {
+function getSocialBoostServersKeyboard(servers, lang = "ar") {
+  const list = Array.isArray(servers) && servers.length
+    ? servers
+    : [
+        { key: "s1", icon: "1️⃣", label_ar: "سيرفر 1", label_en: "Server 1", count: 0 },
+        { key: "s2", icon: "2️⃣", label_ar: "سيرفر 2", label_en: "Server 2", count: 0 },
+      ];
+
+  const rows = list.map((srv) => {
+    const label = lang === "en" ? (srv.label_en || srv.name) : (srv.label_ar || srv.name);
+    const countTag = Number(srv.count || 0) > 0 ? ` (${srv.count})` : "";
+    return [
+      {
+        text: `${srv.icon || "🖥️"} ${label}${countTag}`,
+        callback_data: `sb:v:${srv.key}`,
+      },
+    ];
+  });
+
+  rows.push([
+    { text: lang === "ar" ? "🔙 القائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" },
+  ]);
+
+  return { inline_keyboard: rows };
+}
+
+function getSocialBoostPlatformsKeyboard(platforms, lang = "ar", serverKey = "s2") {
+  const srv = serverKey === "s1" ? "s1" : "s2";
   const rows = [];
   rows.push([
     {
-      text: lang === "ar" ? "🔍 بحث سريع عن خدمة رشق..." : "🔍 Quick Search SMM Services...",
-      callback_data: "sb:search",
+      text: lang === "ar" ? "🔍 بحث سريع عن خدمة رشق..." : "🔍 Quick Search Services...",
+      callback_data: `sb:sq:${srv}`,
     },
   ]);
 
@@ -104,20 +131,22 @@ function getSocialBoostPlatformsKeyboard(platforms, lang = "ar") {
         const countTag = Number(platform.count || 0) > 0 ? ` (${platform.count})` : "";
         return {
           text: `${platform.icon || "🚀"} ${label}${countTag}`,
-          callback_data: `sb:p:${platform.key}`,
+          callback_data: `sb:p:${srv}:${platform.key}`,
         };
       })
     );
   }
 
   rows.push([
-    { text: lang === "ar" ? "🔙 القائمة الرئيسية" : "🔙 Main Menu", callback_data: "menu:main" },
+    { text: lang === "ar" ? "🔙 السيرفرات" : "🔙 Servers", callback_data: "service:social_boost" },
+    { text: lang === "ar" ? "🏠 الرئيسية" : "🏠 Main", callback_data: "menu:main" },
   ]);
 
   return { inline_keyboard: rows };
 }
 
-function getSocialBoostCategoriesKeyboard(platform, lang = "ar") {
+function getSocialBoostCategoriesKeyboard(platform, lang = "ar", serverKey = "s2") {
+  const srv = serverKey === "s1" ? "s1" : "s2";
   const cats = Array.isArray(platform?.categories) ? platform.categories : [];
   const mainCats = cats.filter((c) => c.key !== "all");
   const allCat = cats.find((c) => c.key === "all");
@@ -131,7 +160,7 @@ function getSocialBoostCategoriesKeyboard(platform, lang = "ar") {
         const countTag = Number(category.count || 0) > 0 ? ` (${category.count})` : "";
         return {
           text: `${category.icon || "📌"} ${label}${countTag}`,
-          callback_data: `sb:c:${platform.key}:${category.key}`,
+          callback_data: `sb:c:${srv}:${platform.key}:${category.key}`,
         };
       })
     );
@@ -141,21 +170,22 @@ function getSocialBoostCategoriesKeyboard(platform, lang = "ar") {
     rows.push([
       {
         text: `${allCat.icon || "🚀"} ${lang === "ar" ? allCat.label_ar : allCat.label_en}${Number(allCat.count || 0) > 0 ? ` (${allCat.count})` : ""}`,
-        callback_data: `sb:c:${platform.key}:all`,
+        callback_data: `sb:c:${srv}:${platform.key}:all`,
       },
     ]);
   }
 
   rows.push([
-    { text: lang === "ar" ? "🔍 بحث" : "🔍 Search", callback_data: "sb:search" },
-    { text: lang === "ar" ? "🔙 المنصات" : "🔙 Platforms", callback_data: "service:social_boost" },
+    { text: lang === "ar" ? "🔍 بحث" : "🔍 Search", callback_data: `sb:sq:${srv}` },
+    { text: lang === "ar" ? "🔙 المنصات" : "🔙 Platforms", callback_data: `sb:v:${srv}` },
     { text: lang === "ar" ? "🏠 الرئيسية" : "🏠 Main", callback_data: "menu:main" },
   ]);
 
   return { inline_keyboard: rows };
 }
 
-function getSocialBoostServicesKeyboard(services, platformKey, categoryKey, lang = "ar", pagination = null) {
+function getSocialBoostServicesKeyboard(services, platformKey, categoryKey, lang = "ar", pagination = null, serverKey = "s2") {
+  const srv = serverKey === "s1" ? "s1" : "s2";
   const rows = services.map((service) => ([{ text: service.text, callback_data: service.callback_data }]));
 
   if (pagination && pagination.totalPages > 1) {
@@ -163,7 +193,7 @@ function getSocialBoostServicesKeyboard(services, platformKey, categoryKey, lang
     if (pagination.currentPage > 1) {
       pageNav.push({
         text: lang === "ar" ? "⬅️ السابق" : "⬅️ Prev",
-        callback_data: `sb:sp:${platformKey}:${categoryKey}:${pagination.currentPage - 1}`,
+        callback_data: `sb:sp:${srv}:${platformKey}:${categoryKey}:${pagination.currentPage - 1}`,
       });
     }
     pageNav.push({
@@ -173,15 +203,15 @@ function getSocialBoostServicesKeyboard(services, platformKey, categoryKey, lang
     if (pagination.currentPage < pagination.totalPages) {
       pageNav.push({
         text: lang === "ar" ? "التالي ➡️" : "Next ➡️",
-        callback_data: `sb:sp:${platformKey}:${categoryKey}:${pagination.currentPage + 1}`,
+        callback_data: `sb:sp:${srv}:${platformKey}:${categoryKey}:${pagination.currentPage + 1}`,
       });
     }
     rows.push(pageNav);
   }
 
   rows.push([
-    { text: lang === "ar" ? "🔍 بحث" : "🔍 Search", callback_data: "sb:search" },
-    { text: lang === "ar" ? "🔙 الأقسام" : "🔙 Categories", callback_data: `sb:p:${platformKey}` },
+    { text: lang === "ar" ? "🔍 بحث" : "🔍 Search", callback_data: `sb:sq:${srv}` },
+    { text: lang === "ar" ? "🔙 الأقسام" : "🔙 Categories", callback_data: `sb:p:${srv}:${platformKey}` },
     { text: lang === "ar" ? "🏠 الرئيسية" : "🏠 Main", callback_data: "menu:main" },
   ]);
 
@@ -356,6 +386,7 @@ module.exports = {
   getVirtualNumbersProviderAppsKeyboard,
   getVirtualNumbersCountriesKeyboard,
   getVirtualNumberCountryDetailsKeyboard,
+  getSocialBoostServersKeyboard,
   getSocialBoostPlatformsKeyboard,
   getSocialBoostCategoriesKeyboard,
   getSocialBoostServicesKeyboard,
