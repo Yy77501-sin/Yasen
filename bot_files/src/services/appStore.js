@@ -12,6 +12,14 @@ const {
   setRuntimeCustomEmojisConfig,
   buildDefaultCustomEmojisConfig,
 } = require("./customEmojiService");
+const {
+  hashApiKey,
+  safeHexEqual,
+  generateNewApiKey,
+  buildKeyRecord,
+  revealUserApiKey,
+  getTodayDateKey,
+} = require("./apiKeyService");
 
 function safeGetAccounting() {
   try {
@@ -457,6 +465,19 @@ class AppStore {
       notifyPromotions: user.notifyPromotions !== false,
       redeemedGiftCodes: Array.isArray(user.redeemedGiftCodes) ? user.redeemedGiftCodes : [],
       apiKey: typeof user.apiKey === "string" ? user.apiKey : "",
+      apiKeyHash: typeof user.apiKeyHash === "string" ? user.apiKeyHash : "",
+      apiKeyEnc: typeof user.apiKeyEnc === "string" ? user.apiKeyEnc : "",
+      apiKeyPrefix: typeof user.apiKeyPrefix === "string" ? user.apiKeyPrefix : "",
+      apiKeyLast4: typeof user.apiKeyLast4 === "string" ? user.apiKeyLast4 : "",
+      apiKeyCreatedAt: user.apiKeyCreatedAt || null,
+      apiPaused: Boolean(user.apiPaused),
+      apiDailyLimitRub: Math.max(0, Number(user.apiDailyLimitRub || 0)),
+      apiAllowedIps: Array.isArray(user.apiAllowedIps) ? user.apiAllowedIps.map((x) => String(x || "").trim()).filter(Boolean) : [],
+      apiDiscountPercent: Math.max(0, Math.min(50, Number(user.apiDiscountPercent || 0))),
+      apiOrdersCount: Math.max(0, Number(user.apiOrdersCount || 0)),
+      apiOrdersTodayCount: Math.max(0, Number(user.apiOrdersTodayCount || 0)),
+      apiSpentTodayRub: Math.max(0, Number(user.apiSpentTodayRub || 0)),
+      apiUsageDate: typeof user.apiUsageDate === "string" ? user.apiUsageDate : "",
       lastSeenAt: user.lastSeenAt || new Date().toISOString(),
       createdAt: user.createdAt || new Date().toISOString(),
     };
@@ -569,21 +590,84 @@ class AppStore {
       return null;
     }
 
-    if (user.apiKey && !regenerate) {
-      return user.apiKey;
+    if (!regenerate) {
+      // Seamless migration if an older record still holds plaintext apiKey
+      if (!user.apiKeyHash && user.apiKey && String(user.apiKey).trim()) {
+        const legacyPlain = String(user.apiKey).trim();
+        Object.assign(user, buildKeyRecord(legacyPlain));
+        user.lastSeenAt = new Date().toISOString();
+        this.persistAll();
+        return legacyPlain;
+      }
+      if (user.apiKeyHash) {
+        const revealed = revealUserApiKey(user);
+        if (revealed) return revealed;
+      }
     }
 
-    const newKey = `vx_${crypto.randomBytes(20).toString("hex")}`;
-    user.apiKey = newKey;
+    const newKey = generateNewApiKey();
+    Object.assign(user, buildKeyRecord(newKey));
+    user.apiPaused = false;
     user.lastSeenAt = new Date().toISOString();
     this.persistAll();
     return newKey;
   }
 
+  getUserPlainApiKey(userId) {
+    const user = this.findUserById(userId);
+    if (!user) return "";
+    if (!user.apiKeyHash && user.apiKey && String(user.apiKey).trim()) {
+      const legacyPlain = String(user.apiKey).trim();
+      Object.assign(user, buildKeyRecord(legacyPlain));
+      this.persistAll();
+      return legacyPlain;
+    }
+    return revealUserApiKey(user);
+  }
+
+  setUserApiPaused(userId, paused) {
+    return this.updateUser(userId, { apiPaused: Boolean(paused) });
+  }
+
+  setUserApiDailyLimit(userId, limitRub) {
+    const n = Number(limitRub);
+    const safeLimit = Number.isFinite(n) && n > 0 ? Math.min(1000000, Number(n.toFixed(2))) : 0;
+    return this.updateUser(userId, { apiDailyLimitRub: safeLimit });
+  }
+
+  setUserApiAllowedIps(userId, ips) {
+    const list = Array.isArray(ips)
+      ? Array.from(new Set(ips.map((x) => String(x || "").trim()).filter(Boolean))).slice(0, 20)
+      : [];
+    return this.updateUser(userId, { apiAllowedIps: list });
+  }
+
+  recordUserApiOrder(userId, amountRub) {
+    const user = this.findUserById(userId);
+    if (!user) return null;
+    const todayKey = getTodayDateKey();
+    const sameDay = user.apiUsageDate === todayKey;
+    const amount = Math.max(0, Number(amountRub || 0));
+    user.apiUsageDate = todayKey;
+    user.apiOrdersCount = Number(user.apiOrdersCount || 0) + 1;
+    user.apiOrdersTodayCount = (sameDay ? Number(user.apiOrdersTodayCount || 0) : 0) + 1;
+    user.apiSpentTodayRub = Number(((sameDay ? Number(user.apiSpentTodayRub || 0) : 0) + amount).toFixed(2));
+    user.lastSeenAt = new Date().toISOString();
+    this.persistAll();
+    return user;
+  }
+
   findUserByApiKey(apiKey) {
     const target = String(apiKey || "").trim();
     if (!target) return null;
-    return this.users.find((user) => user.apiKey && user.apiKey === target) || null;
+    const targetHash = hashApiKey(target);
+    return (
+      this.users.find((user) => {
+        if (user.apiKeyHash) return safeHexEqual(user.apiKeyHash, targetHash);
+        if (user.apiKey) return safeHexEqual(hashApiKey(user.apiKey), targetHash);
+        return false;
+      }) || null
+    );
   }
 
   addBalance(userId, amount) {

@@ -1,5 +1,5 @@
 const { t } = require("../locales");
-const { PUBLIC_BASE_URL, getRuntimePublicBaseUrl, TELEGRAM_WEBAPP_URL, SUPPORT_URL } = require("../config");
+const { PUBLIC_BASE_URL, getRuntimePublicBaseUrl, TELEGRAM_WEBAPP_URL, API_DOCS_URL, SUPPORT_URL } = require("../config");
 const { buildMenuButton } = require("../services/customEmojiService");
 
 function getVaultXWebAppUrl(lang = "ar") {
@@ -24,17 +24,38 @@ function getVaultXWebAppUrl(lang = "ar") {
   return `${base.replace(/\/+$/, "")}/webapp/app?lang=${safeLang}&v=${encodeURIComponent(version)}`;
 }
 
+function getApiDocsWebAppUrl(lang = "ar") {
+  const version = String(process.env.WEBAPP_VERSION || "2026-12-30-1");
+  const safeLang = lang === "en" ? "en" : "ar";
+  const explicit = String(API_DOCS_URL || "").trim();
+  if (explicit && /^https:\/\//i.test(explicit)) {
+    try {
+      const u = new URL(explicit);
+      u.searchParams.set("lang", safeLang);
+      u.searchParams.set("v", version);
+      return u.toString();
+    } catch (_) {
+      const hasQuery = explicit.includes("?");
+      return `${explicit}${hasQuery ? "&" : "?"}lang=${safeLang}&v=${encodeURIComponent(version)}`;
+    }
+  }
+  const base = String(
+    (typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "") || PUBLIC_BASE_URL || ""
+  ).trim();
+  if (!base || !/^https:\/\//i.test(base)) return "";
+  return `${base.replace(/\/+$/, "")}/webapp/api-docs?lang=${safeLang}&v=${encodeURIComponent(version)}`;
+}
+
 function getMainMenuKeyboard(lang = "ar", options = {}) {
   const isAr = lang === "ar";
   const L = {
+    digital_hub: isAr ? "🟢 الرشق والخدمات الرقمية" : "🟢 Boost & Digital Services",
     whatsapp_ready: isAr ? "جاهز WhatsApp" : "Ready WhatsApp",
     telegram_ready: isAr ? "جاهز Telegram" : "Ready Telegram",
     recharge: isAr ? "شحن الرصيد" : "Add Funds",
-    transfer: isAr ? "تحويل الرصيد" : "Transfer Balance",
     account: isAr ? "حسابي" : "My Account",
-    social_boost: isAr ? "رشق التطبيقات" : "App Boost",
     support: isAr ? "الدعم والمساعدة" : "Support & Help",
-    api_key: "API KEY",
+    api_key: "API",
     more: isAr ? "المزيد ..." : "More ...",
     policy: isAr ? "سياسة الاستخدام" : "Usage Policy",
     admin: isAr ? "لوحة الإدارة (للمالك فقط)" : "Owner Admin Panel",
@@ -43,20 +64,19 @@ function getMainMenuKeyboard(lang = "ar", options = {}) {
 
   const rows = [
     [
+      buildMenuButton(L.digital_hub, "btn_smm", { callback_data: "menu:digital_hub", style: "success" }),
+    ],
+    [
       buildMenuButton(L.whatsapp_ready, "btn_whatsapp", { callback_data: "service:whatsapp_ready", style: "success" }),
       buildMenuButton(L.telegram_ready, "btn_telegram", { callback_data: "service:telegram_ready", style: "success" }),
     ],
     [
       buildMenuButton(L.recharge, "btn_topup", { callback_data: "service:balance_topup", style: "primary" }),
-      buildMenuButton(L.social_boost, "btn_smm", { callback_data: "service:social_boost", style: "success" }),
-    ],
-    [
       buildMenuButton(L.account, "btn_account", { callback_data: "menu:account", style: "primary" }),
-      buildMenuButton(L.transfer, "btn_transfer", { callback_data: "action:transfer_balance", style: "primary" }),
     ],
     [
       buildMenuButton(L.support, "btn_support", { url: SUPPORT_URL }),
-      buildMenuButton(L.api_key, "btn_api_key", { callback_data: "menu:api_key" }),
+      buildMenuButton(L.api_key, "btn_api_key", { callback_data: "menu:api_key", style: "primary" }),
     ],
     [
       buildMenuButton(L.more, "btn_more", { callback_data: "menu:more" }),
@@ -92,19 +112,95 @@ function getPersistentHomeReplyKeyboard(lang = "ar") {
   };
 }
 
-function getApiKeyMenuKeyboard(lang = "ar", hasKey = false) {
+function getDigitalHubKeyboard(lang = "ar") {
   const isAr = lang === "ar";
   return {
     inline_keyboard: [
       [
         {
-          text: hasKey
-            ? (isAr ? "🔄 تجديد المفتاح (API KEY)" : "🔄 Regenerate API KEY")
-            : (isAr ? "✨ إنشاء مفتاح (API KEY)" : "✨ Generate API KEY"),
-          callback_data: hasKey ? "api_key:regenerate" : "api_key:generate",
+          text: isAr ? "🚀 رشق الحسابات والتطبيقات" : "🚀 Social Boost",
+          callback_data: "service:social_boost",
+          style: "success",
         },
       ],
-      [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
+      [
+        { text: isAr ? "🎮 شحن الألعاب والتطبيقات" : "🎮 Game & App Top-up", callback_data: "service:game_topup", style: "primary" },
+        { text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "topup:auto:stars", style: "primary" },
+      ],
+      [
+        { text: isAr ? "💎 حسابات بريميوم (Pro)" : "💎 Premium Accounts (Pro)", callback_data: "service:pro_accounts" },
+        { text: isAr ? "☁️ خدمات سحابية" : "☁️ Cloud Services", callback_data: "service:cloud_services" },
+      ],
+      [
+        { text: isAr ? "📧 إيميلات مؤقتة" : "📧 Temp Emails", callback_data: "service:temporary_emails" },
+        { text: isAr ? "💳 بطاقات افتراضية" : "💳 Virtual Cards", callback_data: "service:virtual_visa" },
+      ],
+      [
+        { text: t(lang, "common_back"), callback_data: "menu:main" },
+      ],
+    ],
+  };
+}
+
+function getApiKeyMenuKeyboard(lang = "ar", hasKeyOrOptions = false) {
+  const isAr = lang === "ar";
+  const opts = typeof hasKeyOrOptions === "object" && hasKeyOrOptions !== null
+    ? hasKeyOrOptions
+    : { hasKey: Boolean(hasKeyOrOptions), paused: false };
+  const hasKey = Boolean(opts.hasKey);
+  const paused = Boolean(opts.paused);
+  const docsUrl = getApiDocsWebAppUrl(lang);
+
+  const docsButton = docsUrl
+    ? { text: isAr ? "📄 مستندات API" : "📄 API Docs", web_app: { url: docsUrl }, style: "primary" }
+    : { text: isAr ? "📄 مستندات API" : "📄 API Docs", callback_data: "api_key:docs_fallback", style: "primary" };
+
+  if (!hasKey) {
+    return {
+      inline_keyboard: [
+        [
+          {
+            text: isAr ? "✨ إنشاء مفتاح API" : "✨ Generate API Key",
+            callback_data: "api_key:generate",
+            style: "success",
+          },
+        ],
+        [docsButton],
+        [{ text: isAr ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:main" }],
+      ],
+    };
+  }
+
+  return {
+    inline_keyboard: [
+      [docsButton],
+      [
+        { text: isAr ? "🔄 تغيير المفتاح" : "🔄 Change Key", callback_data: "api_key:regen_confirm" },
+      ],
+      [
+        { text: isAr ? "📊 الحد اليومي" : "📊 Daily Limit", callback_data: "api_key:daily_limit" },
+        { text: isAr ? "🛡 تقييد IP" : "🛡 IP Restriction", callback_data: "api_key:ip_lock" },
+      ],
+      [
+        paused
+          ? { text: isAr ? "▶️ استئناف" : "▶️ Resume", callback_data: "api_key:toggle_pause", style: "success" }
+          : { text: isAr ? "⏸ إيقاف مؤقت" : "⏸ Pause", callback_data: "api_key:toggle_pause", style: "danger" },
+      ],
+      [{ text: isAr ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:main" }],
+    ],
+  };
+}
+
+function getApiKeyRegenConfirmKeyboard(lang = "ar") {
+  const isAr = lang === "ar";
+  return {
+    inline_keyboard: [
+      [
+        { text: isAr ? "✅ نعم، تغيير المفتاح الآن" : "✅ Yes, Change Key Now", callback_data: "api_key:regenerate", style: "danger" },
+      ],
+      [
+        { text: isAr ? "🔙 إلغاء والرجوع" : "🔙 Cancel & Back", callback_data: "menu:api_key" },
+      ],
     ],
   };
 }
@@ -148,6 +244,9 @@ function getAccountMenuKeyboard(lang = "ar") {
   return {
     inline_keyboard: [
       [
+        { text: lang === "ar" ? "💸 تحويل الرصيد" : "💸 Transfer Balance", callback_data: "action:transfer_balance", style: "primary" },
+      ],
+      [
         { text: lang === "ar" ? "🛒 سجل عملياتي وطلباتي" : "🛒 My Orders & History", callback_data: "account:history" },
       ],
       [{ text: lang === "ar" ? "⚙️ إعدادات الإشعارات" : "⚙️ Notification Settings", callback_data: "account:notifications" }],
@@ -173,7 +272,7 @@ function getTransferMenuKeyboard(lang = "ar") {
     inline_keyboard: [
       [{ text: lang === "ar" ? "💸 بدء تحويل جديد" : "💸 Start New Transfer", callback_data: "transfer:start" }],
       [{ text: lang === "ar" ? "📜 سجل حوالاتي" : "📜 My Transfer History", callback_data: "transfer:history" }],
-      [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
+      [{ text: lang === "ar" ? "🔙 العودة لحسابي" : "🔙 Back to My Account", callback_data: "menu:account" }],
     ],
   };
 }
@@ -320,9 +419,13 @@ function getServicesManagementKeyboard(services, mode = "toggle", lang = "ar") {
 }
 
 module.exports = {
+  getVaultXWebAppUrl,
+  getApiDocsWebAppUrl,
   getMainMenuKeyboard,
   getPersistentHomeReplyKeyboard,
+  getDigitalHubKeyboard,
   getApiKeyMenuKeyboard,
+  getApiKeyRegenConfirmKeyboard,
   getPolicyMenuKeyboard,
   getMoreMenuKeyboard,
   getBackToMainMenuKeyboard,

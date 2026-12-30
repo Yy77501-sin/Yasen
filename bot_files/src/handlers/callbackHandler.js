@@ -3,6 +3,7 @@ const { getAccountingService } = require("../services/accountingService");
 const { SERVICE_KEYS } = require("../constants/menu");
 const { getArray, t, getUserLang } = require("../locales");
 const { escapeHtml, RUB_PER_USD, formatUsdInCurrency, getUserDisplayCurrency, formatUserBalance } = require("../utils/formatters");
+const { getUserApiStats } = require("../services/apiKeyService");
 const { sendPlaceholderReply } = require("../services/menuService");
 const {
   ensureUserSubscribed,
@@ -17,7 +18,9 @@ const {
 } = require("./startHandler");
 const {
   sendMainMenu,
+  sendDigitalHubMenu,
   sendApiKeyMenu,
+  sendApiKeyRegenConfirm,
   sendPolicyMenu,
   sendMoreMenu,
   sendAccountMenu,
@@ -2678,9 +2681,14 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         await sendMainMenu(bot, chatId, user, { messageId });
         return true;
 
+      case "menu:digital_hub":
+        clearUserState(user.userId);
+        await sendDigitalHubMenu(bot, chatId, user, { messageId });
+        return true;
+
       case "menu:api_key":
         clearUserState(user.userId);
-        await sendApiKeyMenu(bot, chatId, user, { messageId });
+        await sendApiKeyMenu(bot, chatId, user, { messageId, appStore });
         return true;
 
       case "menu:open_webapp": {
@@ -2696,16 +2704,35 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         return true;
       }
 
+      case "api_key:docs_fallback": {
+        const lang = getUserLang(user);
+        await safeTelegramCall("api_key.docs_fallback", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: lang === "ar"
+              ? "مستندات API المصغرة تحتاج رابط HTTPS (PUBLIC_BASE_URL أو API_DOCS_URL) في إعدادات Render."
+              : "API Docs Mini App requires an HTTPS PUBLIC_BASE_URL or API_DOCS_URL on Render.",
+            show_alert: true,
+          })
+        );
+        return true;
+      }
+
       case "api_key:generate": {
         appStore.ensureUserApiKey(user.userId, false);
         const refreshed = appStore.findUserById(user.userId) || user;
         await safeTelegramCall("api_key.generate", () =>
           bot.answerCallbackQuery(query.id, {
-            text: getUserLang(refreshed) === "ar" ? "✅ تم إنشاء مفتاح API KEY بنجاح" : "✅ API KEY generated",
+            text: getUserLang(refreshed) === "ar" ? "✅ تم إنشاء مفتاح API بنجاح" : "✅ API KEY generated",
             show_alert: false,
           })
         );
-        await sendApiKeyMenu(bot, chatId, refreshed, { messageId });
+        await sendApiKeyMenu(bot, chatId, refreshed, { messageId, appStore });
+        return true;
+      }
+
+      case "api_key:regen_confirm": {
+        clearUserState(user.userId);
+        await sendApiKeyRegenConfirm(bot, chatId, user, { messageId });
         return true;
       }
 
@@ -2714,11 +2741,101 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         const refreshed = appStore.findUserById(user.userId) || user;
         await safeTelegramCall("api_key.regenerate", () =>
           bot.answerCallbackQuery(query.id, {
-            text: getUserLang(refreshed) === "ar" ? "🔄 تم تجديد مفتاح API KEY وإلغاء القديم" : "🔄 API KEY regenerated",
+            text: getUserLang(refreshed) === "ar" ? "🔄 تم تغيير مفتاح API وإلغاء القديم" : "🔄 API KEY regenerated",
             show_alert: true,
           })
         );
-        await sendApiKeyMenu(bot, chatId, refreshed, { messageId });
+        await sendApiKeyMenu(bot, chatId, refreshed, { messageId, appStore });
+        return true;
+      }
+
+      case "api_key:toggle_pause": {
+        const fresh = appStore.findUserById(user.userId) || user;
+        const nextPaused = !Boolean(fresh.apiPaused);
+        if (typeof appStore.setUserApiPaused === "function") {
+          appStore.setUserApiPaused(user.userId, nextPaused);
+        }
+        const refreshed = appStore.findUserById(user.userId) || fresh;
+        const lang = getUserLang(refreshed);
+        await safeTelegramCall("api_key.toggle_pause", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: nextPaused
+              ? (lang === "en" ? "⏸ API key paused" : "⏸ تم إيقاف مفتاح API مؤقتاً")
+              : (lang === "en" ? "▶️ API key resumed" : "▶️ تم استئناف عمل مفتاح API"),
+            show_alert: false,
+          })
+        );
+        await sendApiKeyMenu(bot, chatId, refreshed, { messageId, appStore });
+        return true;
+      }
+
+      case "api_key:daily_limit": {
+        const fresh = appStore.findUserById(user.userId) || user;
+        const stats = getUserApiStats(fresh, appStore);
+        const lang = getUserLang(fresh);
+        setUserState(user.userId, "API_AWAIT_DAILY_LIMIT");
+        const curLimit = stats.dailyLimitRub > 0
+          ? `${stats.dailyLimitRub.toFixed(2)} ₽`
+          : (lang === "en" ? "Unlimited" : "غير محدود");
+        await safeTelegramCall("api_key.daily_limit", () =>
+          bot.sendMessage(
+            chatId,
+            lang === "en"
+              ? `📊 <b>Set Daily API Spending Limit</b>\n\nCurrent limit: <code>${curLimit}</code>\nToday spent: <code>${stats.todaySpent.toFixed(2)} ₽</code>\n\nSend the maximum daily amount in RUB (send <code>0</code> for unlimited, or <code>cancel</code> to go back):`
+              : `📊 <b>ضبط الحد اليومي لمفتاح API</b>\n\nالحد الحالي: <code>${curLimit}</code>\nالمنصرف اليوم: <code>${stats.todaySpent.toFixed(2)} ₽</code>\n\nأرسل أقصى مبلغ مسموح بصرفه يومياً بالروبل (أرسل <code>0</code> لجعله غير محدود، أو <code>إلغاء</code> للعودة):`,
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [[{ text: lang === "en" ? "🔙 Back to API" : "🔙 رجوع إلى API", callback_data: "menu:api_key" }]],
+              },
+            }
+          )
+        );
+        return true;
+      }
+
+      case "api_key:ip_lock": {
+        const fresh = appStore.findUserById(user.userId) || user;
+        const stats = getUserApiStats(fresh, appStore);
+        const lang = getUserLang(fresh);
+        setUserState(user.userId, "API_AWAIT_IP_ALLOWLIST");
+        const curIps = stats.allowedIps.length > 0
+          ? stats.allowedIps.map((ip) => escapeHtml(ip)).join(", ")
+          : (lang === "en" ? "All IPs allowed" : "الكل مسموح (غير مقيّد)");
+        await safeTelegramCall("api_key.ip_lock", () =>
+          bot.sendMessage(
+            chatId,
+            lang === "en"
+              ? `🛡 <b>IP Restriction for API Key</b>\n\nCurrent allowlist: <code>${curIps}</code>\n\nSend one or more IPv4/IPv6/CIDR addresses separated by spaces or commas.\nExamples: <code>1.2.3.4</code> or <code>1.2.3.4, 5.6.7.0/24</code>\nSend <code>all</code> to remove restrictions:`
+              : `🛡 <b>تقييد IP لمفتاح API</b>\n\nالعناوين الحالية: <code>${curIps}</code>\n\nأرسل عنوان IP أو أكثر (أو CIDR) مفصولة بمسافة أو فاصلة.\nمثال: <code>1.2.3.4</code> أو <code>1.2.3.4, 5.6.7.0/24</code>\nأرسل <code>الكل</code> لإلغاء القيد:`,
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: lang === "en" ? "🔓 Allow All IPs" : "🔓 إزالة القيد (السماح للكل)", callback_data: "api_key:ip_clear" }],
+                  [{ text: lang === "en" ? "🔙 Back to API" : "🔙 رجوع إلى API", callback_data: "menu:api_key" }],
+                ],
+              },
+            }
+          )
+        );
+        return true;
+      }
+
+      case "api_key:ip_clear": {
+        clearUserState(user.userId);
+        if (typeof appStore.setUserApiAllowedIps === "function") {
+          appStore.setUserApiAllowedIps(user.userId, []);
+        }
+        const refreshed = appStore.findUserById(user.userId) || user;
+        const lang = getUserLang(refreshed);
+        await safeTelegramCall("api_key.ip_clear", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: lang === "en" ? "🔓 IP restriction cleared" : "🔓 تم إزالة تقييد IP",
+            show_alert: false,
+          })
+        );
+        await sendApiKeyMenu(bot, chatId, refreshed, { messageId, appStore });
         return true;
       }
 

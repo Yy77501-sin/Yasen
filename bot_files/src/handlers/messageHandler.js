@@ -8,12 +8,14 @@ const {
 } = require("../services/providerManagementService");
 const {
   sendMainMenu,
+  sendApiKeyMenu,
   sendTransferHome,
   sendTransferConfirm,
   sendAdminPanel,
   sendServicePricesMenu,
   sendServiceToggleMenu,
 } = require("../services/profileService");
+const { parseIpAllowlistInput } = require("../services/apiKeyService");
 const {
   sendStarsCheckout,
   createCryptoInvoiceForRub,
@@ -85,6 +87,109 @@ async function safeSendHtmlOrText(bot, chatId, htmlText, plainFallbackText, opti
       logBotError("safeSendHtmlOrText", innerErr, { chatId });
       return null;
     }
+  }
+}
+
+async function handleApiSettingsTextInput(bot, msg, appStore) {
+  try {
+    const userId = msg.from?.id;
+    const state = getUserState(userId);
+    if (!state || (state.name !== "API_AWAIT_DAILY_LIMIT" && state.name !== "API_AWAIT_IP_ALLOWLIST")) {
+      return false;
+    }
+
+    const chatId = msg.chat.id;
+    const user = appStore.findUserById(userId) || appStore.getOrCreateUser(msg.from);
+    const lang = getUserLang(user);
+    const rawText = String(msg.text || "").trim();
+
+    if (/^(cancel|إلغاء|الغاء|رجوع|back)$/i.test(rawText)) {
+      clearUserState(userId);
+      await sendApiKeyMenu(bot, chatId, appStore.findUserById(userId) || user, { appStore });
+      return true;
+    }
+
+    if (state.name === "API_AWAIT_DAILY_LIMIT") {
+      const normalized = rawText
+        .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+        .replace(/,/g, ".")
+        .replace(/[^\d.]/g, "");
+      const value = Number(normalized);
+      if (!normalized || !Number.isFinite(value) || value < 0 || value > 1000000) {
+        await safeSendHtmlOrText(
+          bot,
+          chatId,
+          lang === "en"
+            ? "⚠️ Please send a valid non-negative number (0 = unlimited, max 1,000,000 RUB).\nSend <code>cancel</code> to go back."
+            : "⚠️ يرجى إرسال رقم صحيح غير سالب (<code>0</code> = غير محدود، الحد الأقصى 1,000,000 ₽).\nأرسل <code>إلغاء</code> للعودة.",
+          null,
+          {
+            reply_markup: {
+              inline_keyboard: [[{ text: lang === "en" ? "🔙 Back to API" : "🔙 رجوع إلى API", callback_data: "menu:api_key" }]],
+            },
+          }
+        );
+        return true;
+      }
+
+      const limitRub = value === 0 ? 0 : Number(value.toFixed(2));
+      appStore.setUserApiDailyLimit(userId, limitRub);
+      clearUserState(userId);
+      const updated = appStore.findUserById(userId) || user;
+      await safeSendHtmlOrText(
+        bot,
+        chatId,
+        lang === "en"
+          ? `✅ Daily API limit updated to: <b>${limitRub > 0 ? `${formatRuble(limitRub)} ₽` : "Unlimited"}</b>`
+          : `✅ تم تحديث الحد اليومي لمفتاح API إلى: <b>${limitRub > 0 ? `${formatRuble(limitRub)} ₽` : "غير محدود"}</b>`
+      );
+      await sendApiKeyMenu(bot, chatId, updated, { appStore });
+      return true;
+    }
+
+    if (state.name === "API_AWAIT_IP_ALLOWLIST") {
+      const parsed = parseIpAllowlistInput(rawText);
+      if (!parsed.ok) {
+        const msgHtml = parsed.error === "too_many_ips"
+          ? (lang === "en"
+              ? "⚠️ Maximum 20 IP addresses/CIDR rules allowed."
+              : "⚠️ الحد الأقصى المسموح به هو 20 عنوان IP.")
+          : (lang === "en"
+              ? `⚠️ Invalid IP address(es): <code>${escapeHtml((parsed.invalid || []).slice(0, 5).join(", "))}</code>\nExample: <code>1.2.3.4</code> or <code>1.2.3.0/24</code>\nSend <code>all</code> to allow all IPs.`
+              : `⚠️ عنوان IP غير صالح: <code>${escapeHtml((parsed.invalid || []).slice(0, 5).join(", "))}</code>\nمثال: <code>1.2.3.4</code> أو <code>1.2.3.0/24</code>\nأرسل <code>الكل</code> للسماح لجميع العناوين.`);
+        await safeSendHtmlOrText(bot, chatId, msgHtml, null, {
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: lang === "en" ? "🔓 Allow All IPs" : "🔓 إزالة القيد (السماح للكل)", callback_data: "api_key:ip_clear" }],
+              [{ text: lang === "en" ? "🔙 Back to API" : "🔙 رجوع إلى API", callback_data: "menu:api_key" }],
+            ],
+          },
+        });
+        return true;
+      }
+
+      appStore.setUserApiAllowedIps(userId, parsed.ips);
+      clearUserState(userId);
+      const updated = appStore.findUserById(userId) || user;
+      await safeSendHtmlOrText(
+        bot,
+        chatId,
+        parsed.ips.length > 0
+          ? (lang === "en"
+              ? `🛡 IP allowlist updated:\n<code>${escapeHtml(parsed.ips.join(", "))}</code>`
+              : `🛡 تم تفعيل تقييد IP بنجاح:\n<code>${escapeHtml(parsed.ips.join(", "))}</code>`)
+          : (lang === "en"
+              ? "🔓 IP restriction removed. All IPs are now allowed."
+              : "🔓 تم إزالة تقييد IP، أصبح المفتاح متاحاً من أي عنوان.")
+      );
+      await sendApiKeyMenu(bot, chatId, updated, { appStore });
+      return true;
+    }
+
+    return false;
+  } catch (error) {
+    logBotError("handleApiSettingsTextInput", error, { userId: msg.from?.id });
+    return false;
   }
 }
 
@@ -2126,6 +2231,11 @@ async function handleTextMessage(bot, msg, appStore) {
 
     const virtualNumbersTextHandled = await handleVirtualNumbersTextInput(bot, msg, appStore);
     if (virtualNumbersTextHandled) {
+      return;
+    }
+
+    const apiSettingsHandled = await handleApiSettingsTextInput(bot, msg, appStore);
+    if (apiSettingsHandled) {
       return;
     }
 

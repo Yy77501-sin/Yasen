@@ -86,7 +86,10 @@ const {
   fetchLiveEstimatedTimeForService,
   searchSmmServices,
   createSmmOrder,
+  checkSmmOrderStatus,
+  requestSmmOrderRefill,
 } = require("./services/smmCacheService");
+const { authenticateApiRequest, getUserApiStats } = require("./services/apiKeyService");
 const { publishSocialBoostOrderSuccess, formatBoostOrderDisplayId } = require("./services/channelService");
 const { getGameTopupCatalog, getGamesByCategory, getGameByKey } = require("./services/gameTopupCatalogService");
 const { executeGameTopupOrder } = require("./services/gameTopupProviderService");
@@ -1897,6 +1900,417 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             res.end(JSON.stringify({ ok: false, error: "invalid cryptomus webhook payload" }));
           }
         });
+        return;
+      }
+
+      // --- Public API Documentation Telegram Mini App ---
+      if (req.method === "GET" && requestUrl.pathname === "/webapp/api-docs") {
+        try {
+          const fsMod = require("fs");
+          const pathMod = require("path");
+          const docsPath = pathMod.join(__dirname, "webapp", "api-docs.html");
+          const html = fsMod.readFileSync(docsPath, "utf8");
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          res.end(html);
+        } catch (err) {
+          logBotError("http.webapp.api_docs", err);
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("API documentation unavailable.");
+        }
+        return;
+      }
+
+      // --- Public Customer REST API (/api/v1/*) ---
+      if (requestUrl.pathname.startsWith("/api/v1/")) {
+        const sendApiJson = (statusCode, obj) => {
+          res.writeHead(statusCode, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          res.end(JSON.stringify(obj));
+        };
+
+        try {
+          const queryObj = Object.fromEntries(requestUrl.searchParams.entries());
+          let bodyPayload = {};
+          if (req.method === "POST") {
+            try {
+              bodyPayload = await readJsonBody(req);
+            } catch (_) {
+              sendApiJson(400, { ok: false, error: "invalid_json", message: "Request body must be valid JSON." });
+              return;
+            }
+          }
+
+          const auth = authenticateApiRequest(req, appStore, { body: bodyPayload, query: queryObj });
+          if (!auth.ok) {
+            sendApiJson(auth.status || 401, { ok: false, error: auth.error, message: auth.message });
+            return;
+          }
+
+          const apiUser = appStore.findUserById(auth.user.userId) || auth.user;
+          if (!checkRateLimit(`api:${apiUser.userId}`, 20, 10000)) {
+            sendApiJson(429, { ok: false, error: "rate_limited", message: "Too many requests. Please slow down." });
+            return;
+          }
+
+          const smmCfg = appStore.getServiceSetting ? appStore.getServiceSetting("social_boost") : null;
+          const rubRateApi = Math.max(1, Number(smmCfg?.exchangeRateRubPerUsd || process.env.SMM_RUB_PER_USD || process.env.RUB_PER_USD || 85));
+          const stats = getUserApiStats(apiUser, appStore);
+          const discountFactor = 1 - stats.discountPercent / 100;
+
+          const findOwnApiOrder = (rawOrderId) => {
+            const needle = String(rawOrderId || "").trim();
+            if (!needle) return null;
+            const cleanNeedle = needle.replace(/^#/, "").toUpperCase();
+            const list = Array.isArray(appStore.transactions) ? appStore.transactions : [];
+            return list.find((tx) => {
+              if (!tx || Number(tx.userId) !== Number(apiUser.userId)) return false;
+              if (tx.type !== "social_boost_order") return false;
+              const rawId = String(tx.id || "").trim();
+              const dispId = formatBoostOrderDisplayId(rawId);
+              return (
+                rawId === needle ||
+                rawId.toUpperCase() === cleanNeedle ||
+                dispId.toUpperCase() === needle.toUpperCase() ||
+                dispId.replace(/^#/, "").toUpperCase() === cleanNeedle
+              );
+            }) || null;
+          };
+
+          // 1) GET/POST /api/v1/balance
+          if ((req.method === "GET" || req.method === "POST") && requestUrl.pathname === "/api/v1/balance") {
+            sendApiJson(200, {
+              ok: true,
+              balance_rub: Number(stats.balance.toFixed(2)),
+              balance_usd: Number((stats.balance / rubRateApi).toFixed(2)),
+              discount_percent: stats.discountPercent,
+              daily_limit_rub: stats.dailyLimitRub,
+              today_spent_rub: stats.todaySpent,
+              today_orders: stats.todayOrders,
+              total_orders: stats.totalOrders,
+              paused: stats.paused,
+              ip_restricted: stats.allowedIps.length > 0,
+            });
+            return;
+          }
+
+          // 2) GET/POST /api/v1/services
+          if ((req.method === "GET" || req.method === "POST") && requestUrl.pathname === "/api/v1/services") {
+            const srvInput = String(queryObj.server || bodyPayload.server || bodyPayload.server_key || "").trim().toLowerCase();
+            const serverFilter = srvInput ? normalizeSmmServerKey(srvInput) : null;
+            const platformFilter = String(queryObj.platform || bodyPayload.platform || "").trim().toLowerCase();
+            const categoryFilter = String(queryObj.category || bodyPayload.category || "").trim().toLowerCase();
+            const searchQuery = String(queryObj.q || bodyPayload.q || "").trim().toLowerCase();
+
+            const rawCatalog = Array.isArray(getEffectiveSmmCatalog(appStore)) ? getEffectiveSmmCatalog(appStore) : [];
+            const filtered = rawCatalog
+              .filter((svc) => {
+                if (!svc) return false;
+                const sKey = normalizeSmmServerKey(svc.serverKey) || "s2";
+                if (serverFilter && sKey !== serverFilter) return false;
+                if (platformFilter && String(svc.platformKey || "").toLowerCase() !== platformFilter) return false;
+                if (categoryFilter && String(svc.categoryKey || "").toLowerCase() !== categoryFilter) return false;
+                if (searchQuery) {
+                  const hay = `${svc.serviceId || ""} ${svc.publicNameAr || svc.nameAr || svc.name || ""} ${svc.platformLabelAr || ""} ${svc.categoryLabelAr || ""}`.toLowerCase();
+                  if (!hay.includes(searchQuery)) return false;
+                }
+                return true;
+              })
+              .slice(0, 500)
+              .map((svc) => {
+                const sKey = normalizeSmmServerKey(svc.serverKey) || "s2";
+                const basePer1k = Number(svc.pricePer1000Rub || (Number(svc.pricePerUnitRub || 0) * 1000));
+                const pricePer1k = Math.max(0.01, Number((basePer1k * discountFactor).toFixed(2)));
+                const etaObj = formatEstimatedTime(svc.estimatedTime || svc.averageTime || "", "ar");
+                return {
+                  service_id: String(svc.serviceId),
+                  server_key: sKey,
+                  server_label: getSmmServerLabel(sKey, "ar"),
+                  platform: String(svc.platformKey || ""),
+                  platform_label: sanitizePublicSmmText(svc.platformLabelAr || "خدمات التواصل", "خدمات التواصل"),
+                  category: String(svc.categoryKey || ""),
+                  category_label: sanitizePublicSmmText(svc.categoryLabelAr || "", ""),
+                  name: sanitizePublicSmmText(svc.publicNameAr || svc.nameAr || svc.name, "خدمة رشق"),
+                  price_per_1000_rub: pricePer1k,
+                  price_per_1000_usd: Number((pricePer1k / rubRateApi).toFixed(4)),
+                  min: Number(svc.min || 1),
+                  max: Number(svc.max || 100000),
+                  refill: Boolean(svc.refill),
+                  estimated_time: etaObj.text,
+                };
+              });
+
+            sendApiJson(200, { ok: true, count: filtered.length, discount_percent: stats.discountPercent, services: filtered });
+            return;
+          }
+
+          // 3) POST /api/v1/order
+          if (req.method === "POST" && requestUrl.pathname === "/api/v1/order") {
+            await withUserLock(apiUser.userId, async () => {
+              if (isBlockedByMaintenance(apiUser.userId, appStore)) {
+                sendApiJson(503, { ok: false, error: "maintenance", message: "Service is temporarily under maintenance." });
+                return;
+              }
+              const freshUser = appStore.findUserById(apiUser.userId);
+              if (!freshUser || freshUser.isBanned) {
+                sendApiJson(403, { ok: false, error: "account_banned", message: "This account has been suspended." });
+                return;
+              }
+              if (freshUser.apiPaused) {
+                sendApiJson(403, { ok: false, error: "api_paused", message: "Your API key is currently paused." });
+                return;
+              }
+
+              const serviceId = String(bodyPayload.service_id || bodyPayload.service || "").trim();
+              const link = String(bodyPayload.link || "").trim();
+              const quantity = Math.floor(Number(bodyPayload.quantity || 0));
+              const requestedSrv = normalizeSmmServerKey(bodyPayload.server_key || bodyPayload.server) || null;
+              const cached = getCachedSmmServiceById(serviceId, appStore);
+
+              if (!cached || !link || link.length > 500 || !Number.isFinite(quantity) || quantity <= 0) {
+                sendApiJson(400, { ok: false, error: "invalid_payload", message: "Valid service_id, link, and quantity are required." });
+                return;
+              }
+
+              const min = Number(cached.min || 1);
+              const max = Number(cached.max || 100000);
+              if (quantity < min || quantity > max) {
+                sendApiJson(400, { ok: false, error: "invalid_quantity", min, max, message: `Quantity must be between ${min} and ${max}.` });
+                return;
+              }
+
+              const freshStats = getUserApiStats(freshUser, appStore);
+              const freshDiscount = 1 - freshStats.discountPercent / 100;
+              const basePer1kRub = Number(cached.pricePer1000Rub || (Number(cached.pricePerUnitRub || 0) * 1000));
+              const discountedPer1kRub = Math.max(0.01, basePer1kRub * freshDiscount);
+              const total = Math.max(0.01, Number(((discountedPer1kRub / 1000) * quantity).toFixed(2)));
+
+              if (freshStats.dailyLimitRub > 0 && freshStats.todaySpent + total > freshStats.dailyLimitRub) {
+                sendApiJson(403, {
+                  ok: false,
+                  error: "daily_limit_exceeded",
+                  daily_limit_rub: freshStats.dailyLimitRub,
+                  today_spent_rub: freshStats.todaySpent,
+                  order_cost_rub: total,
+                  message: "This order exceeds your daily API spending limit.",
+                });
+                return;
+              }
+
+              if (Number(freshUser.balance || 0) < total) {
+                sendApiJson(400, {
+                  ok: false,
+                  error: "insufficient_balance",
+                  need_rub: total,
+                  balance_rub: Number(freshUser.balance || 0),
+                  message: "Insufficient balance to place this order.",
+                });
+                return;
+              }
+
+              const serverKey = requestedSrv || normalizeSmmServerKey(cached.serverKey) || "s2";
+              const order = await createSmmOrder({ serviceId, link, quantity, appStore, serverKey });
+              if (!order?.success) {
+                sendApiJson(502, {
+                  ok: false,
+                  error: "order_unavailable",
+                  message: "Order could not be processed right now. Please try again later.",
+                });
+                return;
+              }
+
+              appStore.deductBalance(freshUser.userId, total);
+              appStore.incrementTransactions(freshUser.userId);
+              if (typeof appStore.recordUserApiOrder === "function") {
+                appStore.recordUserApiOrder(freshUser.userId, total);
+              }
+
+              const smmMargin = Math.max(0, Number(smmCfg?.profitMarginPercent ?? 30));
+              const costUsdPer1k = Number(cached.costUsdPer1000 || 0);
+              const supplierCostUsd = costUsdPer1k > 0
+                ? Number(((costUsdPer1k / 1000) * quantity).toFixed(4))
+                : Number((total / (1 + smmMargin / 100) / rubRateApi).toFixed(4));
+              const profitRub = costUsdPer1k > 0
+                ? Math.max(0, Number((total - supplierCostUsd * rubRateApi).toFixed(2)))
+                : (smmMargin > 0 ? Math.max(0, Number((total - total / (1 + smmMargin / 100)).toFixed(2))) : 0);
+
+              const finalServerKey = normalizeSmmServerKey(order.serverKey || serverKey) || "s2";
+              const finalServerLabelAr = getSmmServerLabel(finalServerKey, "ar");
+              const safeServiceName = sanitizePublicSmmText(cached.publicNameAr || cached.nameAr || cached.name, "خدمة رشق");
+              const liveEtaAr = await fetchLiveEstimatedTimeForService(
+                { ...cached, serverKey: finalServerKey },
+                appStore,
+                "ar"
+              );
+              const estimatedTime = liveEtaAr.text;
+              const amountUsd = Math.max(0.01, Number((total / rubRateApi).toFixed(2)));
+              const nowDate = new Date();
+
+              appStore.addProfit(profitRub);
+              const tx = appStore.addTransaction({
+                type: "social_boost_order",
+                source: "api",
+                userId: freshUser.userId,
+                serviceKey: "social_boost",
+                serverKey: finalServerKey,
+                serverLabel: finalServerLabelAr,
+                providerKey: order.providerId || (order.manual ? "manual" : "smm"),
+                providerName: order.providerName || cached.providerName || "",
+                platformKey: cached.platformKey || "",
+                categoryKey: cached.categoryKey || "",
+                serviceId: String(cached.serviceId),
+                serviceName: safeServiceName,
+                link,
+                quantity,
+                amount: total,
+                amountUsd,
+                profitRub,
+                supplierCostUsd,
+                estimatedTime,
+                estimatedTimeFromProvider: liveEtaAr.fromProvider,
+                providerOrderId: String(order.orderId || ""),
+                status: order.manual ? "pending" : "completed",
+              });
+
+              const internalOrderId = String(tx?.id || order.orderId || "");
+              const displayOrderId = formatBoostOrderDisplayId(internalOrderId);
+              const afterUser = appStore.findUserById(freshUser.userId);
+
+              publishSocialBoostOrderSuccess(bot, {
+                orderId: internalOrderId,
+                serverKey: finalServerKey,
+                serverLabel: finalServerLabelAr,
+                platformLabel: cached.platformLabelAr || "خدمات التواصل",
+                categoryKey: cached.categoryKey || "",
+                categoryLabel: cached.categoryLabelAr || "",
+                serviceName: safeServiceName,
+                quantity,
+                amountRub: total,
+                amountUsd,
+                amountLabel: `${total.toFixed(2)} ₽`,
+                estimatedTime,
+                estimatedTimeFromProvider: liveEtaAr.fromProvider,
+                userId: freshUser.userId,
+                link,
+                createdAt: tx?.createdAt || nowDate,
+                manual: Boolean(order.manual),
+              }).catch(() => {});
+
+              sendApiJson(200, {
+                ok: true,
+                order_id: displayOrderId,
+                server_key: finalServerKey,
+                server_label: finalServerLabelAr,
+                service_id: String(cached.serviceId),
+                service_name: safeServiceName,
+                link,
+                quantity,
+                charged_rub: total,
+                charged_usd: amountUsd,
+                remaining_balance_rub: Number(Number(afterUser?.balance || 0).toFixed(2)),
+                estimated_time: estimatedTime,
+                status: order.manual ? "pending" : "completed",
+              });
+            });
+            return;
+          }
+
+          // 4) GET/POST /api/v1/status
+          if ((req.method === "GET" || req.method === "POST") && requestUrl.pathname === "/api/v1/status") {
+            const rawOrderId = String(queryObj.order_id || queryObj.order || bodyPayload.order_id || bodyPayload.order || "").trim();
+            const tx = findOwnApiOrder(rawOrderId);
+            if (!tx) {
+              sendApiJson(404, { ok: false, error: "order_not_found", message: "Order not found for this account." });
+              return;
+            }
+            let liveStatus = tx.status || "pending";
+            let startCount = null;
+            let remains = null;
+            if (tx.providerOrderId && !String(tx.providerOrderId).startsWith("MAN-")) {
+              const check = await checkSmmOrderStatus(tx.providerOrderId, { providerId: tx.providerKey || null, appStore });
+              if (check?.ok) {
+                liveStatus = sanitizePublicSmmText(check.status, liveStatus);
+                startCount = check.startCount;
+                remains = check.remains;
+              }
+            }
+            sendApiJson(200, {
+              ok: true,
+              order_id: formatBoostOrderDisplayId(tx.id),
+              server_key: normalizeSmmServerKey(tx.serverKey) || "s2",
+              server_label: getSmmServerLabel(tx.serverKey || "s2", "ar"),
+              service_name: sanitizePublicSmmText(tx.serviceName, "خدمة رشق"),
+              quantity: Number(tx.quantity || 0),
+              charged_rub: Number(tx.amount || 0),
+              status: liveStatus,
+              start_count: startCount,
+              remains,
+              created_at: tx.createdAt || null,
+            });
+            return;
+          }
+
+          // 5) POST /api/v1/refill
+          if (req.method === "POST" && requestUrl.pathname === "/api/v1/refill") {
+            const rawOrderId = String(bodyPayload.order_id || bodyPayload.order || "").trim();
+            const tx = findOwnApiOrder(rawOrderId);
+            if (!tx) {
+              sendApiJson(404, { ok: false, error: "order_not_found", message: "Order not found for this account." });
+              return;
+            }
+            if (!tx.providerOrderId || String(tx.providerOrderId).startsWith("MAN-")) {
+              sendApiJson(400, { ok: false, error: "refill_unavailable", message: "Refill is not available for this order." });
+              return;
+            }
+            const refill = await requestSmmOrderRefill(tx.providerOrderId, { providerId: tx.providerKey || null, appStore });
+            if (!refill?.ok) {
+              sendApiJson(400, { ok: false, error: "refill_unavailable", message: "Refill could not be requested for this order." });
+              return;
+            }
+            sendApiJson(200, {
+              ok: true,
+              order_id: formatBoostOrderDisplayId(tx.id),
+              refill_id: String(refill.refillId || "requested"),
+              status: "refill_requested",
+            });
+            return;
+          }
+
+          // 6) GET/POST /api/v1/orders
+          if ((req.method === "GET" || req.method === "POST") && requestUrl.pathname === "/api/v1/orders") {
+            const limitRaw = Math.floor(Number(queryObj.limit || bodyPayload.limit || 20));
+            const limit = Math.max(1, Math.min(50, Number.isFinite(limitRaw) ? limitRaw : 20));
+            const list = (Array.isArray(appStore.transactions) ? appStore.transactions : [])
+              .filter((tx) => tx && Number(tx.userId) === Number(apiUser.userId) && tx.type === "social_boost_order")
+              .slice(-limit)
+              .reverse()
+              .map((tx) => ({
+                order_id: formatBoostOrderDisplayId(tx.id),
+                source: tx.source === "api" ? "api" : "bot",
+                server_key: normalizeSmmServerKey(tx.serverKey) || "s2",
+                server_label: getSmmServerLabel(tx.serverKey || "s2", "ar"),
+                service_name: sanitizePublicSmmText(tx.serviceName, "خدمة رشق"),
+                quantity: Number(tx.quantity || 0),
+                charged_rub: Number(tx.amount || 0),
+                estimated_time: tx.estimatedTime || "غير محدد حالياً",
+                status: String(tx.status || "pending"),
+                created_at: tx.createdAt || null,
+              }));
+            sendApiJson(200, { ok: true, count: list.length, orders: list });
+            return;
+          }
+
+          sendApiJson(404, { ok: false, error: "endpoint_not_found", message: "Unknown API endpoint." });
+        } catch (error) {
+          logBotError("http.api_v1", error, { path: requestUrl.pathname });
+          sendApiJson(500, { ok: false, error: "internal_error", message: "Internal server error." });
+        }
         return;
       }
 

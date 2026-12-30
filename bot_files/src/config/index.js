@@ -40,6 +40,7 @@ function getRuntimePublicBaseUrl() {
 
 const PUBLIC_BASE_URL = resolveInitialPublicBaseUrl();
 const TELEGRAM_WEBAPP_URL = String(process.env.TELEGRAM_WEBAPP_URL || "").trim();
+const API_DOCS_URL = String(process.env.API_DOCS_URL || "").trim();
 const SMS_WEBHOOK_TOKEN = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
 const JEEB_ACCOUNT_ID = String(process.env.JEEB_ACCOUNT_ID || "").trim();
 const JEEB_ACCOUNT_NAME = String(process.env.JEEB_ACCOUNT_NAME || "").trim();
@@ -136,6 +137,7 @@ module.exports = {
   PUBLIC_BASE_URL,
   getRuntimePublicBaseUrl,
   TELEGRAM_WEBAPP_URL,
+  API_DOCS_URL,
   SMS_WEBHOOK_TOKEN,
   JEEB_ACCOUNT_ID,
   JEEB_ACCOUNT_NAME,

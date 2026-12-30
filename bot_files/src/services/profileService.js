@@ -1,7 +1,9 @@
 const {
   getMainMenuKeyboard,
   getPersistentHomeReplyKeyboard,
+  getDigitalHubKeyboard,
   getApiKeyMenuKeyboard,
+  getApiKeyRegenConfirmKeyboard,
   getPolicyMenuKeyboard,
   getMoreMenuKeyboard,
   getBackToMainMenuKeyboard,
@@ -17,6 +19,7 @@ const {
   getAdminPanelKeyboard,
   getServicesManagementKeyboard,
 } = require("../keyboards/mainMenuKeyboard");
+const { getUserApiStats, revealUserApiKey } = require("./apiKeyService");
 const { isAdminUser } = require("../config");
 const { getRecentErrors } = require("./errorLogger");
 const {
@@ -155,39 +158,126 @@ function buildMainMenuText(user) {
   ].join("\n");
 }
 
-function buildApiKeyText(user) {
-  const lang = getUserLang(user);
-  const apiKey = String(user?.apiKey || "").trim();
-
+function buildDigitalHubText(lang = "ar") {
   if (lang === "en") {
-    return vaultCard(
-      "🔑 API KEY",
-      [
-        apiKey
-          ? `Your personal API Key:\n<code>${escapeHtml(apiKey)}</code>`
-          : "You have not generated an API Key yet.",
-        "",
-        "⚠️ Keep this key private and never share it publicly.",
-      ],
-      apiKey
-        ? "Tap Regenerate if you need to revoke and replace this key."
-        : "Tap Generate below to create your API Key."
-    );
+    return [
+      "🟢 <b>Boost & Digital Services</b>",
+      FRAME,
+      "All digital services in one organized place:",
+      "",
+      "• 🚀 <b>Social Boost</b> (Telegram, Instagram, TikTok & more)",
+      "• 🎮 <b>Games & App Top-up</b>",
+      "• ⭐ <b>Telegram Stars</b>",
+      "• 💎 <b>Premium Accounts (Pro)</b>",
+      "• ☁️ <b>Cloud Services</b>, 📧 <b>Temp Emails</b> & 💳 <b>Virtual Cards</b>",
+      FRAME,
+      "⬇️ Choose the service you want below:",
+    ].join("\n");
   }
 
-  return vaultCard(
-    "🔑 مفتاح الربط (API KEY)",
-    [
-      apiKey
-        ? `مفتاحك الخاص للربط:\n<code>${escapeHtml(apiKey)}</code>`
-        : "لم تقم بإنشاء مفتاح API KEY بعد.",
+  return [
+    "🟢 <b>الرشق والخدمات الرقمية</b>",
+    FRAME,
+    "جميع خدماتك الرقمية في مكان واحد منظم:",
+    "",
+    "• 🚀 <b>رشق الحسابات والتطبيقات</b> (سيرفر 1 / سيرفر 2)",
+    "• 🎮 <b>شحن الألعاب والتطبيقات</b>",
+    "• ⭐ <b>نجوم تيليجرام</b>",
+    "• 💎 <b>حسابات بريميوم (Pro)</b>",
+    "• ☁️ <b>الخدمات السحابية</b> • 📧 <b>إيميلات مؤقتة</b> • 💳 <b>بطاقات افتراضية</b>",
+    FRAME,
+    "⬇️ اختر القسم المطلوب من الأزرار أدناه:",
+  ].join("\n");
+}
+
+function buildApiKeyText(user, appStore = null) {
+  const lang = getUserLang(user);
+  const name = escapeHtml(getDisplayName(user));
+  const plainKey = appStore && typeof appStore.getUserPlainApiKey === "function"
+    ? appStore.getUserPlainApiKey(user?.userId)
+    : revealUserApiKey(user);
+  const stats = getUserApiStats(user, appStore);
+  const limitLabel = stats.dailyLimitRub > 0
+    ? (lang === "en" ? `${formatRuble(stats.dailyLimitRub)} RUB` : `${formatRuble(stats.dailyLimitRub)} ₽`)
+    : (lang === "en" ? "Unlimited" : "غير محدود");
+  const ipLabel = stats.allowedIps.length > 0
+    ? stats.allowedIps.map((ip) => escapeHtml(ip)).join(", ")
+    : (lang === "en" ? "All IPs allowed" : "غير مقيّد (الكل مسموح)");
+  const statusLabel = !stats.hasKey
+    ? (lang === "en" ? "⚪ Not Created" : "⚪ لم يُنشأ بعد")
+    : stats.paused
+      ? (lang === "en" ? "🔴 Paused" : "🔴 متوقف مؤقتاً")
+      : (lang === "en" ? "🟢 Active" : "🟢 يعمل");
+
+  if (lang === "en") {
+    return [
+      "🔑 <b>TopSIM API Control Panel</b>",
+      FRAME,
+      `Welcome, <b>${name}</b>!`,
       "",
-      "⚠️ احتفظ بهذا المفتاح سرياً ولا تشاركه مع أي شخص.",
-    ],
-    apiKey
-      ? "يمكنك تجديد المفتاح في أي وقت لإلغاء المفتاح القديم."
-      : "اضغط على زر إنشاء المفتاح بالأسفل لإصدار مفتاحك الخاص."
-  );
+      plainKey
+        ? `🔐 <b>Your API Key (tap to copy):</b>\n<code>${escapeHtml(plainKey)}</code>`
+        : "You haven't created an API key yet.",
+      ...(plainKey ? ["⚠️ <i>Keep this key strictly private and never share it.</i>"] : []),
+      "",
+      `⚡ <b>Status:</b> ${statusLabel}`,
+      FRAME,
+      "📊 <b>Account & Usage Summary</b>",
+      `• 💰 <b>Balance:</b> <code>${formatRuble(stats.balance)} ₽</code>`,
+      `• 🏷 <b>API Discount:</b> <code>${stats.discountPercent}%</code>`,
+      `• 📦 <b>Total Orders:</b> <code>${stats.totalOrders}</code>`,
+      `• 🗓 <b>Today:</b> <code>${stats.todayOrders}</code> orders | <code>${formatRuble(stats.todaySpent)} ₽</code>`,
+      `• 📈 <b>Daily Limit:</b> <code>${escapeHtml(limitLabel)}</code>`,
+      `• 🛡 <b>IP Restriction:</b> <code>${ipLabel}</code>`,
+      FRAME,
+      "Use the buttons below to manage your API key securely.",
+    ].join("\n");
+  }
+
+  return [
+    "🔑 <b>لوحة إدارة TopSIM API</b>",
+    FRAME,
+    `أهلاً بك <b>${name}</b> 👋`,
+    "",
+    plainKey
+      ? `🔐 <b>مفتاح API الخاص بك (اضغط للنسخ):</b>\n<code>${escapeHtml(plainKey)}</code>`
+      : "لم تقم بإنشاء مفتاح API حتى الآن.",
+    ...(plainKey ? ["⚠️ <i>تنبيه أمني: احتفظ بهذا المفتاح سرياً ولا تشاركه مع أي جهة.</i>"] : []),
+    "",
+    `⚡ <b>حالة المفتاح:</b> ${statusLabel}`,
+    FRAME,
+    "📊 <b>ملخص الإحصائيات والحدود</b>",
+    `• 💰 <b>الرصيد:</b> <code>${formatRuble(stats.balance)} ₽</code>`,
+    `• 🏷 <b>الخصم:</b> <code>${stats.discountPercent}%</code>`,
+    `• 📦 <b>الطلبات:</b> <code>${stats.totalOrders}</code>`,
+    `• 🗓 <b>اليوم:</b> <code>${stats.todayOrders}</code> عملية | <code>${formatRuble(stats.todaySpent)} ₽</code>`,
+    `• 📈 <b>الحد اليومي:</b> <code>${escapeHtml(limitLabel)}</code>`,
+    `• 🛡 <b>تقييد IP:</b> <code>${ipLabel}</code>`,
+    FRAME,
+    "⬇️ يمكنك إدارة المفتاح وفتح مستندات الربط الكاملة من الأزرار أدناه.",
+  ].join("\n");
+}
+
+function buildApiKeyRegenConfirmText(lang = "ar") {
+  if (lang === "en") {
+    return [
+      "⚠️ <b>Confirm API Key Change</b>",
+      FRAME,
+      "Changing your API key will <b>immediately revoke</b> the current key.",
+      "Any external website or bot using the old key will stop working until updated.",
+      FRAME,
+      "Are you sure you want to continue?",
+    ].join("\n");
+  }
+
+  return [
+    "⚠️ <b>تأكيد تغيير مفتاح API</b>",
+    FRAME,
+    "سيؤدي تغيير المفتاح إلى <b>إلغاء المفتاح الحالي فوراً</b>.",
+    "أي موقع أو بوت مربوط بالمفتاح القديم سيتوقف عن العمل حتى تضع المفتاح الجديد.",
+    FRAME,
+    "هل أنت متأكد من المتابعة؟",
+  ].join("\n");
 }
 
 function buildPolicyText(lang) {
@@ -633,11 +723,47 @@ module.exports = {
       "sendMainMenu"
     );
   },
+  sendDigitalHubMenu: (bot, chatId, user, options = {}) => {
+    const lang = getUserLang(user);
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      buildDigitalHubText(lang),
+      getDigitalHubKeyboard(lang),
+      options.messageId,
+      "sendDigitalHubMenu"
+    );
+  },
   sendApiKeyMenu: (bot, chatId, user, options = {}) => {
     const lang = getUserLang(user);
-    const hasKey = Boolean(user?.apiKey && String(user.apiKey).trim());
-    return sendOrEditMessage(bot, chatId, buildApiKeyText(user), getApiKeyMenuKeyboard(lang, hasKey), options.messageId, "sendApiKeyMenu");
+    const appStore = options.appStore || null;
+    const freshUser = appStore && typeof appStore.findUserById === "function" && user?.userId
+      ? (appStore.findUserById(user.userId) || user)
+      : user;
+    const hasKey = Boolean(freshUser?.apiKeyHash || (freshUser?.apiKey && String(freshUser.apiKey).trim()));
+    const paused = Boolean(freshUser?.apiPaused);
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      buildApiKeyText(freshUser, appStore),
+      getApiKeyMenuKeyboard(lang, { hasKey, paused }),
+      options.messageId,
+      "sendApiKeyMenu"
+    );
   },
+  sendApiKeyRegenConfirm: (bot, chatId, user, options = {}) => {
+    const lang = getUserLang(user);
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      buildApiKeyRegenConfirmText(lang),
+      getApiKeyRegenConfirmKeyboard(lang),
+      options.messageId,
+      "sendApiKeyRegenConfirm"
+    );
+  },
+  buildDigitalHubText,
+  buildApiKeyText,
   sendPolicyMenu: (bot, chatId, user, options = {}) => {
     const lang = getUserLang(user);
     return sendOrEditMessage(bot, chatId, buildPolicyText(lang), getPolicyMenuKeyboard(lang), options.messageId, "sendPolicyMenu");
