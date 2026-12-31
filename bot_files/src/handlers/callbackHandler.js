@@ -321,6 +321,32 @@ async function handleAdminCallbacks(bot, query, appStore) {
         return true;
       }
 
+      case "admin:kuraimi_import_sms":
+        setUserState(query.from.id, "ADMIN_KURAIMI_IMPORT_SMS");
+        await safeTelegramCall("admin.kuraimiImportSms", () =>
+          bot.sendMessage(
+            chatId,
+            [
+              "📥 <b>استيراد وتسجيل رسالة إيداع كريمي يدوياً</b>",
+              "━━━━━━━━━━━━━━━━━━━",
+              "أرسل أو ألصق الآن نص رسالة الإيداع كما وصلتك من الكريمي (مثال: <code>تم إيداع مبلغ 1000.0 YERمن: ياسين محمدالمرجع: 69934250</code>).",
+              "",
+              "✅ سيقوم البوت تلقائياً بـ:",
+              "1) قراءة المبلغ واسم المرسل ورقم المرجع وتسجيلها في السجل.",
+              "2) مطابقة وشحن العميل فوراً إذا كان قد أرسل طلب تحقق مسبقاً، أو تجهيزها له فور ضغطه «تحقق من الدفع».",
+              "",
+              "أو اكتب <code>Cancel</code> للإلغاء:",
+            ].join("\n"),
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [[{ text: "❌ إلغاء", callback_data: "admin:kuraimi_manage" }]],
+              },
+            }
+          )
+        );
+        return true;
+
       case "admin:kuraimi_set_account":
         setUserState(query.from.id, "ADMIN_KURAIMI_SET_ACCOUNT");
         await safeTelegramCall("admin.kuraimiSetAccount", () =>
@@ -474,15 +500,15 @@ async function handleAdminCallbacks(bot, query, appStore) {
           text: "تم استلام مبلغ 1000 ريال من الرقم 771234567 رصيدك الحالي 5000 ريال",
         });
         const sampleKuraimi = parseGatewaySmsPayload({
-          app: "Kuraimi",
-          text: "تم إيداع مبلغ 535 ر.ي في حسابكم من 777123456 المرجع 998877",
+          defaultMethod: "kuraimi_pos",
+          text: "تم إيداع مبلغ 1000.0 YERمن: ياسين محمدالمرجع: 69934250",
         });
         if (typeof appStore.recordWebhookAttempt === "function") {
           appStore.recordWebhookAttempt({
-            path: "/webhook/sms",
+            path: "/webhook/kuraimi",
             status: 200,
             outcome: "self_test_ok",
-            detail: `jeeb=${sampleJaib.amountLocal} kuraimi=${sampleKuraimi.amountLocal}`,
+            detail: `jeeb=${sampleJaib.amountLocal} kuraimi=${sampleKuraimi.amountLocal} ref=${sampleKuraimi.txId}`,
             preview: "Admin MacroDroid diagnostic self-test",
           });
         }
@@ -497,7 +523,7 @@ async function handleAdminCallbacks(bot, query, appStore) {
         const menu = buildMacroDroidHub(appStore);
         await safeTelegramCall("admin.macrodroidTest.edit", () =>
           bot.editMessageText(
-            `${menu.text}\n\n🧪 <b>نتيجة الاختبار الداخلي:</b>\n• جيب: ${sampleJaib.ok ? `✅ (${sampleJaib.amountLocal} YER / ${sampleJaib.senderPhoneNormalized})` : "❌"}\n• كريمي: ${sampleKuraimi.ok ? `✅ (${sampleKuraimi.amountLocal} YER / ${sampleKuraimi.senderPhoneNormalized})` : "❌"}`,
+            `${menu.text}\n\n🧪 <b>نتيجة الاختبار الداخلي:</b>\n• جيب: ${sampleJaib.ok ? `✅ (${sampleJaib.amountLocal} YER / ${sampleJaib.senderPhoneNormalized})` : "❌"}\n• كريمي: ${sampleKuraimi.ok ? `✅ (${sampleKuraimi.amountLocal} YER / مرجع: ${sampleKuraimi.txId}${sampleKuraimi.senderName ? ` / ${escapeHtml(sampleKuraimi.senderName)}` : ""})` : "❌"}`,
             {
               chat_id: chatId,
               message_id: messageId,

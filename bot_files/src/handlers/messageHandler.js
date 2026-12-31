@@ -1157,6 +1157,78 @@ async function handleAdminState(bot, msg, appStore) {
       return true;
     }
 
+    if (state.name === "ADMIN_KURAIMI_IMPORT_SMS") {
+      clearUserState(msg.from.id);
+      const parsed = parseGatewaySmsPayload({
+        method: "kuraimi_pos",
+        text: textTrim,
+        ignoredAccounts: getIgnoredReceiverAccounts(appStore),
+      });
+      if (parsed.ignored) {
+        await safeSendHtmlOrText(
+          bot,
+          msg.chat.id,
+          `🚫 <b>تم رفض هذه الرسالة (ليست إيداعاً وارداً):</b>\n• السبب: <code>${escapeHtml(parsed.reason)}</code>`,
+          "تم رفض الرسالة.",
+          { reply_markup: { inline_keyboard: [[{ text: "🔙 العودة لإدارة الكريمي", callback_data: "admin:kuraimi_manage" }]] } }
+        );
+        return true;
+      }
+      if (parsed.amountLocal <= 0 || !parsed.txId) {
+        await safeSendHtmlOrText(
+          bot,
+          msg.chat.id,
+          "⚠️ تعذر استخراج <b>المبلغ أو رقم المرجع</b> من النص المرسل. تأكد من لصق كامل رسالة إيداع الكريمي وحاول مجدداً.",
+          "تعذر استخراج البيانات.",
+          {
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🔄 إعادة المحاولة", callback_data: "admin:kuraimi_import_sms" }],
+                [{ text: "🔙 العودة لإدارة الكريمي", callback_data: "admin:kuraimi_manage" }],
+              ],
+            },
+          }
+        );
+        return true;
+      }
+      const res = await processSmsWebhook(bot, appStore, {
+        method: "kuraimi_pos",
+        text: textTrim,
+        source: "admin_sms_import",
+      });
+      let replyText = "";
+      if (res.duplicate) {
+        replyText = `⚠️ رقم المرجع <code>${escapeHtml(parsed.txId)}</code> مسجل مسبقاً في السجل ولم يُكرر.`;
+      } else if (res.matched) {
+        replyText = [
+          "✅ <b>تم تسجيل إيداع الكريمي وشحن العميل فوراً!</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          `👤 <b>العميل المشحون:</b> <code>${res.userId}</code>`,
+          `💵 <b>المبلغ:</b> <code>${escapeHtml(res.amountLocal)} ${escapeHtml(res.currency || "YER")}</code> (<b>$${Number(res.usdAdded || 0).toFixed(2)}</b>)`,
+          `🔢 <b>رقم المرجع:</b> <code>${escapeHtml(parsed.txId)}</code>`,
+        ].join("\n");
+      } else {
+        replyText = [
+          "📥 <b>تم تسجيل إشعار الكريمي بنجاح (جاهز للمطابقة الفورية)</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          `💵 <b>المبلغ:</b> <code>${escapeHtml(parsed.amountLocal)} ${escapeHtml(parsed.currency || "YER")}</code>`,
+          ...(parsed.senderName ? [`👤 <b>المرسل:</b> ${escapeHtml(parsed.senderName)}`] : []),
+          `🔢 <b>رقم المرجع:</b> <code>${escapeHtml(parsed.txId)}</code>`,
+          "",
+          "✅ فور إدخال العميل نفس المبلغ + رقم المرجع في البوت أو التطبيق المصغر سيتم شحن حسابه فوراً.",
+        ].join("\n");
+      }
+      await safeSendHtmlOrText(bot, msg.chat.id, replyText, "تمت معالجة رسالة الكريمي.", {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "📋 سجل إشعارات الكريمي", callback_data: "admin:kuraimi_incoming" }],
+            [{ text: "🔙 العودة لإدارة الكريمي", callback_data: "admin:kuraimi_manage" }],
+          ],
+        },
+      });
+      return true;
+    }
+
     if (state.name === "ADMIN_JEEB_IMPORT_SMS") {
       clearUserState(msg.from.id);
       const parsed = parseGatewaySmsPayload({

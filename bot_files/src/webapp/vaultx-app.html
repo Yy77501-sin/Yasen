@@ -191,7 +191,7 @@
       const val = Number(normDigits(amount));
       if (!Number.isFinite(val) || val <= 0 || !m) return 0;
       if (method === "binance") return val;
-      if (method === "jeeb" || method === "kuraimi_pos") return val / Math.max(1, Number(m.yer_per_usd || 535));
+      if (method === "jeeb" || method === "kuraimi_pos" || method === "kuraimi_bank") return val / Math.max(1, Number(m.yer_per_usd || 550));
       const p = Number(m.local_per_rub || 0);
       const r = Number(BOOT.rubPerUsd || 85);
       return p ? ((val / p) / r) : 0;
@@ -1143,9 +1143,12 @@
         const tx = normDigits(document.getElementById('payTx')?.value || '').trim();
         const n = Number(amount);
         if (!Number.isFinite(n) || n <= 0 || !tx || tx.length < 4) {
-          const invalidMsg = (state.selectedMethod === 'jeeb' || state.selectedMethod === 'kuraimi_pos')
-            ? (isAr ? 'أدخل المبلغ ورقم جوالك أو الرقم البديل بشكل صحيح (4 خانات فأكثر).' : 'Check amount and phone/alt number')
-            : (isAr ? 'أدخل المبلغ ورقم العملية بشكل صحيح.' : 'Check amount and Transaction ID');
+          const isKur = state.selectedMethod === 'kuraimi_pos' || state.selectedMethod === 'kuraimi_bank';
+          const invalidMsg = isKur
+            ? (isAr ? 'أدخل المبلغ ورقم المرجع الموجود في رسالة التحويل (4 خانات فأكثر).' : 'Check amount and reference number (4+ chars)')
+            : state.selectedMethod === 'jeeb'
+              ? (isAr ? 'أدخل المبلغ ورقم جوالك أو الرقم البديل بشكل صحيح (4 خانات فأكثر).' : 'Check amount and phone/alt number')
+              : (isAr ? 'أدخل المبلغ ورقم العملية بشكل صحيح.' : 'Check amount and Transaction ID');
           showPayFeedback(invalidMsg, 'err');
           toast(invalidMsg, false);
           if (tg?.showAlert) tg.showAlert(invalidMsg);

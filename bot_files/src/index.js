@@ -517,7 +517,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
   });
 
   let lastWebhookWarnAt = 0;
-  let lastMacroDroidTestPingAlertAt = 0;
+  const lastMacroDroidTestPingAlertByPath = new Map();
   const countriesCache = new Map();
   const notifyWebhookOwner = (text, extraOpts = {}) => {
     if (!ADMIN_ID) return;
@@ -728,11 +728,17 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
           if (!result.ok || !result.matched) {
             const errorMessages = {
-              invalid_input: isJeeb
-                ? "رقم الحساب أو الرقم البديل غير صالح (4 خانات فأكثر)."
-                : "رقم العملية غير صالح (أدخل 4 خانات فأكثر).",
-              own_account_entered: "⚠️ أدخلت رقم حساب المتجر المستلم! يرجى إدخال رقم جوالك أنت المرسل أو الرقم البديل الخاص بحسابك.",
-              already_paid: "⚠️ رقم العملية هذا تم استخدامه وشحنه مسبقاً.",
+              invalid_input: isKuraimi
+                ? "رقم المرجع غير صالح (أدخل 4 خانات فأكثر)."
+                : isJeeb
+                  ? "رقم الحساب أو الرقم البديل غير صالح (4 خانات فأكثر)."
+                  : "رقم العملية غير صالح (أدخل 4 خانات فأكثر).",
+              own_account_entered: isKuraimi
+                ? "⚠️ أدخلت رقم حساب المتجر المستلم! يرجى إدخال رقم المرجع الموجود في رسالة التحويل."
+                : "⚠️ أدخلت رقم حساب المتجر المستلم! يرجى إدخال رقم جوالك أنت المرسل أو الرقم البديل الخاص بحسابك.",
+              already_paid: isKuraimi
+                ? "⚠️ رقم المرجع هذا تم استخدامه وشحنه مسبقاً."
+                : "⚠️ رقم العملية هذا تم استخدامه وشحنه مسبقاً.",
               rate_limited: "⏳ تم تجاوز الحد المسموح لمحاولات التحقق، حاول بعد 20 دقيقة.",
               amount_mismatch: `⚠️ المبلغ المدخل لا يطابق الإشعار المسجل (${result.receivedAmount || ""} ${result.currency || ""}).`,
               invalid_rate: "تعذر احتساب قيمة التحويل.",
@@ -4434,7 +4440,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           const isMacroDroidTest =
             parsed?.test === true ||
             req.query?.test === "1" ||
-            (/^(?:test|ping|اختبار|تجربة|(?:\{[a-z0-9_]+\}\s*)+)$/i.test(rawTextTrim) &&
+            (/^(?:test|ping|اختبار|تجربة|\{[a-z0-9_]+\})(?:\s+(?:test|ping|اختبار|تجربة|\{[a-z0-9_]+\}))*$/i.test(rawTextTrim) &&
               !/\d{2,}/.test(String(parsed.title || parsed.not_title || "")));
           if (isMacroDroidTest) {
             if (typeof appStore.recordWebhookAttempt === "function") {
@@ -4442,15 +4448,17 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 path: requestUrl.pathname,
                 status: 200,
                 outcome: "macrodroid_test_ok",
-                detail: "connected",
+                detail: `connected${parsed.method ? ` (${parsed.method})` : ""}`,
                 preview: rawPreview || "MacroDroid Test Ping",
               });
             }
-            const shouldNotifyTestOnce =
+            const pingPathKey = String(requestUrl.pathname || "/webhook/sms").toLowerCase();
+            const lastPingAt = Number(lastMacroDroidTestPingAlertByPath.get(pingPathKey) || 0);
+            const shouldNotifyTest =
               ADMIN_ID &&
-              (req.query?.notify === "1" || Date.now() - lastMacroDroidTestPingAlertAt >= 24 * 60 * 60 * 1000);
-            if (shouldNotifyTestOnce) {
-              lastMacroDroidTestPingAlertAt = Date.now();
+              (req.query?.notify === "1" || Date.now() - lastPingAt >= 30 * 1000);
+            if (shouldNotifyTest) {
+              lastMacroDroidTestPingAlertByPath.set(pingPathKey, Date.now());
               safeTelegramCall("http.webhook.testPingOk", () =>
                 bot.sendMessage(
                   ADMIN_ID,
@@ -4460,7 +4468,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               ).catch(() => {});
             }
             res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ ok: true, testPing: true, authorized: true }));
+            res.end(JSON.stringify({ ok: true, testPing: true, authorized: true, endpoint: requestUrl.pathname }));
             return;
           }
 

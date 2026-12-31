@@ -515,7 +515,18 @@ function detectMethodFromSms(payload) {
     return "binance";
   }
 
-  return normalizeMethod(payload?.defaultMethod);
+  const defaultM = normalizeMethod(payload?.defaultMethod);
+  if (defaultM) return defaultM;
+
+  // Signature fallback for glued Kuraimi deposit alerts sent to unified /webhook/sms without bank name
+  const normalizedHay = normalizeGluedPaymentText(hay);
+  if (
+    /تم\s*(?:إيداع|ايداع)\s*مبلغ\s*\d+(?:\.\d{1,2})?\s*(?:yer|sar|usd|ريال|ر\.?\s*ي).*?(?:المرجع|مرجع)\s*[:#\-]?\s*[a-z0-9]{4,}/i.test(normalizedHay)
+  ) {
+    return "kuraimi_pos";
+  }
+
+  return "";
 }
 
 function parseGatewaySmsPayload(payload = {}) {
@@ -1633,7 +1644,10 @@ async function checkAndFinalizePendingGatewayTopup(bot, appStore, pendingTx) {
     return { matched: false };
   }
   const normMethod = normalizeMethod(pendingTx.gatewayMethod);
-  const normTx = normalizePhoneOrAlt(pendingTx.gatewaySenderPhone || pendingTx.gatewayTxId || "");
+  const isKuraimiPending = isKuraimiMethod(normMethod);
+  const normTx = isKuraimiPending
+    ? normalizeTxId(pendingTx.gatewayTxId || pendingTx.gatewaySenderPhone || "")
+    : normalizePhoneOrAlt(pendingTx.gatewaySenderPhone || pendingTx.gatewayTxId || "");
   const parsedAmount = Number(pendingTx.gatewayAmountLocal || 0);
   const currency = String(pendingTx.gatewayCurrency || "YER").toUpperCase();
   if (!normMethod || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {

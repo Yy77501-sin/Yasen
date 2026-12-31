@@ -1318,6 +1318,11 @@ function buildKuraimiIncomingLogMenu(appStore) {
   const waitingClaims = typeof appStore.getPendingGatewayClaims === "function"
     ? appStore.getPendingGatewayClaims("kuraimi_pos").slice(-5).reverse()
     : [];
+  const allAttempts = typeof appStore.getWebhookAttempts === "function"
+    ? appStore.getWebhookAttempts(10)
+    : [];
+  const kuraimiAttempts = allAttempts.filter((a) => String(a.path || "").toLowerCase().includes("kuraimi"));
+  const attempts = (kuraimiAttempts.length ? kuraimiAttempts : allAttempts).slice(0, 6);
 
   const lines = [
     "📥 <b>سجل إشعارات نقطة مشتريات الكريمي</b>",
@@ -1345,10 +1350,25 @@ function buildKuraimiIncomingLogMenu(appStore) {
     });
   }
 
+  lines.push("", LINE, "📡 <b>آخر محاولات اتصال القارئ بالسيرفر:</b>");
+  if (!attempts.length) {
+    lines.push("<i>لا توجد أي طلبات HTTP واصلة إلى /webhook/kuraimi حتى الآن.</i>");
+  } else {
+    attempts.forEach((a, idx) => {
+      const atTime = String(a.at || "").replace("T", " ").slice(11, 19);
+      const icon = a.status === 200 ? "🟢" : "🔴";
+      const prevTxt = a.preview ? `\n    <code>${escapeHtml(String(a.preview).slice(0, 95))}</code>` : "";
+      lines.push(
+        `${idx + 1}. ${icon} <code>${escapeHtml(a.path || "/webhook/kuraimi")}</code> • HTTP <code>${a.status}</code> • <code>${escapeHtml(a.outcome)}</code>${a.detail ? ` (${escapeHtml(a.detail)})` : ""} • <code>${escapeHtml(atTime)}</code>${prevTxt}`
+      );
+    });
+  }
+
   return {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
+        [{ text: "📥 استيراد/تسجيل رسالة كريمي الآن", callback_data: "admin:kuraimi_import_sms", style: "success" }],
         [{ text: "🔄 تحديث السجل", callback_data: "admin:kuraimi_incoming" }],
         [{ text: "🔙 العودة لإدارة الكريمي", callback_data: "admin:kuraimi_manage" }],
       ],

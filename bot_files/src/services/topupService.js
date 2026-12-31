@@ -825,7 +825,7 @@ async function sendKuraimiBankMenu(bot, chatId, options = {}) {
         `📉 <b>الحد الأدنى للإيداع:</b> <code>${minYer} ر.ي</code>`,
         "━━━━━━━━━━━━━━━━━━━",
         "1️⃣ حوّل المبلغ المطلوب من تطبيق <b>الكريمي جوال</b> إلى رقم الحساب أعلاه (اضغط عليه للنسخ).",
-        "2️⃣ بعد التحويل اضغط <b>«التطبيق المصغر»</b> أو <b>«🔍 تحقق من الدفع»</b> وأدخل <b>المبلغ + رقم حسابك/جوالك أو المرجع</b> للشحن الفوري.",
+        "2️⃣ بعد التحويل اضغط <b>«التطبيق المصغر»</b> أو <b>«🔍 تحقق من الدفع»</b> وأدخل <b>المبلغ + رقم المرجع</b> (الموجود في رسالة/إيصال التحويل) للشحن الفوري.",
       ]
     : [
         "🏦 <b>Top Up via Kuraimi Bank Account</b>",
@@ -836,7 +836,7 @@ async function sendKuraimiBankMenu(bot, chatId, options = {}) {
         `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
         "━━━━━━━━━━━━━━━━━━━",
         "1️⃣ Transfer via <b>Kuraimi</b> to the account number above (tap to copy).",
-        "2️⃣ Open the <b>Mini App</b> or tap <b>🔍 Verify Payment</b> and enter <b>Amount + your account/phone or reference</b>.",
+        "2️⃣ Open the <b>Mini App</b> or tap <b>🔍 Verify Payment</b> and enter <b>Amount + Reference Number</b> from your transfer SMS/receipt.",
       ];
 
   const webAppUrl = buildPublicUrl("/webapp/recharge", {
@@ -935,7 +935,7 @@ async function sendKuraimiPosMenu(bot, chatId, options = {}) {
         `📉 <b>الحد الأدنى:</b> <code>${minYer} ر.ي</code>`,
         "━━━━━━━━━━━━━━━━━━━",
         "1️⃣ ادفع المبلغ المطلوب عبر <b>نقطة مشتريات كريمي</b> للرقم أعلاه (اضغط عليه للنسخ).",
-        "2️⃣ بعد السداد افتح <b>«التطبيق المصغر»</b> بالأسفل أو اضغط <b>«🔍 تحقق من الدفع»</b> وأدخل <b>المبلغ + رقم حسابك/هاتفك أو المرجع</b> ليتم شحن رصيدك فوراً وتلقائياً.",
+        "2️⃣ بعد السداد افتح <b>«التطبيق المصغر»</b> بالأسفل أو اضغط <b>«🔍 تحقق من الدفع»</b> وأدخل <b>المبلغ + رقم المرجع</b> (الموجود في رسالة/إيصال التحويل) ليتم شحن رصيدك فوراً وتلقائياً.",
       ]
     : [
         "🏪 <b>Top Up via Kuraimi POS</b>",
@@ -946,7 +946,7 @@ async function sendKuraimiPosMenu(bot, chatId, options = {}) {
         `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
         "━━━━━━━━━━━━━━━━━━━",
         "1️⃣ Pay via <b>Kuraimi POS</b> using the number above (tap to copy).",
-        "2️⃣ Open the <b>Mini App</b> below and enter <b>Amount + your account/phone or reference</b> for instant verification.",
+        "2️⃣ Open the <b>Mini App</b> below and enter <b>Amount + Reference Number</b> from your transfer SMS/receipt for instant verification.",
       ];
 
   const webAppUrl = buildPublicUrl("/webapp/recharge", {
