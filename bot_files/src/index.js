@@ -125,6 +125,7 @@ const {
 const {
   normalizeMethod,
   submitGatewayTopupRequest,
+  checkAndFinalizePendingGatewayTopup,
   handleGatewayWebAppData,
   processSmsWebhook,
   parseResilientWebhookBody,
@@ -778,20 +779,14 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 Date.now() - Date.parse(tx.createdAt || "") <= 30 * 60 * 1000
             );
             if (activePending) {
-              const retryRes = await submitGatewayTopupRequest(bot, appStore, {
-                userId: verifiedUserId,
-                method: activePending.gatewayMethod,
-                txId: activePending.gatewaySenderPhone || activePending.gatewayTxId,
-                amountLocal: activePending.gatewayAmountLocal,
-                source: "webapp_poll",
-              });
-              if (retryRes?.ok && retryRes?.matched) {
+              const pollMatch = await checkAndFinalizePendingGatewayTopup(bot, appStore, activePending);
+              if (pollMatch?.matched) {
                 return {
                   ok: true,
                   status: "paid",
-                  usdAdded: retryRes.usdAdded || 0,
-                  newBalanceUsd: retryRes.newBalanceUsd || null,
-                  message: retryRes.message,
+                  usdAdded: pollMatch.usdAdded || 0,
+                  newBalanceUsd: pollMatch.newBalanceUsd || null,
+                  message: pollMatch.message,
                 };
               }
               return { ok: true, status: "pending" };
@@ -4267,7 +4262,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       }
 
       if (
-        (req.method === "POST" || req.method === "GET") &&
+        (req.method === "POST" || req.method === "GET" || req.method === "PUT") &&
         (requestUrl.pathname === "/webhook/sms" ||
           requestUrl.pathname === "/webhook/jeeb" ||
           requestUrl.pathname === "/webhook/kuraimi")
@@ -4482,7 +4477,12 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const trimmed = String(body || "").trim();
             const ct = String(req.headers?.["content-type"] || "").toLowerCase();
             const parsed = parseResilientWebhookBody(trimmed, ct);
-            await handleSmsPayload(parsed, trimmed);
+            if (req.query && typeof req.query === "object") {
+              for (const qk of ["method", "sender", "app", "title", "not_title", "text", "not_text", "notification", "notification_text", "sms", "sms_body", "amount", "amount_local", "sender_phone", "phone", "tx_id", "token"]) {
+                if (req.query[qk] && !parsed[qk]) parsed[qk] = req.query[qk];
+              }
+            }
+            await handleSmsPayload(parsed, trimmed || JSON.stringify(req.query || {}));
           } catch (error) {
             logBotError("http.sms_webhook", error, { path: requestUrl.pathname });
             if (typeof appStore.recordWebhookAttempt === "function") {

@@ -215,7 +215,7 @@ function isNonIncomingPaymentMessage(rawText) {
   }
 
   const hasIncoming =
-    /\bاضيف\b|\bأضيف\b|حول\s*لك|حوّل\s*لك|تم\s*(?:استلام|إيداع|ايداع|تحصيل|اضافة|إضافة|قيد|توريد|تغذية|شحن)|تم\s*تحويل.*?(?:لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|إلى\s*محفظتك|الى\s*محفظتك|لمحفظتك|في\s*محفظتك)|تحويل\s*(?:مشترك|وارد|لحسابك|إلى\s*حسابك|الى\s*حسابك|إلى\s*محفظتك|الى\s*محفظتك)|حوالة\s*(?:واردة|مشترك|مستلمة)|إشعار\s*(?:ايداع|إيداع|تغذية|استلام)|اشعار\s*(?:ايداع|تغذية|استلام)|(?:ايداع|إيداع)\s*نقدي|قيد\s*مبلغ|وصل(?:ت|ك|تك)?\s*(?:حوالة|دفعة|مبلغ)|استلام\s*(?:حوالة|مبلغ|دفعة)|استلمت\s*(?:مبلغ|حوالة|دفعة)?|أضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|لمحفظتك)|اضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|لمحفظتك)|رصيد\s*مضاف|received|credited|deposit|incoming/.test(text);
+    /\bاضيف\b|\bأضيف\b|حول\s*لك|حوّل\s*لك|تم\s*(?:استلام|إيداع|ايداع|تحصيل|اضافة|إضافة|قيد|توريد|تغذية|شحن)|تم\s*(?:تحويل|ارسال|إرسال).*?(?:إليك|اليك|لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|إلى\s*محفظتك|الى\s*محفظتك|لمحفظتك|في\s*محفظتك)|تحويل\s*(?:مشترك|وارد|لحسابك|إلى\s*حسابك|الى\s*حسابك|إلى\s*محفظتك|الى\s*محفظتك)|حوالة\s*(?:واردة|مشترك|مستلمة)|إشعار\s*(?:ايداع|إيداع|تغذية|استلام)|اشعار\s*(?:ايداع|تغذية|استلام)|(?:ايداع|إيداع)\s*نقدي|قيد\s*مبلغ|وصل(?:ت|ك|تك)?\s*(?:حوالة|دفعة|مبلغ)|استلام\s*(?:حوالة|مبلغ|دفعة)|استلمت\s*(?:مبلغ|حوالة|دفعة)?|أضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|لمحفظتك)|اضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|لمحفظتك)|رصيد\s*مضاف|received|credited|deposit|incoming/.test(text);
   const hasOutgoing =
     /تم\s*(?:خصم|ارسال|إرسال|الدفع\s*ل|سحب|شراء)|حوالة\s*صادرة|سحب\s*نقدي|دفع\s*فاتورة|تسديد\s*فاتورة|مبلغ\s*مخصوم|deducted|debited|sent\s*to|paid\s*to|withdrawn/.test(text);
 
@@ -388,21 +388,27 @@ function collectMacroDroidTextParts(payload = {}) {
     payload?.not_title,
     payload?.text,
     payload?.not_text,
+    payload?.not_body,
     payload?.bigText,
     payload?.big_text,
     payload?.notification,
     payload?.notification_text,
     payload?.notif,
+    payload?.not_ticker,
+    payload?.ticker,
     payload?.subtext,
     payload?.sms,
     payload?.sms_body,
+    payload?.sms_text,
+    payload?.sms_message,
     payload?.body,
     payload?.content,
     payload?.msg,
     payload?.message,
   ]
     .filter(Boolean)
-    .map((v) => String(v).trim());
+    .map((v) => String(v).replace(/\{[a-z0-9_]+\}/gi, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
 }
 
 function detectMethodFromSms(payload) {
@@ -1060,7 +1066,7 @@ async function processSmsWebhook(bot, appStore, payload) {
         pendingTx = null;
       }
     }
-    // 3. Anti-theft symmetric fallback: if bank alert genuinely omitted sender phone & ref ID, allow STRICTLY ONE matching active claim within 30 min
+    // 3. Anti-theft fallback: if bank alert omitted sender phone & ref ID, match strictly ONE pending claim within 30 min
     if (!pendingTx && !parsed.hasSenderPhone && !parsed.senderMask && !parsed.hasExplicitTxId) {
       pendingTx = findPendingGatewayTransactionByAmount(
         appStore,
@@ -1071,6 +1077,27 @@ async function processSmsWebhook(bot, appStore, payload) {
       );
       if (pendingTx) {
         matchSource = `${parsed.method}_unique_amount_auto`;
+      }
+    }
+    // 4. Disambiguated amount fallback: if notification carried an internal wallet/ref code that differs from customer's phone,
+    // allow match ONLY when there is strictly 1 active claim AND 1 unclaimed receipt for that exact amount within 15 min.
+    if (!pendingTx) {
+      const unclaimedSameAmt = typeof appStore.getReceivedGatewayPayments === "function"
+        ? appStore.getReceivedGatewayPayments(parsed.method).filter(
+            (r) => !r.claimed && isExactAmountMatch(r.amountLocal, parsed.amountLocal) && Date.now() - Date.parse(r.receivedAt || "") <= 15 * 60 * 1000
+          )
+        : [];
+      if (unclaimedSameAmt.length <= 1) {
+        pendingTx = findPendingGatewayTransactionByAmount(
+          appStore,
+          parsed.method,
+          parsed.amountLocal,
+          parsed.currency,
+          { maxAgeMs: 15 * 60 * 1000, requireUnique: true }
+        );
+        if (pendingTx) {
+          matchSource = `${parsed.method}_unique_exact_amt_auto`;
+        }
       }
     }
   } else if (parsed.hasTxId) {
@@ -1247,7 +1274,7 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
       }
     }
 
-    // 3. Anti-theft fallback: ONLY if the receipt itself had NO parseable sender phone AND strictly ONE receipt matches within 30 min
+    // 3. Anti-theft fallback: if receipt had NO parseable sender phone AND strictly ONE receipt matches within 30 min
     if (typeof appStore.findUnclaimedGatewayPaymentByAmount === "function") {
       const matchedAmt = appStore.findUnclaimedGatewayPaymentByAmount(normMethod, parsedAmount, {
         currency: "YER",
@@ -1257,6 +1284,30 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
       });
       if (matchedAmt && !matchedAmt.claimed && isExactAmountMatch(parsedAmount, matchedAmt.amountLocal)) {
         return claimAndCredit(matchedAmt, `${normMethod}_unique_amount_auto`);
+      }
+    }
+
+    // 4. Disambiguated unique-amount fallback (15 min): matches strictly 1 unclaimed receipt when no other user is claiming that amount
+    if (typeof appStore.findUnclaimedGatewayPaymentByAmount === "function") {
+      const otherPendingSameAmt = (appStore.transactions || []).filter(
+        (t) =>
+          t.type === "topup_gateway_pending" &&
+          t.status === "pending" &&
+          normalizeMethod(t.gatewayMethod) === normMethod &&
+          Number(t.userId) !== Number(userId) &&
+          isExactAmountMatch(t.gatewayAmountLocal, parsedAmount) &&
+          Date.now() - Date.parse(t.createdAt || "") <= 15 * 60 * 1000
+      );
+      if (otherPendingSameAmt.length === 0) {
+        const uniqueAnySender = appStore.findUnclaimedGatewayPaymentByAmount(normMethod, parsedAmount, {
+          currency: "YER",
+          maxAgeMs: 15 * 60 * 1000,
+          requireMissingSender: false,
+          requireUnique: true,
+        });
+        if (uniqueAnySender && !uniqueAnySender.claimed && isExactAmountMatch(parsedAmount, uniqueAnySender.amountLocal)) {
+          return claimAndCredit(uniqueAnySender, `${normMethod}_unique_exact_amt_auto`);
+        }
       }
     }
   } else {
@@ -1281,31 +1332,52 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
     }
   }
 
-  // No matching incoming receipt yet -> for Jaib/Kuraimi save 1 guarded awaiting claim (strictly matched only when verified SMS/Webhook arrives with BOTH exact sender phone/alt + exact amount)
+  // No matching incoming receipt yet -> for Jaib/Kuraimi save 1 guarded awaiting claim (deduplicated!)
   let pendingSaved = false;
+  let savedPendingTx = null;
+  let reusedExistingPending = false;
   if (isPhoneAmountMethod && typeof appStore.addTransaction === "function") {
-    const amountRubEst = localToRub(normMethod, parsedAmount, { currency: "YER", appStore });
-    if (Number.isFinite(amountRubEst) && amountRubEst > 0) {
-      if (typeof appStore.cancelPendingGatewayRequestsForUser === "function") {
-        appStore.cancelPendingGatewayRequestsForUser(userId, normMethod);
-      }
-      appStore.addTransaction({
-        type: "topup_gateway_pending",
-        userId: Number(userId),
-        amount: amountRubEst,
-        gatewayMethod: normMethod,
-        gatewayTxId: normTx,
-        gatewaySenderPhone: normTx,
-        gatewayAmountLocal: parsedAmount,
-        gatewayCurrency: "YER",
-        serviceKey: "balance_topup",
-        status: "pending",
-        source,
-      });
+    const existingSamePending = [...(appStore.transactions || [])]
+      .reverse()
+      .find(
+        (tx) =>
+          tx.type === "topup_gateway_pending" &&
+          tx.status === "pending" &&
+          Number(tx.userId) === Number(userId) &&
+          normalizeMethod(tx.gatewayMethod) === normMethod &&
+          normalizePhoneOrAlt(tx.gatewaySenderPhone || tx.gatewayTxId || "") === normTx &&
+          isExactAmountMatch(tx.gatewayAmountLocal, parsedAmount) &&
+          Date.now() - Date.parse(tx.createdAt || "") <= 5 * 60 * 1000
+      );
+
+    if (existingSamePending) {
+      savedPendingTx = existingSamePending;
       pendingSaved = true;
+      reusedExistingPending = true;
+    } else {
+      const amountRubEst = localToRub(normMethod, parsedAmount, { currency: "YER", appStore });
+      if (Number.isFinite(amountRubEst) && amountRubEst > 0) {
+        if (typeof appStore.cancelPendingGatewayRequestsForUser === "function") {
+          appStore.cancelPendingGatewayRequestsForUser(userId, normMethod);
+        }
+        savedPendingTx = appStore.addTransaction({
+          type: "topup_gateway_pending",
+          userId: Number(userId),
+          amount: amountRubEst,
+          gatewayMethod: normMethod,
+          gatewayTxId: normTx,
+          gatewaySenderPhone: normTx,
+          gatewayAmountLocal: parsedAmount,
+          gatewayCurrency: "YER",
+          serviceKey: "balance_topup",
+          status: "pending",
+          source,
+        });
+        pendingSaved = true;
+      }
     }
 
-    if (ADMIN_ID && Number(ADMIN_ID) !== Number(userId) && bot) {
+    if (!reusedExistingPending && savedPendingTx && ADMIN_ID && Number(ADMIN_ID) !== Number(userId) && bot) {
       const claimUser = appStore.findUserById(userId) || {};
       const methodAr = normMethod === "kuraimi_pos" ? "نقطة كريمي" : "محفظة جيب";
       safeTelegramCall("submitGatewayTopupRequest.notifyUnmatched", () =>
@@ -1317,14 +1389,18 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
             `💵 <b>المبلغ:</b> <code>${escapeHtml(parsedAmount)} YER</code>`,
             `📱 <b>رقم المرسل / البديل المدخل:</b> <code>${escapeHtml(normTx)}</code>`,
             "",
-            "💡 إذا وصلك إشعار التحويل على الجوال ولم يقرأه التطبيق بعد، اضغط الزر أدناه وألصق نص الإشعار ليُشحن العميل فوراً.",
+            "💡 سيُشحن تلقائياً فور وصول إشعار MacroDroid — أو يمكنك الاعتماد الفوري يدوياً من الأزرار أدناه:",
           ].join("\n"),
           {
             parse_mode: "HTML",
             disable_notification: true,
             reply_markup: {
               inline_keyboard: [
-                [{ text: "📥 استيراد/تسجيل رسالة جيب الآن", callback_data: "admin:jeeb_import_sms" }],
+                [
+                  { text: "✅ اعتماد وشحن الآن", callback_data: `admin:gw_approve:${savedPendingTx.id}` },
+                  { text: "❌ رفض", callback_data: `admin:gw_reject:${savedPendingTx.id}` },
+                ],
+                [{ text: "📥 استيراد/تسجيل رسالة جيب", callback_data: "admin:jeeb_import_sms" }],
                 [{ text: "📋 سجل إشعارات جيب", callback_data: "admin:jeeb_incoming" }],
               ],
             },
@@ -1334,17 +1410,109 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
     }
   }
 
-  recordUserGatewayAttempt(userId);
+  if (!reusedExistingPending) {
+    recordUserGatewayAttempt(userId);
+  }
   return {
     ok: false,
     instant: false,
     matched: false,
     pendingSaved,
+    reusedPending: reusedExistingPending,
     error: "no_matching_payment",
     message: pendingSaved
       ? "لا توجد عملية مطابقة للشحن الخاص بك حتى الآن.\n⏳ تم تسجيل بيانات العملية مؤقتاً — فور وصول إشعار التحويل من المحفظة سيُشحن حسابك تلقائياً، أو انتظر دقيقة وأعد المحاولة."
       : "لا توجد عملية مطابقة للشحن الخاص بك.",
   };
+}
+
+/**
+ * Pure read/claim-only status check used by Mini App 3s polling.
+ * NEVER creates new pending transactions, NEVER increments rate limits, and NEVER notifies Admin on misses.
+ */
+async function checkAndFinalizePendingGatewayTopup(bot, appStore, pendingTx) {
+  if (!pendingTx || pendingTx.status !== "pending") {
+    return { matched: false };
+  }
+  const normMethod = normalizeMethod(pendingTx.gatewayMethod);
+  const normTx = normalizePhoneOrAlt(pendingTx.gatewaySenderPhone || pendingTx.gatewayTxId || "");
+  const parsedAmount = Number(pendingTx.gatewayAmountLocal || 0);
+  const currency = String(pendingTx.gatewayCurrency || "YER").toUpperCase();
+  if (!normMethod || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    return { matched: false };
+  }
+
+  let matchedRecord = null;
+  let verifySource = `${normMethod}_poll_auto`;
+
+  if (normMethod === "jeeb" || normMethod === "kuraimi_pos") {
+    if (normTx && typeof appStore.findUnclaimedGatewayPaymentBySenderAndAmount === "function") {
+      matchedRecord = appStore.findUnclaimedGatewayPaymentBySenderAndAmount(normMethod, normTx, parsedAmount, {
+        currency,
+        maxAgeMs: AUTO_MATCH_WINDOW_MS,
+        includeTxIdMatch: true,
+      });
+    }
+    if (!matchedRecord && normTx && typeof appStore.findReceivedGatewayPayment === "function") {
+      const refRec = appStore.findReceivedGatewayPayment(normMethod, normalizeTxId(normTx));
+      if (refRec && !refRec.claimed && isExactAmountMatch(parsedAmount, refRec.amountLocal)) {
+        matchedRecord = refRec;
+      }
+    }
+    if (!matchedRecord && typeof appStore.findUnclaimedGatewayPaymentByAmount === "function") {
+      const missingSenderUnique = appStore.findUnclaimedGatewayPaymentByAmount(normMethod, parsedAmount, {
+        currency,
+        maxAgeMs: 30 * 60 * 1000,
+        requireMissingSender: true,
+        requireUnique: true,
+      });
+      if (missingSenderUnique && !missingSenderUnique.claimed && isExactAmountMatch(parsedAmount, missingSenderUnique.amountLocal)) {
+        matchedRecord = missingSenderUnique;
+      }
+    }
+    if (!matchedRecord && typeof appStore.findUnclaimedGatewayPaymentByAmount === "function") {
+      const otherPendingSameAmt = (appStore.transactions || []).filter(
+        (t) =>
+          t.type === "topup_gateway_pending" &&
+          t.status === "pending" &&
+          normalizeMethod(t.gatewayMethod) === normMethod &&
+          Number(t.userId) !== Number(pendingTx.userId) &&
+          isExactAmountMatch(t.gatewayAmountLocal, parsedAmount) &&
+          Date.now() - Date.parse(t.createdAt || "") <= 15 * 60 * 1000
+      );
+      if (otherPendingSameAmt.length === 0) {
+        const uniqueAnySender = appStore.findUnclaimedGatewayPaymentByAmount(normMethod, parsedAmount, {
+          currency,
+          maxAgeMs: 15 * 60 * 1000,
+          requireMissingSender: false,
+          requireUnique: true,
+        });
+        if (uniqueAnySender && !uniqueAnySender.claimed && isExactAmountMatch(parsedAmount, uniqueAnySender.amountLocal)) {
+          matchedRecord = uniqueAnySender;
+        }
+      }
+    }
+  } else if (normTx && typeof appStore.findReceivedGatewayPayment === "function") {
+    const rec = appStore.findReceivedGatewayPayment(normMethod, normalizeTxId(normTx));
+    if (rec && !rec.claimed && isAmountWithinTolerance(parsedAmount, rec.amountLocal)) {
+      matchedRecord = rec;
+    }
+  }
+
+  if (!matchedRecord || matchedRecord.claimed) {
+    return { matched: false };
+  }
+
+  const finalized = await finalizeGatewayTopup(bot, appStore, pendingTx, verifySource, {
+    amountLocal: Number(matchedRecord.amountLocal || parsedAmount),
+    currency: String(matchedRecord.currency || currency).toUpperCase(),
+    webhookRecordId: matchedRecord.id,
+  });
+
+  if (!finalized) {
+    return { matched: false };
+  }
+  return { matched: true, ...finalized };
 }
 
 async function handleGatewayWebAppData(bot, msg, appStore) {
@@ -1807,6 +1975,8 @@ module.exports = {
   extractSenderPhoneOrAlt,
   parseGatewaySmsPayload,
   submitGatewayTopupRequest,
+  checkAndFinalizePendingGatewayTopup,
+  finalizeGatewayTopup,
   handleGatewayWebAppData,
   processSmsWebhook,
   parseResilientWebhookBody,

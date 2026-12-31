@@ -1324,6 +1324,62 @@ async function handleAdminCallbacks(bot, query, appStore) {
           return true;
         }
 
+        if (query.data.startsWith("admin:gw_approve:")) {
+          const txRecordId = query.data.slice("admin:gw_approve:".length).trim();
+          const pendingTx = (appStore.transactions || []).find((t) => String(t.id) === txRecordId);
+          if (!pendingTx || pendingTx.status !== "pending") {
+            await safeTelegramCall("admin.gwApprove.notPending", () =>
+              bot.answerCallbackQuery(query.id, {
+                text: pendingTx?.status === "paid" ? "✅ هذا الطلب تم شحنه مسبقاً." : "⚠️ الطلب غير معلق أو ملغى.",
+                show_alert: false,
+              })
+            );
+            return true;
+          }
+          const { finalizeGatewayTopup } = require("../services/topupVerificationService");
+          const done = await finalizeGatewayTopup(bot, appStore, pendingTx, "admin_manual_approve", {
+            amountLocal: pendingTx.gatewayAmountLocal,
+            currency: pendingTx.gatewayCurrency || "YER",
+          });
+          await safeTelegramCall("admin.gwApprove.toast", () =>
+            bot.answerCallbackQuery(query.id, {
+              text: done ? "✅ تم اعتماد الطلب وشحن العميل فوراً!" : "⚠️ تعذر اعتماد الطلب.",
+              show_alert: false,
+            })
+          );
+          if (done) {
+            await safeTelegramCall("admin.gwApprove.edit", () =>
+              bot.editMessageText(
+                `✅ <b>تم اعتماد وشحن الطلب يدوياً</b>\n👤 العميل: <code>${pendingTx.userId}</code>\n💵 المبلغ: <code>${done.amountLocal} ${done.currency}</code> (<b>$${Number(done.usdAdded || 0).toFixed(2)}</b>)`,
+                { chat_id: chatId, message_id: messageId, parse_mode: "HTML" }
+              )
+            );
+          }
+          return true;
+        }
+
+        if (query.data.startsWith("admin:gw_reject:")) {
+          const txRecordId = query.data.slice("admin:gw_reject:".length).trim();
+          const pendingTx = (appStore.transactions || []).find((t) => String(t.id) === txRecordId);
+          if (!pendingTx || pendingTx.status !== "pending") {
+            await safeTelegramCall("admin.gwReject.notPending", () =>
+              bot.answerCallbackQuery(query.id, { text: "⚠️ الطلب غير معلق.", show_alert: false })
+            );
+            return true;
+          }
+          appStore.updateTransactionById(pendingTx.id, { status: "rejected", rejectedAt: new Date().toISOString() });
+          await safeTelegramCall("admin.gwReject.toast", () =>
+            bot.answerCallbackQuery(query.id, { text: "❌ تم رفض الطلب وإلغاؤه.", show_alert: false })
+          );
+          await safeTelegramCall("admin.gwReject.edit", () =>
+            bot.editMessageText(
+              `❌ <b>تم رفض طلب الشحن وإلغاؤه</b>\n👤 العميل: <code>${pendingTx.userId}</code>\n💵 المبلغ: <code>${escapeHtml(pendingTx.gatewayAmountLocal)} ${escapeHtml(pendingTx.gatewayCurrency || "YER")}</code>`,
+              { chat_id: chatId, message_id: messageId, parse_mode: "HTML" }
+            )
+          );
+          return true;
+        }
+
         if (query.data === "adte:group:free") {
           await safeTelegramCall("handleAdminCallbacks.adteFreeInfo", () =>
             bot.answerCallbackQuery(query.id, {
