@@ -47,6 +47,9 @@ const { getGatewayMethodConfig } = require("../services/topupService");
 const {
   buildJeebAdminHub,
   buildJeebIncomingLogMenu,
+  buildKuraimiManageMenu,
+  buildBinanceManageMenu,
+  buildStarsManageMenu,
   buildUserManageCard,
   buildUserSearchResultsMenu,
   buildManualSmmListMenu,
@@ -379,7 +382,7 @@ async function handleTopupAmountInput(bot, msg, appStore) {
         return true;
       }
       clearUserState(msg.from.id);
-      await sendStarsCheckout(bot, msg.chat.id, enteredAmount, lang);
+      await sendStarsCheckout(bot, msg.chat.id, enteredAmount, lang, appStore);
       return true;
     }
 
@@ -1009,6 +1012,145 @@ async function handleAdminState(bot, msg, appStore) {
         msg.chat.id,
         `✅ تم تحديث الحد الأدنى للإيداع إلى: <code>${Math.round(minYer)} ر.ي</code>\n\n${menu.text}`,
         "✅ تم تحديث الحد الأدنى.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    // --- Kuraimi POS Admin States ---
+    if (state.name === "ADMIN_KURAIMI_SET_ACCOUNT") {
+      if (!textTrim) return true;
+      appStore.updateKuraimiSettings({ accountId: textTrim });
+      clearUserState(msg.from.id);
+      const menu = buildKuraimiManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث رقم نقطة/حساب الكريمي إلى: <code>${escapeHtml(textTrim)}</code>\n\n${menu.text}`,
+        "✅ تم تحديث حساب الكريمي.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_KURAIMI_SET_NAME") {
+      const nextName = textTrim === "-" ? "" : textTrim;
+      appStore.updateKuraimiSettings({ accountName: nextName });
+      clearUserState(msg.from.id);
+      const menu = buildKuraimiManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث اسم المستلم في الكريمي.\n\n${menu.text}`,
+        "✅ تم تحديث اسم المستلم.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_KURAIMI_SET_RATE") {
+      const rate = Number(textTrim.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g, ""));
+      if (!Number.isFinite(rate) || rate < 1) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ أدخل رقماً صحيحاً أكبر من 1 (مثال: <code>535</code>):", "⚠️ أدخل رقماً صحيحاً.");
+        return true;
+      }
+      appStore.updateKuraimiSettings({ yerPerUsd: rate });
+      clearUserState(msg.from.id);
+      const menu = buildKuraimiManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث سعر صرف الكريمي: <code>$1.00 = ${rate} ر.ي</code>\n\n${menu.text}`,
+        "✅ تم تحديث سعر الصرف.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_KURAIMI_SET_MIN") {
+      const minYer = Number(textTrim.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g, ""));
+      if (!Number.isFinite(minYer) || minYer < 1) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ أدخل رقماً صحيحاً أكبر من 1 (مثال: <code>200</code>):", "⚠️ أدخل رقماً صحيحاً.");
+        return true;
+      }
+      appStore.updateKuraimiSettings({ minYer: Math.round(minYer) });
+      clearUserState(msg.from.id);
+      const menu = buildKuraimiManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث الحد الأدنى للكريمي إلى: <code>${Math.round(minYer)} ر.ي</code>\n\n${menu.text}`,
+        "✅ تم تحديث الحد الأدنى.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    // --- Binance Pay Admin States ---
+    if (state.name === "ADMIN_BINANCE_SET_ID") {
+      if (!textTrim) return true;
+      appStore.updateBinanceSettings({ accountId: textTrim });
+      clearUserState(msg.from.id);
+      const menu = buildBinanceManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث معرف Binance Pay ID إلى: <code>${escapeHtml(textTrim)}</code>\n\n${menu.text}`,
+        "✅ تم تحديث Binance Pay ID.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_BINANCE_SET_NAME") {
+      const nextName = textTrim === "-" ? "" : textTrim;
+      appStore.updateBinanceSettings({ accountName: nextName });
+      clearUserState(msg.from.id);
+      const menu = buildBinanceManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث اسم حساب باينانس.\n\n${menu.text}`,
+        "✅ تم تحديث الاسم.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_BINANCE_SET_MIN") {
+      const minUsd = Number(textTrim.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g, "."));
+      if (!Number.isFinite(minUsd) || minUsd < 0.5) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ أدخل مبلغاً صحيحاً بالدولار (الحد الأدنى 0.5):", "⚠️ أدخل مبلغاً صحيحاً.");
+        return true;
+      }
+      appStore.updateBinanceSettings({ minUsd });
+      clearUserState(msg.from.id);
+      const menu = buildBinanceManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث الحد الأدنى لباينانس إلى: <code>$${minUsd.toFixed(2)}</code>\n\n${menu.text}`,
+        "✅ تم تحديث الحد الأدنى.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    // --- Telegram Stars Rate Admin State ---
+    if (state.name === "ADMIN_STARS_SET_RATE") {
+      const starsRate = Math.round(Number(textTrim.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g, "")));
+      if (!Number.isFinite(starsRate) || starsRate < 10 || starsRate > 500) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ أدخل رقماً صحيحاً بين 10 و 500 نجمة لكل دولار (مثال: <code>50</code>):", "⚠️ أدخل رقماً صحيحاً.");
+        return true;
+      }
+      appStore.updateStarsSettings({ starsPerUsd: starsRate });
+      clearUserState(msg.from.id);
+      const menu = buildStarsManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث معدل نجوم تيليجرام إلى: <code>${starsRate} ⭐ = $1.00</code>\n\n${menu.text}`,
+        "✅ تم تحديث معدل النجوم.",
         { reply_markup: menu.keyboard }
       );
       return true;

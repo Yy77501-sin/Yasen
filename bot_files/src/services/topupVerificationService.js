@@ -288,8 +288,8 @@ function extractAmount(text) {
 
   // Priority 1: Number directly paired with a currency unit (handles both "200ر.ي" and "200 ريال")
   const currencyPatterns = [
-    /(?:^|[^\d.])(\d+(?:\.\d{1,2})?)\s*(?:ريال(?:\s*يمني|\s*سعودي)?|ر\.?\s*[يس]|yer|ry|egp|جنيه|ج\.?\s*م|usd|sar|\$)/i,
-    /(?:yer|ry|usd|sar|egp|\$)\s*[:\-]?\s*(\d+(?:\.\d{1,2})?)/i,
+    /(?:^|[^\d.])(\d+(?:\.\d{1,2})?)\s*(?:ريال(?:\s*يمني|\s*سعودي)?|ر\.?\s*[يس]|yer|ry|egp|جنيه|ج\.?\s*م|usd|usdt|sar|\$)/i,
+    /(?:ريال(?:\s*يمني|\s*سعودي)?|ر\.?\s*[يس]|yer|ry|usd|usdt|sar|egp|\$)\s*[:\-]?\s*(\d+(?:\.\d{1,2})?)/i,
   ];
   for (const p of currencyPatterns) {
     const m = masked.match(p);
@@ -318,30 +318,46 @@ function extractAmount(text) {
   return nums.length ? nums[0] : 0;
 }
 
+function collectMacroDroidTextParts(payload = {}) {
+  return [
+    payload?.title,
+    payload?.not_title,
+    payload?.text,
+    payload?.not_text,
+    payload?.bigText,
+    payload?.big_text,
+    payload?.notification,
+    payload?.notification_text,
+    payload?.notif,
+    payload?.subtext,
+    payload?.sms,
+    payload?.sms_body,
+    payload?.body,
+    payload?.content,
+    payload?.msg,
+    payload?.message,
+  ]
+    .filter(Boolean)
+    .map((v) => String(v).trim());
+}
+
 function detectMethodFromSms(payload) {
-  const explicit = normalizeMethod(payload?.method || payload?.defaultMethod);
+  const explicit = normalizeMethod(payload?.method);
   if (explicit) return explicit;
 
   const hay = normalizeArabicDigitsAndText(
     [
       payload?.sender,
+      payload?.sms_number,
       payload?.app,
       payload?.app_name,
       payload?.appName,
+      payload?.not_app_name,
       payload?.package,
       payload?.package_name,
       payload?.appPackage,
       payload?.channel,
-      payload?.title,
-      payload?.text,
-      payload?.bigText,
-      payload?.notification,
-      payload?.notif,
-      payload?.sms,
-      payload?.body,
-      payload?.content,
-      payload?.msg,
-      payload?.message,
+      ...collectMacroDroidTextParts(payload),
     ]
       .filter(Boolean)
       .join(" ")
@@ -354,7 +370,9 @@ function detectMethodFromSms(payload) {
     hay.includes("حاسب") ||
     hay.includes("hasib") ||
     hay.includes("نقطة مشتريات") ||
-    hay.includes("امتياز")
+    hay.includes("امتياز") ||
+    hay.includes("mfloos") ||
+    hay.includes("ام فلوس")
   ) {
     return "kuraimi_pos";
   }
@@ -368,26 +386,19 @@ function detectMethodFromSms(payload) {
   ) {
     return "jeeb";
   }
-  return "";
+  if (
+    (hay.includes("binance") || hay.includes("باينانس") || hay.includes("com.binance")) &&
+    /(?:pay|payment|received|credited|deposit|usdt|usd|استلام|ايداع|إيداع|باينانس)/.test(hay)
+  ) {
+    return "binance";
+  }
+
+  return normalizeMethod(payload?.defaultMethod);
 }
 
 function parseGatewaySmsPayload(payload = {}) {
   const method = detectMethodFromSms(payload);
-  const combinedText = [
-    payload?.title,
-    payload?.text,
-    payload?.bigText,
-    payload?.notification,
-    payload?.notif,
-    payload?.sms,
-    payload?.body,
-    payload?.content,
-    payload?.msg,
-    payload?.message,
-  ]
-    .filter(Boolean)
-    .map((v) => String(v).trim())
-    .join(" | ");
+  const combinedText = collectMacroDroidTextParts(payload).join(" | ");
 
   const explicitTx = String(
     payload?.tx_id || payload?.txId || payload?.reference || payload?.ref || payload?.transaction_id || ""
@@ -447,7 +458,17 @@ function parseGatewaySmsPayload(payload = {}) {
     senderPhoneNormalized,
     amountLocal,
     currency,
-    sender: String(payload?.sender || payload?.title || payload?.app_name || payload?.app || "").trim(),
+    sender: String(
+      payload?.sender ||
+        payload?.sms_number ||
+        payload?.title ||
+        payload?.not_title ||
+        payload?.app_name ||
+        payload?.not_app_name ||
+        payload?.appName ||
+        payload?.app ||
+        ""
+    ).trim(),
     text: combinedText,
   };
 }
@@ -497,11 +518,21 @@ function parseResilientWebhookBody(rawBody, contentType = "") {
         const obj = {
           method: extractField("method"),
           token: extractField("token"),
-          sender: extractField("sender"),
-          title: extractField("title"),
-          text: extractField("text") || extractField("notification") || extractField("sms") || extractField("message") || trimmed,
-          notification: extractField("notification"),
-          sms: extractField("sms"),
+          sender: extractField("sender") || extractField("sms_number"),
+          app: extractField("app") || extractField("app_name") || extractField("not_app_name") || extractField("package_name"),
+          title: extractField("title") || extractField("not_title"),
+          text:
+            extractField("text") ||
+            extractField("not_text") ||
+            extractField("notification") ||
+            extractField("notification_text") ||
+            extractField("sms") ||
+            extractField("sms_body") ||
+            extractField("message") ||
+            extractField("body") ||
+            trimmed,
+          notification: extractField("notification") || extractField("not_text"),
+          sms: extractField("sms") || extractField("sms_body"),
           amount: extractField("amount") || extractField("amount_local"),
           sender_phone: extractField("sender_phone") || extractField("phone"),
         };
@@ -848,7 +879,7 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
 
 async function processSmsWebhook(bot, appStore, payload) {
   const parsed = parseGatewaySmsPayload(payload);
-  if (parsed.ignored || !parsed.method || parsed.method === "binance") {
+  if (parsed.ignored || !parsed.method) {
     return {
       ok: true,
       ignored: true,

@@ -157,7 +157,9 @@ const {
   buildChannelStatusReport,
   buildJeebAdminHub,
   buildJeebIncomingLogMenu,
+  buildKuraimiIncomingLogMenu,
   buildMacroDroidGuideText,
+  buildMacroDroidHub,
   buildSmmRenderGuideMenu,
   buildManualSmmListMenu,
   buildSingleManualSmmMenu,
@@ -280,11 +282,70 @@ async function handleAdminCallbacks(bot, query, appStore) {
             chat_id: chatId,
             message_id: messageId,
             parse_mode: "HTML",
+            disable_web_page_preview: true,
             reply_markup: menu.keyboard,
           })
         );
         return true;
       }
+
+      case "admin:kuraimi_incoming": {
+        clearUserState(query.from.id);
+        const menu = buildKuraimiIncomingLogMenu(appStore);
+        await safeTelegramCall("admin.kuraimiIncoming", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:kuraimi_set_account":
+        setUserState(query.from.id, "ADMIN_KURAIMI_SET_ACCOUNT");
+        await safeTelegramCall("admin.kuraimiSetAccount", () =>
+          bot.sendMessage(
+            chatId,
+            "✏️ <b>تحديث رقم نقطة مشتريات / حساب الكريمي (حاسب)</b>\n\nأرسل الآن رقم نقطة المشتريات أو رقم حساب الكريمي المستلم للدفعات:\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:kuraimi_set_name":
+        setUserState(query.from.id, "ADMIN_KURAIMI_SET_NAME");
+        await safeTelegramCall("admin.kuraimiSetName", () =>
+          bot.sendMessage(
+            chatId,
+            "👤 <b>تحديث اسم المستلم في الكريمي</b>\n\nأرسل الاسم الذي يظهر للعملاء (أو <code>-</code> لمسحه، أو <code>Cancel</code> للإلغاء):",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:kuraimi_set_rate":
+        setUserState(query.from.id, "ADMIN_KURAIMI_SET_RATE");
+        await safeTelegramCall("admin.kuraimiSetRate", () =>
+          bot.sendMessage(
+            chatId,
+            "💱 <b>تعديل سعر صرف الدولار لنقطة الكريمي</b>\n\nأرسل كم ريال يمني يساوي <code>$1.00</code> (مثال: <code>535</code>):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:kuraimi_set_min":
+        setUserState(query.from.id, "ADMIN_KURAIMI_SET_MIN");
+        await safeTelegramCall("admin.kuraimiSetMin", () =>
+          bot.sendMessage(
+            chatId,
+            "📉 <b>تعديل الحد الأدنى للإيداع عبر الكريمي</b>\n\nأرسل أقل مبلغ مسموح بالريال اليمني (مثال: <code>200</code>):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
 
       case "admin:binance_manage": {
         clearUserState(query.from.id);
@@ -300,6 +361,39 @@ async function handleAdminCallbacks(bot, query, appStore) {
         return true;
       }
 
+      case "admin:binance_set_id":
+        setUserState(query.from.id, "ADMIN_BINANCE_SET_ID");
+        await safeTelegramCall("admin.binanceSetId", () =>
+          bot.sendMessage(
+            chatId,
+            "🪙 <b>تحديث معرف باينانس (Binance Pay ID)</b>\n\nأرسل الآن رقم Pay ID الخاص بحسابك في باينانس:\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:binance_set_name":
+        setUserState(query.from.id, "ADMIN_BINANCE_SET_NAME");
+        await safeTelegramCall("admin.binanceSetName", () =>
+          bot.sendMessage(
+            chatId,
+            "👤 <b>تحديث اسم/ملاحظة حساب باينانس</b>\n\nأرسل الاسم الظاهر للعملاء (أو <code>-</code> لمسحه، أو <code>Cancel</code> للإلغاء):",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:binance_set_min":
+        setUserState(query.from.id, "ADMIN_BINANCE_SET_MIN");
+        await safeTelegramCall("admin.binanceSetMin", () =>
+          bot.sendMessage(
+            chatId,
+            "📉 <b>تعديل الحد الأدنى للإيداع عبر باينانس ($)</b>\n\nأرسل الحد الأدنى بالدولار (مثال: <code>1</code> أو <code>5</code>):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
       case "admin:stars_manage": {
         clearUserState(query.from.id);
         const menu = buildStarsManageMenu(appStore);
@@ -314,6 +408,17 @@ async function handleAdminCallbacks(bot, query, appStore) {
         return true;
       }
 
+      case "admin:stars_set_rate":
+        setUserState(query.from.id, "ADMIN_STARS_SET_RATE");
+        await safeTelegramCall("admin.starsSetRate", () =>
+          bot.sendMessage(
+            chatId,
+            "⭐ <b>تعديل سعر نجوم تيليجرام</b>\n\nأرسل عدد النجوم المطلوبة مقابل <code>$1.00</code> (مثال: <code>50</code> أو <code>60</code>):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
       case "admin:crypto_manage": {
         clearUserState(query.from.id);
         const menu = buildCryptoManageMenu(appStore);
@@ -322,8 +427,67 @@ async function handleAdminCallbacks(bot, query, appStore) {
             chat_id: chatId,
             message_id: messageId,
             parse_mode: "HTML",
+            disable_web_page_preview: true,
             reply_markup: menu.keyboard,
           })
+        );
+        return true;
+      }
+
+      case "admin:macrodroid_hub": {
+        clearUserState(query.from.id);
+        const menu = buildMacroDroidHub(appStore);
+        await safeTelegramCall("admin.macrodroidHub", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:macrodroid_test": {
+        const { parseGatewaySmsPayload } = require("../services/topupVerificationService");
+        const sampleJaib = parseGatewaySmsPayload({
+          app: "Jaib",
+          text: "تم استلام مبلغ 1000 ريال من الرقم 771234567 رصيدك الحالي 5000 ريال",
+        });
+        const sampleKuraimi = parseGatewaySmsPayload({
+          app: "Kuraimi",
+          text: "تم إيداع مبلغ 535 ر.ي في حسابكم من 777123456 المرجع 998877",
+        });
+        if (typeof appStore.recordWebhookAttempt === "function") {
+          appStore.recordWebhookAttempt({
+            path: "/webhook/sms",
+            status: 200,
+            outcome: "self_test_ok",
+            detail: `jeeb=${sampleJaib.amountLocal} kuraimi=${sampleKuraimi.amountLocal}`,
+            preview: "Admin MacroDroid diagnostic self-test",
+          });
+        }
+        await safeTelegramCall("admin.macrodroidTest.toast", () =>
+          bot.answerCallbackQuery(query.id, {
+            text: sampleJaib.ok && sampleKuraimi.ok
+              ? "✅ محرك MacroDroid يعمل بنجاح!"
+              : "⚠️ فحص محرك MacroDroid مكتمل",
+            show_alert: false,
+          })
+        );
+        const menu = buildMacroDroidHub(appStore);
+        await safeTelegramCall("admin.macrodroidTest.edit", () =>
+          bot.editMessageText(
+            `${menu.text}\n\n🧪 <b>نتيجة الاختبار الداخلي:</b>\n• جيب: ${sampleJaib.ok ? `✅ (${sampleJaib.amountLocal} YER / ${sampleJaib.senderPhoneNormalized})` : "❌"}\n• كريمي: ${sampleKuraimi.ok ? `✅ (${sampleKuraimi.amountLocal} YER / ${sampleKuraimi.senderPhoneNormalized})` : "❌"}`,
+            {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "HTML",
+              disable_web_page_preview: true,
+              reply_markup: menu.keyboard,
+            }
+          )
         );
         return true;
       }
@@ -3141,8 +3305,8 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         if (getUserUsdBalance(sender) + 0.0001 < amountUsd || !appStore.spendUsdEquivalent(sender.userId, amountUsd, RUB_PER_USD)) {
           await safeTelegramCall("transfer.confirm.insufficient", () =>
             bot.answerCallbackQuery(query.id, {
-              text: getUserLang(user) === "ar" ? "رصيدك غير كافٍ." : "Insufficient balance.",
-              show_alert: true,
+              text: getUserLang(user) === "ar" ? "⛔ رصيدك غير كافٍ" : "⛔ Insufficient balance",
+              show_alert: false,
             })
           );
           return true;
@@ -4252,7 +4416,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
             return true;
           }
 
-          await createStarsInvoice(bot, chatId, amountUsd, lang);
+          await createStarsInvoice(bot, chatId, amountUsd, lang, appStore);
           return true;
         }
 

@@ -66,12 +66,13 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
   const base = cfg[key] || null;
   if (key === "kuraimi_pos" || key === "kuraimi") {
     const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
-    const rawPosNumber = String(process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim();
-    const posNumber = !isDummy(rawPosNumber) ? rawPosNumber : "";
-    const posName = String(process.env.KURAIMI_POS_NAME || process.env.KURAIMI_ACCOUNT_NAME || "").trim();
+    const runtime = appStore && typeof appStore.getKuraimiSettings === "function" ? appStore.getKuraimiSettings() : {};
     const jeebRuntime = appStore && typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings() : {};
-    const yerPerUsd = Math.max(1, Number(process.env.KURAIMI_YER_PER_USD || jeebRuntime.yerPerUsd || JEEB_YER_PER_USD || YER_PER_USD || 535));
-    const minLocal = Math.max(1, Number(jeebRuntime.minYer || JEEB_MIN_YER || 200));
+    const rawPosNumber = String(runtime.accountId || process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim();
+    const posNumber = !isDummy(rawPosNumber) ? rawPosNumber : "";
+    const posName = String(runtime.accountName || process.env.KURAIMI_POS_NAME || process.env.KURAIMI_ACCOUNT_NAME || "").trim();
+    const yerPerUsd = Math.max(1, Number(runtime.yerPerUsd || process.env.KURAIMI_YER_PER_USD || jeebRuntime.yerPerUsd || JEEB_YER_PER_USD || YER_PER_USD || 535));
+    const minLocal = Math.max(1, Number(runtime.minYer || process.env.KURAIMI_MIN_YER || jeebRuntime.minYer || JEEB_MIN_YER || 200));
     return {
       title_ar: "نقطة مشتريات كريمي",
       title_en: "Kuraimi POS",
@@ -85,19 +86,21 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
     };
   }
   if (key === "binance") {
+    const runtime = appStore && typeof appStore.getBinanceSettings === "function" ? appStore.getBinanceSettings() : {};
     const envPayId = String(process.env.BINANCE_PAY_ID || process.env.BINANCE_ACCOUNT_ID || "").trim();
     const envName = String(process.env.BINANCE_ACCOUNT_NAME || "").trim();
     const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
+    const runtimeAcc = String(runtime.accountId || "").trim();
     const fileAcc = String(base?.account_id || "").trim();
-    const effectiveAcc = !isDummy(envPayId) ? envPayId : (!isDummy(fileAcc) ? fileAcc : "");
+    const effectiveAcc = !isDummy(runtimeAcc) ? runtimeAcc : (!isDummy(envPayId) ? envPayId : (!isDummy(fileAcc) ? fileAcc : ""));
     return {
       ...(base || {}),
       title_ar: base?.title_ar || "باينانس باي (Binance Pay)",
       title_en: base?.title_en || "Binance Pay (ID)",
       account_id: effectiveAcc,
-      account_name: envName || String(base?.account_name || "").trim(),
+      account_name: String(runtime.accountName || envName || base?.account_name || "").trim(),
       local_currency: "USD",
-      min_local: Math.max(0.5, Number(process.env.BINANCE_MIN_USD || base?.min_local || 1)),
+      min_local: Math.max(0.5, Number(runtime.minUsd || process.env.BINANCE_MIN_USD || base?.min_local || 1)),
       rub_per_unit: Number(RUB_PER_USD || base?.rub_per_unit || 85),
       verification_channel: "email",
     };
@@ -717,11 +720,11 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
 async function sendKuraimiPosMenu(bot, chatId, options = {}) {
   const lang = options.lang || "ar";
   const isAr = lang === "ar";
-  const posNumber = String(process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim();
-  const posName = String(process.env.KURAIMI_POS_NAME || process.env.KURAIMI_ACCOUNT_NAME || "").trim();
-  const jeebCfg = getGatewayMethodConfig("jeeb", options.appStore || null);
-  const yerPerUsd = Math.max(1, Number(process.env.KURAIMI_YER_PER_USD || jeebCfg?.yer_per_usd || YER_PER_USD || 535));
-  const minYer = Math.max(1, Number(jeebCfg?.min_local || JEEB_MIN_YER || 200));
+  const cfg = getGatewayMethodConfig("kuraimi_pos", options.appStore || null);
+  const posNumber = String(cfg?.account_id || "").trim();
+  const posName = String(cfg?.account_name || "").trim();
+  const yerPerUsd = Math.max(1, Number(cfg?.yer_per_usd || YER_PER_USD || 535));
+  const minYer = Math.max(1, Number(cfg?.min_local || JEEB_MIN_YER || 200));
 
   if (!posNumber) {
     const text = isAr
@@ -729,7 +732,7 @@ async function sendKuraimiPosMenu(bot, chatId, options = {}) {
           "🏪 <b>الشحن عبر نقطة مشتريات كريمي (حاسب)</b>",
           "━━━━━━━━━━━━━━━━━━━",
           "⚠️ لم يتم ضبط رقم نقطة المشتريات في إعدادات البوت بعد.",
-          "يمكنك الشحن مؤقتاً بالتواصل المباشر مع الدعم الفني وسيتم تفعيل الشحن عبر النقطة فور إضافة الرقم (<code>KURAIMI_POS_NUMBER</code>).",
+          "يمكنك الشحن مؤقتاً بالتواصل المباشر مع الدعم الفني وسيتم تفعيل الشحن عبر النقطة فور إضافة الرقم من لوحة الإدارة.",
         ].join("\n")
       : [
           "🏪 <b>Top Up via Kuraimi POS</b>",
@@ -905,9 +908,9 @@ async function createCryptoInvoiceForRub(userId, amountRub, asset) {
   };
 }
 
-async function sendStarsCheckout(bot, chatId, amountUsd, lang = "ar") {
+async function sendStarsCheckout(bot, chatId, amountUsd, lang = "ar", appStore = null) {
   const usdVal = Math.max(0.5, Number(Number(amountUsd || 0).toFixed(2)));
-  const starsAmount = Math.max(1, Math.ceil(usdVal * getStarsPerUsd()));
+  const starsAmount = Math.max(1, Math.ceil(usdVal * getStarsPerUsd(appStore)));
   const text = [
     t(lang, "topup_checkout_title"),
     "",
@@ -944,12 +947,15 @@ async function sendPlaceholderTopupMethod(bot, chatId, methodTitle, options = {}
   );
 }
 
-function getStarsPerUsd() {
-  return Math.max(10, Math.round(Number(process.env.STARS_PER_USD || 50)));
+function getStarsPerUsd(appStore = null) {
+  const runtime = appStore && typeof appStore.getStarsSettings === "function"
+    ? Number(appStore.getStarsSettings()?.starsPerUsd || 0)
+    : 0;
+  return Math.max(10, Math.round(Number(runtime || process.env.STARS_PER_USD || 50)));
 }
 
-async function createStarsInvoice(bot, chatId, amountUsd, lang = "ar") {
-  const starsPerUsd = getStarsPerUsd();
+async function createStarsInvoice(bot, chatId, amountUsd, lang = "ar", appStore = null) {
+  const starsPerUsd = getStarsPerUsd(appStore);
   const usdVal = Math.max(0.5, Number(Number(amountUsd || 0).toFixed(2)));
   const starsAmount = Math.max(1, Math.ceil(usdVal * starsPerUsd));
   return safeTelegramCall("createStarsInvoice", () =>
@@ -967,12 +973,12 @@ async function createStarsInvoice(bot, chatId, amountUsd, lang = "ar") {
   );
 }
 
-async function createStarsUsdInvoiceLink(bot, userId, amountUsd, lang = "ar") {
+async function createStarsUsdInvoiceLink(bot, userId, amountUsd, lang = "ar", appStore = null) {
   const safeUsd = Number(Number(amountUsd || 0).toFixed(2));
   if (!Number.isFinite(safeUsd) || safeUsd < 0.5 || safeUsd > 500) {
     throw new Error("invalid_amount");
   }
-  const starsPerUsd = getStarsPerUsd();
+  const starsPerUsd = getStarsPerUsd(appStore);
   const starsAmount = Math.max(1, Math.ceil(safeUsd * starsPerUsd));
   const payload = `topup_stars_usd_${safeUsd.toFixed(2)}_${Number(userId)}`;
   const title = lang === "ar" ? "شحن رصيد TopSIM" : "TopSIM Balance Top-up";

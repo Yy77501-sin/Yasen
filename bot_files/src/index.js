@@ -564,8 +564,12 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
     try {
       const fwdProto = String(req.headers?.["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
       const rawHost = String(req.headers?.["x-forwarded-host"] || req.headers?.host || "").split(",")[0].trim();
-      if (rawHost && !rawHost.startsWith("localhost") && !rawHost.startsWith("127.0.0.1")) {
-        if (/^[a-z0-9-]+\.onrender\.com$/i.test(rawHost)) {
+      if (
+        rawHost &&
+        !/^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/i.test(rawHost) &&
+        /^[a-z0-9.-]+(?::\d+)?$/i.test(rawHost)
+      ) {
+        if (fwdProto === "https" || /^[a-z0-9-]+\.onrender\.com$/i.test(rawHost)) {
           global.__TOPSIM_PUBLIC_BASE_URL = `https://${rawHost}`;
         }
       }
@@ -763,7 +767,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           }
           const lang = payload?.lang === "en" ? "en" : "ar";
           const inv = await withUserLock(verifiedUserId, () =>
-            createStarsUsdInvoiceLink(bot, verifiedUserId, amountUsd, lang)
+            createStarsUsdInvoiceLink(bot, verifiedUserId, amountUsd, lang, appStore)
           );
           res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({ ok: true, ...inv }));
@@ -4204,12 +4208,22 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           if (headerMethod && !parsed.method) {
             parsed.method = headerMethod;
           }
-          if (requestUrl.pathname === "/webhook/jeeb" && !parsed.method) {
-            parsed.method = "jeeb";
-          } else if (requestUrl.pathname === "/webhook/kuraimi" && !parsed.method) {
-            parsed.method = "kuraimi_pos";
+          if (requestUrl.pathname === "/webhook/jeeb" && !parsed.defaultMethod) {
+            parsed.defaultMethod = "jeeb";
+          } else if (requestUrl.pathname === "/webhook/kuraimi" && !parsed.defaultMethod) {
+            parsed.defaultMethod = "kuraimi_pos";
           }
-          const rawPreview = String(parsed.text || parsed.notification || parsed.sms || parsed.message || rawBodyForLog || "").slice(0, 180);
+          const rawPreview = String(
+            parsed.text ||
+              parsed.not_text ||
+              parsed.notification ||
+              parsed.sms ||
+              parsed.sms_body ||
+              parsed.message ||
+              parsed.body ||
+              rawBodyForLog ||
+              ""
+          ).slice(0, 180);
           const effectiveConfiguredToken = String(
             process.env.SMS_WEBHOOK_TOKEN ||
               (typeof appStore.getEffectiveSmsWebhookToken === "function" ? appStore.getEffectiveSmsWebhookToken() : "") ||
@@ -4283,7 +4297,9 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
         if (req.method === "GET") {
           const q = req.query || {};
-          const hasSmsPayload = Boolean(q.text || q.sms || q.notification || q.message || q.body || q.amount);
+          const hasSmsPayload = Boolean(
+            q.text || q.not_text || q.sms || q.sms_body || q.notification || q.notification_text || q.message || q.body || q.amount
+          );
           if (!hasSmsPayload) {
             const hasTokenConfigured = Boolean(
               String(

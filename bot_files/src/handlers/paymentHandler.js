@@ -51,7 +51,7 @@ async function handleSuccessfulPayment(bot, msg, appStore) {
     let amountUsd = 0;
 
     if (payload.startsWith("topup_stars_usd_")) {
-      const starsPerUsd = getStarsPerUsd();
+      const starsPerUsd = getStarsPerUsd(appStore);
       const rawUsd = Number(payload.replace("topup_stars_usd_", "").split("_")[0]);
       if (!Number.isFinite(rawUsd) || rawUsd <= 0) {
         return false;

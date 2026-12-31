@@ -1156,7 +1156,7 @@ async function handleBuy(bot, query, appStore, serverKey, appKey, countryId, pri
   const currentUser = appStore.findUserById(user.userId);
   if (!currentUser || Number(currentUser.balance) < priceValue) {
     await safeTelegramCall("virtualNumbersFlow.handleBuy.insufficient", () =>
-      bot.answerCallbackQuery(query.id, { text: tx.insufficient, show_alert: true })
+      bot.answerCallbackQuery(query.id, { text: tx.insufficient, show_alert: false })
     );
     return true;
   }

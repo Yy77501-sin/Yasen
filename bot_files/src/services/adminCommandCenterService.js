@@ -1168,40 +1168,148 @@ function buildJeebIncomingLogMenu(appStore) {
 
 function buildMacroDroidGuideText(appStore = null) {
   const baseUrl = resolveWebhookBaseUrl();
-  const url = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
-  const token = getEffectiveTokenSafe(appStore);
-  const directUrlWithToken = token ? `${url}?token=${token}` : `${url}?token=YOUR_TOKEN`;
+  const smsUrl = baseUrl ? `${baseUrl}/webhook/sms` : "https://your-bot.onrender.com/webhook/sms";
+  const jeebUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
+  const kuraimiUrl = baseUrl ? `${baseUrl}/webhook/kuraimi` : "https://your-bot.onrender.com/webhook/kuraimi";
+  let token = getEffectiveTokenSafe(appStore);
+  if (!token && appStore && typeof appStore.generateJeebWebhookToken === "function") {
+    token = appStore.generateJeebWebhookToken();
+  }
+  const directSmsUrl = token ? `${smsUrl}?token=${token}` : `${smsUrl}?token=YOUR_TOKEN`;
+  const directJeebUrl = token ? `${jeebUrl}?token=${token}` : `${jeebUrl}?token=YOUR_TOKEN`;
+  const directKuraimiUrl = token ? `${kuraimiUrl}?token=${token}` : `${kuraimiUrl}?token=YOUR_TOKEN`;
 
   const text = [
-    "📘 <b>دليل ربط قارئ الإشعارات والرسائل بمحفظة جيب</b>",
+    "📘 <b>دليل ربط تطبيق MacroDroid بالبوت (الدفع التلقائي)</b>",
     LINE,
-    "⚠️ <b>لماذا قد لا تظهر بعض حوالات جيب في قارئ الرسائل؟</b>",
-    "• تطبيق <b>جيب (Jaib)</b> يرسل أحياناً <b>إشعار تطبيق (Notification)</b> فقط بدون رسالة SMS تقليدية، أو يرسل SMS باسم مرسل <code>Jaib</code>.",
-    "• لذلك يجب تفعيل <b>قراءة إشعارات التطبيقات (Notification Access)</b> لتطبيق <b>جيب</b> وليس رسائل SMS فقط!",
+    "1️⃣ <b>الروابط الجاهزة (انسخ الرابط المناسب وضعه في Action: HTTP Request):</b>",
+    `• <b>الرابط الشامل (لكل البنوك والمحافظ تلقائياً — مستحسن):</b>\n<code>${escapeHtml(directSmsUrl)}</code>`,
+    `• <b>رابط محفظة جيب فقط:</b>\n<code>${escapeHtml(directJeebUrl)}</code>`,
+    `• <b>رابط نقطة/بنك الكريمي فقط:</b>\n<code>${escapeHtml(directKuraimiUrl)}</code>`,
     "",
-    "1️⃣ <b>إعداد رابط الاستقبال (Webhook URL):</b>",
-    `• الرابط الرئيسي:\n<code>${escapeHtml(url)}</code>`,
-    ...(token
-      ? [
-          `• أو الرابط الجاهز شاملة كلمة السر (للتطبيقات التي لا تدعم Headers):\n<code>${escapeHtml(directUrlWithToken)}</code>`,
-        ]
-      : ["• اضغط <b>«🔑 توليد/عرض رمز الأمان»</b> في لوحة جيب أولاً لإنشاء رمز الأمان."]),
+    "2️⃣ <b>إعدادات HTTP Request داخل MacroDroid:</b>",
+    "• <b>Method:</b> <code>POST</code>",
+    "• <b>Content Type:</b> <code>application/json</code>",
+    `• <b>Header (اختياري إذا استخدمت الرابط الشامل ?token=):</b>\n  <code>X-Webhook-Token</code> = <code>${escapeHtml(token || "YOUR_TOKEN")}</code>`,
+    "• <b>Request Body (JSON):</b>",
+    "<code>{\n  \"sender\": \"{sms_number}\",\n  \"app\": \"{not_app_name}\",\n  \"title\": \"{not_title}\",\n  \"text\": \"{notification} {sms_body}\"\n}</code>",
     "",
-    "2️⃣ <b>الإعداد في MacroDroid أو SMS Forwarder:</b>",
-    "• <b>المشغّل 1:</b> Notification Received ← اختر تطبيق <b>جيب (Jaib)</b>.",
-    "• <b>المشغّل 2 (اختياري):</b> SMS Received ← من أي مرسل يحتوي <code>جيب</code> أو <code>Jaib</code>.",
-    "• <b>الطريقة (Method):</b> <code>POST</code>",
-    "• <b>Headers:</b> <code>X-Webhook-Token</code> = رمز الأمان (أو استخدم الرابط مع <code>?token=...</code>)",
-    "• <b>Body (JSON):</b>",
-    "<code>{\n  \"method\": \"jeeb\",\n  \"sender\": \"{sms_number}\",\n  \"title\": \"{not_title}\",\n  \"text\": \"{notification} {sms_body}\"\n}</code>",
+    "3️⃣ <b>المشغّلات (Triggers) داخل MacroDroid:</b>",
+    "• <b>المشغّل 1:</b> <code>Notification Received</code> ← اختر تطبيقات الدفع (جيب Jaib / الكريمي / باينانس).",
+    "• <b>المشغّل 2:</b> <code>SMS Received</code> ← لرسائل البنوك والمحافظ.",
     "",
-    "💡 <b>حل فوري لأي حوالة لم تصل للقارئ:</b> استخدم زر <b>«📥 استيراد/تسجيل رسالة جيب يدوياً»</b> في لوحة جيب وألصق نص إشعار جيب ليُشحن العميل فوراً!",
+    "💡 <b>تحقق من النجاح:</b> بعد الحفظ في MacroDroid اضغط <b>Test Action</b> في التطبيق ثم راجع <b>حالة اتصال MacroDroid</b> في اللوحة؛ سيصلك تنبيه فوري في البوت!",
   ].join("\n");
 
   return {
     text,
     keyboard: {
-      inline_keyboard: [[{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }]],
+      inline_keyboard: [
+        [{ text: "🤖 مركز اتصال MacroDroid والاختبار", callback_data: "admin:macrodroid_hub", style: "primary" }],
+        [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
+      ],
+    },
+  };
+}
+
+function buildMacroDroidHub(appStore) {
+  const baseUrl = resolveWebhookBaseUrl();
+  const smsUrl = baseUrl ? `${baseUrl}/webhook/sms` : "https://your-bot.onrender.com/webhook/sms";
+  let token = getEffectiveTokenSafe(appStore);
+  const envTokenSet = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
+  if (!token && appStore && typeof appStore.generateJeebWebhookToken === "function") {
+    token = appStore.generateJeebWebhookToken();
+  }
+  const directSmsUrl = token ? `${smsUrl}?token=${token}` : `${smsUrl}?token=YOUR_TOKEN`;
+  const attempts = typeof appStore?.getWebhookAttempts === "function" ? appStore.getWebhookAttempts(5) : [];
+  const jeebCount = typeof appStore?.getReceivedGatewayPayments === "function" ? appStore.getReceivedGatewayPayments("jeeb").length : 0;
+  const kuraimiCount = typeof appStore?.getReceivedGatewayPayments === "function" ? appStore.getReceivedGatewayPayments("kuraimi_pos").length : 0;
+  const binanceCount = typeof appStore?.getReceivedGatewayPayments === "function" ? appStore.getReceivedGatewayPayments("binance").length : 0;
+
+  const lines = [
+    "🤖 <b>مركز ربط MacroDroid والدفع التلقائي</b>",
+    LINE,
+    `• <b>حالة الرابط:</b> ${baseUrl ? `🟢 جاهز (<code>${escapeHtml(baseUrl)}</code>)` : "🟡 أضف <code>PUBLIC_BASE_URL</code> أو افتح التطبيق المصغر مرة ليُكتشف تلقائياً"}`,
+    `• <b>رمز الأمان:</b> ${token ? `🟢 مفعّل (${envTokenSet ? "Render Env" : "محفوظ بالبوت"}) <code>${escapeHtml(maskKey(token))}</code>` : "🔴 غير مضبوط"}`,
+    `• <b>الرابط الجاهز للنسخ في MacroDroid:</b>\n<code>${escapeHtml(directSmsUrl)}</code>`,
+    LINE,
+    `📊 <b>إشعارات الدفع المستلمة:</b> جيب: <code>${jeebCount}</code> | كريمي: <code>${kuraimiCount}</code> | باينانس: <code>${binanceCount}</code>`,
+    "",
+    "📡 <b>آخر اتصالات MacroDroid الواصلة للبوت:</b>",
+  ];
+
+  if (!attempts.length) {
+    lines.push("<i>لم تصل أي طلبات HTTP من MacroDroid حتى الآن. اضغط «Test» داخل MacroDroid أو استخدم زر المحاكاة أدناه.</i>");
+  } else {
+    attempts.forEach((a, idx) => {
+      const icon = a.status === 200 ? "🟢" : "🔴";
+      const tStr = String(a.at || "").replace("T", " ").slice(11, 19);
+      lines.push(
+        `${idx + 1}. ${icon} <code>${escapeHtml(a.path || "/webhook/sms")}</code> • HTTP <code>${a.status}</code> (${escapeHtml(a.outcome)})${a.detail ? ` — ${escapeHtml(a.detail)}` : ""} • <code>${escapeHtml(tStr)}</code>`
+      );
+    });
+  }
+
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "📘 عرض شرح الإعداد و Body JSON", callback_data: "admin:jeeb_guide", style: "primary" }],
+        [
+          { text: "🧪 اختبار المعالج الآن", callback_data: "admin:macrodroid_test", style: "success" },
+          { text: "🔑 عرض/تجديد الرمز", callback_data: "admin:jeeb_gen_token" },
+        ],
+        [
+          { text: "📋 سجل إشعارات جيب", callback_data: "admin:jeeb_incoming" },
+          { text: "📋 سجل إشعارات كريمي", callback_data: "admin:kuraimi_incoming" },
+        ],
+        [{ text: "🔄 تحديث الحالة", callback_data: "admin:macrodroid_hub" }],
+        [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
+      ],
+    },
+  };
+}
+
+function buildKuraimiIncomingLogMenu(appStore) {
+  const list = typeof appStore.getReceivedGatewayPayments === "function"
+    ? [...appStore.getReceivedGatewayPayments("kuraimi_pos")].slice(-6).reverse()
+    : [];
+  const waitingClaims = typeof appStore.getPendingGatewayClaims === "function"
+    ? appStore.getPendingGatewayClaims("kuraimi_pos").slice(-5).reverse()
+    : [];
+
+  const lines = [
+    "📥 <b>سجل إشعارات نقطة مشتريات الكريمي</b>",
+    LINE,
+  ];
+
+  if (!list.length) {
+    lines.push("• لا توجد إشعارات كريمي مسجلة حتى الآن.");
+  } else {
+    lines.push("<b>1️⃣ آخر الإشعارات المستلمة:</b>");
+    list.forEach((rec, idx) => {
+      const refLabel = rec.senderPhoneNormalized || rec.txId || "-";
+      const st = rec.claimed ? `✅ شُحنت للعميل <code>${rec.claimedByUserId || ""}</code>` : "🟡 جاهزة للمطابقة";
+      lines.push(`${idx + 1}. <b>${escapeHtml(rec.amountLocal)} ${escapeHtml(rec.currency)}</b> (<code>${escapeHtml(refLabel)}</code>)\n    ${st}`);
+    });
+  }
+
+  lines.push("", "<b>2️⃣ طلبات عملاء منتظرة:</b>");
+  if (!waitingClaims.length) {
+    lines.push("<i>لا توجد طلبات معلقة حالياً.</i>");
+  } else {
+    waitingClaims.forEach((c, idx) => {
+      lines.push(`${idx + 1}. عميل <code>${c.userId}</code> | <b>${escapeHtml(c.gatewayAmountLocal)} YER</b> | مرجع: <code>${escapeHtml(c.gatewaySenderPhone || c.gatewayTxId || "-")}</code>`);
+    });
+  }
+
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "🔄 تحديث السجل", callback_data: "admin:kuraimi_incoming" }],
+        [{ text: "🔙 العودة لإدارة الكريمي", callback_data: "admin:kuraimi_manage" }],
+      ],
     },
   };
 }
@@ -1346,18 +1454,27 @@ function buildSingleManualSmmMenu(appStore, manualId) {
 function buildPaymentMethodsHub(appStore) {
   const settings = appStore.getJeebSettings();
   const accOk = Boolean(settings.accountId && settings.accountId !== "123456789");
-  const kuraimiCfg = { account_id: process.env.KURAIMI_POS_NUMBER || "" };
-  const binanceCfg = { account_id: process.env.BINANCE_PAY_ID || "" };
+  const kuraimiCfg = typeof appStore.getKuraimiSettings === "function"
+    ? appStore.getKuraimiSettings()
+    : { accountId: process.env.KURAIMI_POS_NUMBER || "" };
+  const binanceCfg = typeof appStore.getBinanceSettings === "function"
+    ? appStore.getBinanceSettings()
+    : { accountId: process.env.BINANCE_PAY_ID || "" };
+  const starsCfg = typeof appStore.getStarsSettings === "function"
+    ? appStore.getStarsSettings()
+    : { starsPerUsd: 50 };
   const cryptoConfigured = Boolean(process.env.CRYPTOMUS_MERCHANT_ID || process.env.CRYPTO_PAY_TOKEN);
+  const macroToken = Boolean(getEffectiveTokenSafe(appStore));
 
   const lines = [
     "💳 <b>إدارة طرق الدفع (TopSIM)</b>",
     LINE,
     `• <b>محفظة جيب:</b> ${accOk ? `<code>${escapeHtml(settings.accountId)}</code> ✅` : "🔴 <i>غير مضبوط</i>"}`,
-    `• <b>نقطة مشتريات الكريمي:</b> ${kuraimiCfg.account_id ? `<code>${escapeHtml(kuraimiCfg.account_id)}</code> ✅` : "🟢 مفعلة"}`,
-    `• <b>آيدي باينانس (Binance ID):</b> ${binanceCfg.account_id ? `<code>${escapeHtml(binanceCfg.account_id)}</code> ✅` : "🟢 مفعلة"}`,
-    `• <b>نجوم تيليجرام:</b> 🟢 مفعلة تلقائياً (Telegram Stars)`,
-    `• <b>الشحن عبر العملات الرقمية:</b> ${cryptoConfigured ? "🟢 مفعلة (Cryptomus / CryptoBot)" : "🟡 جاهزة (أضف المفاتيح)"}`,
+    `• <b>نقطة مشتريات الكريمي:</b> ${kuraimiCfg.accountId ? `<code>${escapeHtml(kuraimiCfg.accountId)}</code> ✅` : "🔴 <i>غير مضبوط (اضغط للتعيين)</i>"}`,
+    `• <b>آيدي باينانس (Binance ID):</b> ${binanceCfg.accountId ? `<code>${escapeHtml(binanceCfg.accountId)}</code> ✅` : "🔴 <i>غير مضبوط (اضغط للتعيين)</i>"}`,
+    `• <b>نجوم تيليجرام:</b> 🟢 مفعلة (<code>${starsCfg.starsPerUsd} ⭐ = $1</code>)`,
+    `• <b>العملات الرقمية المشفرة:</b> ${cryptoConfigured ? "🟢 مفعلة (Cryptomus / CryptoBot)" : "🟡 تتطلب مفاتيح API"}`,
+    `• <b>ربط MacroDroid:</b> ${macroToken ? "🟢 جاهز لاستقبال الإشعارات" : "🟡 يحتاج توليد رمز الأمان"}`,
     LINE,
     "<i>اختر طريقة الدفع التي تريد إدارتها وتعديلها:</i>",
   ];
@@ -1366,6 +1483,7 @@ function buildPaymentMethodsHub(appStore) {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
+        [{ text: "🤖 ربط واختبار MacroDroid (الدفع التلقائي)", callback_data: "admin:macrodroid_hub", style: "success" }],
         [{ text: "📲 إدارة دفع جيب (Jaib)", callback_data: "admin:jeeb_hub", style: "primary" }],
         [{ text: "💳 إدارة نقطة مشتريات الكريمي", callback_data: "admin:kuraimi_manage" }],
         [{ text: "🪙 إدارة ايدي باينانس (Binance ID)", callback_data: "admin:binance_manage" }],
@@ -1378,20 +1496,41 @@ function buildPaymentMethodsHub(appStore) {
 }
 
 function buildKuraimiManageMenu(appStore) {
+  const cfg = typeof appStore?.getKuraimiSettings === "function"
+    ? appStore.getKuraimiSettings()
+    : { accountId: "", accountName: "", yerPerUsd: 535, minYer: 200 };
+  const baseUrl = resolveWebhookBaseUrl();
+  const webhookUrl = baseUrl ? `${baseUrl}/webhook/kuraimi` : "https://your-bot.onrender.com/webhook/kuraimi";
+  const incomingCount = typeof appStore?.getReceivedGatewayPayments === "function"
+    ? appStore.getReceivedGatewayPayments("kuraimi_pos").length
+    : 0;
   const lines = [
-    "💳 <b>إدارة نقطة مشتريات الكريمي</b>",
+    "💳 <b>إدارة نقطة مشتريات الكريمي (حاسب)</b>",
     LINE,
-    "تتيح هذه الطريقة للعملاء التحويل عبر نقطة أو محفظة الكريمي وإرسال إشعار التحويل للتأكيد والشحن الفوري.",
-    `• <b>الحالة:</b> 🟢 مفعلة`,
-    `• <b>سعر الصرف الحالي:</b> <code>$1.00 = ${appStore?.getJeebSettings?.().yerPerUsd || 535} ر.ي</code>`,
+    `• <b>رقم النقطة / الحساب:</b> ${cfg.accountId ? `<code>${escapeHtml(cfg.accountId)}</code> ✅` : "🔴 <i>غير مضبوط!</i>"}`,
+    `• <b>اسم المستلم:</b> ${cfg.accountName ? escapeHtml(cfg.accountName) : "<i>غير محدد (اختياري)</i>"}`,
+    `• <b>سعر الصرف:</b> <code>$1.00 = ${cfg.yerPerUsd} ر.ي</code>`,
+    `• <b>الحد الأدنى:</b> <code>${cfg.minYer} ر.ي</code>`,
+    `• <b>إشعارات الكريمي المستلمة:</b> <code>${incomingCount}</code>`,
+    `• <b>رابط MacroDroid الخاص بالكريمي:</b>\n<code>${escapeHtml(webhookUrl)}</code>`,
     LINE,
   ];
   return {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
-        [{ text: "✏️ تعديل رقم حساب/نقطة الكريمي", callback_data: "admin:jeeb_set_account" }],
-        [{ text: "💱 تعديل سعر الصرف", callback_data: "admin:jeeb_set_rate" }],
+        [
+          { text: "✏️ تعديل رقم نقطة الكريمي", callback_data: "admin:kuraimi_set_account" },
+          { text: "👤 اسم المستلم", callback_data: "admin:kuraimi_set_name" },
+        ],
+        [
+          { text: "💱 سعر الصرف (ر.ي)", callback_data: "admin:kuraimi_set_rate" },
+          { text: "📉 الحد الأدنى (ر.ي)", callback_data: "admin:kuraimi_set_min" },
+        ],
+        [
+          { text: "📋 سجل إشعارات الكريمي", callback_data: "admin:kuraimi_incoming" },
+          { text: "🤖 ربط MacroDroid", callback_data: "admin:macrodroid_hub" },
+        ],
         [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
       ],
     },
@@ -1399,18 +1538,31 @@ function buildKuraimiManageMenu(appStore) {
 }
 
 function buildBinanceManageMenu(appStore) {
+  const cfg = typeof appStore?.getBinanceSettings === "function"
+    ? appStore.getBinanceSettings()
+    : { accountId: "", accountName: "", minUsd: 1 };
+  const emailActive = Boolean(process.env.GMAIL_IMAP_USER && process.env.GMAIL_IMAP_APP_PASSWORD);
   const lines = [
     "🪙 <b>إدارة ايدي باينانس (Binance Pay ID)</b>",
     LINE,
-    "استقبال الدفعات الآلية والفورية عبر Binance Pay ID للعملاء.",
-    `• <b>الحالة:</b> 🟢 مفعلة تلقائياً`,
+    `• <b>معرف باينانس (Pay ID):</b> ${cfg.accountId ? `<code>${escapeHtml(cfg.accountId)}</code> ✅` : "🔴 <i>غير مضبوط!</i>"}`,
+    `• <b>الاسم / الملاحظة:</b> ${cfg.accountName ? escapeHtml(cfg.accountName) : "<i>غير محدد (اختياري)</i>"}`,
+    `• <b>الحد الأدنى للشحن:</b> <code>$${Number(cfg.minUsd || 1).toFixed(2)}</code>`,
+    `• <b>التحقق التلقائي:</b> ${emailActive ? "🟢 عبر بريد Gmail + Webhook MacroDroid" : "🟢 عبر Webhook MacroDroid"}`,
     LINE,
   ];
   return {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
-        [{ text: "📲 ربط وتعديل Binance Pay ID", callback_data: "admin:jeeb_set_account" }],
+        [
+          { text: "✏️ تعديل Binance Pay ID", callback_data: "admin:binance_set_id" },
+          { text: "👤 تعديل الاسم", callback_data: "admin:binance_set_name" },
+        ],
+        [
+          { text: "📉 تعديل الحد الأدنى ($)", callback_data: "admin:binance_set_min" },
+          { text: "🤖 ربط MacroDroid", callback_data: "admin:macrodroid_hub" },
+        ],
         [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
       ],
     },
@@ -1418,17 +1570,22 @@ function buildBinanceManageMenu(appStore) {
 }
 
 function buildStarsManageMenu(appStore) {
+  const cfg = typeof appStore?.getStarsSettings === "function"
+    ? appStore.getStarsSettings()
+    : { starsPerUsd: 50 };
   const lines = [
     "⭐ <b>إدارة نجوم تيليجرام (Telegram Stars)</b>",
     LINE,
-    "الدفع عبر نجوم تيليجرام الرسمية داخل البوت.",
-    `• <b>الحالة:</b> 🟢 مفعلة تلقائياً (تتيح للعملاء الشحن بنجوم تيليجرام)`,
+    "الدفع الرسمي المباشر عبر نجوم تيليجرام داخل البوت والتطبيق المصغر.",
+    `• <b>الحالة:</b> 🟢 مفعلة تلقائياً`,
+    `• <b>معدل التحويل الحالي:</b> <code>${cfg.starsPerUsd} نجمة ⭐ = $1.00</code>`,
     LINE,
   ];
   return {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
+        [{ text: "⭐ تعديل عدد النجوم لكل 1 دولار", callback_data: "admin:stars_set_rate" }],
         [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
       ],
     },
@@ -1436,18 +1593,26 @@ function buildStarsManageMenu(appStore) {
 }
 
 function buildCryptoManageMenu(appStore) {
-  const configured = Boolean(process.env.CRYPTOMUS_MERCHANT_ID || process.env.CRYPTO_PAY_TOKEN);
+  const hasCryptoBot = Boolean(process.env.CRYPTO_PAY_TOKEN || process.env.CRYPTO_BOT_TOKEN);
+  const hasCryptomus = Boolean(process.env.CRYPTOMUS_MERCHANT_ID && process.env.CRYPTOMUS_API_KEY);
+  const baseUrl = resolveWebhookBaseUrl();
   const lines = [
     "💎 <b>إدارة الشحن عبر العملات الرقمية المشفرة</b>",
     LINE,
-    `• <b>بوابة Cryptomus / CryptoBot:</b> ${configured ? "🟢 مرتبطة وتعمل بنجاح" : "🟡 تتطلب ضبط مفاتيح API في Render"}`,
-    "تتيح للمستخدمين شحن أرصدتهم بالعملات الرقمية (USDT, TON, TRX, BTC, ETH) ودفع الفواتير آلياً.",
+    `• <b>بوابة Crypto Pay (@CryptoBot):</b> ${hasCryptoBot ? "🟢 مفعلة وتعمل" : "⚪ غير مفعلة (أضف CRYPTO_PAY_TOKEN في Render)"}`,
+    `• <b>بوابة Cryptomus:</b> ${hasCryptomus ? "🟢 مفعلة وتعمل" : "⚪ غير مفعلة (أضف CRYPTOMUS_MERCHANT_ID و CRYPTOMUS_API_KEY)"}`,
+    "",
+    "📡 <b>روابط Webhook لبوابات الكريبتو:</b>",
+    `• CryptoBot: <code>${escapeHtml(baseUrl ? `${baseUrl}/crypto-webhook` : "https://your-bot.onrender.com/crypto-webhook")}</code>`,
+    `• Cryptomus: <code>${escapeHtml(baseUrl ? `${baseUrl}/cryptomus-webhook` : "https://your-bot.onrender.com/cryptomus-webhook")}</code>`,
     LINE,
+    "تتيح للعملاء الدفع بالعملات الرقمية (USDT, TON, TRX, BTC, ETH) وشحن الرصيد تلقائياً بالدولار.",
   ];
   return {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
+        [{ text: "🔄 تحديث الحالة", callback_data: "admin:crypto_manage" }],
         [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
       ],
     },
@@ -1497,7 +1662,9 @@ module.exports = {
   buildChannelStatusReport,
   buildJeebAdminHub,
   buildJeebIncomingLogMenu,
+  buildKuraimiIncomingLogMenu,
   buildMacroDroidGuideText,
+  buildMacroDroidHub,
   buildSmmRenderGuideMenu,
   buildManualSmmListMenu,
   buildSingleManualSmmMenu,

@@ -985,7 +985,7 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   const alertPopup = async (msgText) => {
     if (!queryId || !bot || typeof bot.answerCallbackQuery !== "function") return false;
     try {
-      await bot.answerCallbackQuery(queryId, { text: String(msgText).slice(0, 195), show_alert: true });
+      await bot.answerCallbackQuery(queryId, { text: String(msgText).slice(0, 195), show_alert: false });
       return true;
     } catch (_) {
       return false;
@@ -1032,8 +1032,8 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   if (queryId && cachedCountry && Number(cachedCountry.priceUsd || 0) > 0 && currentBalUsd + 0.0001 < Number(cachedCountry.priceUsd || 0)) {
     const cachedPriceLabel = formatUsdInCurrency(cachedCountry.priceUsd, "USD");
     await alertPopup(isEn
-      ? `⚠️ Insufficient balance for purchase.\nPrice: ${cachedPriceLabel} USD | Balance: ${displayBal} USD`
-      : `⚠️ رصيدك غير كافي للشراء (Insufficient balance)\nالسعر: ${cachedPriceLabel} | رصيدك: ${displayBal}`);
+      ? `⛔ Insufficient balance (${displayBal} USD | Need ${cachedPriceLabel} USD)`
+      : `⛔ رصيد الشراء غير كافٍ (${displayBal}) — المطلوب ${cachedPriceLabel}`);
     return false;
   }
 
@@ -1065,8 +1065,8 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
 
   if (currentBalUsd + 0.0001 < Number(country.priceUsd || 0)) {
     if (await alertPopup(isEn
-      ? `Insufficient balance.\nPrice: ${displayPrice} USD\nBalance: ${displayBal} USD`
-      : `رصيدك غير كافٍ.\nالسعر: ${displayPrice}\nرصيدك: ${displayBal}`)) return false;
+      ? `⛔ Insufficient balance (${displayBal} USD | Need ${displayPrice} USD)`
+      : `⛔ رصيد الشراء غير كافٍ (${displayBal}) — المطلوب ${displayPrice}`)) return false;
     return await bot.sendMessage(
       chatId,
       isEn ? `⚠️ <b>Insufficient balance.</b> (${displayPrice} USD)` : `⚠️ <b>رصيدك غير كافٍ.</b> (${displayPrice})`,

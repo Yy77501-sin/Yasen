@@ -110,7 +110,7 @@ function renderVaultXWebAppPage(req, res, appStore) {
     methods: paymentMethods,
     stars: {
       enabled: true,
-      starsPerUsd: getStarsPerUsd(),
+      starsPerUsd: getStarsPerUsd(appStore),
       minUsd: 0.5,
       presetsUsd: [1, 2, 5, 10, 25],
     },
