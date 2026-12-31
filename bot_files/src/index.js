@@ -517,6 +517,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
   });
 
   let lastWebhookWarnAt = 0;
+  let lastMacroDroidTestPingAlertAt = 0;
   const countriesCache = new Map();
   const notifyWebhookOwner = (text, extraOpts = {}) => {
     if (!ADMIN_ID) return;
@@ -681,7 +682,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
 
-          const result = await withUserLock(verifiedUserId, () =>
+          let result = await withUserLock(verifiedUserId, () =>
             submitGatewayTopupRequest(bot, appStore, {
               userId: verifiedUserId,
               method,
@@ -690,6 +691,37 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               source: "webapp_api",
             })
           );
+
+          // Fast in-memory server wait (max ~2.2s, zero extra HTTP round-trips) before concluding unmatched
+          if ((!result.ok || !result.matched) && result.pendingSaved && result.pendingTxId) {
+            for (let w = 0; w < 4; w++) {
+              await new Promise((resolve) => setTimeout(resolve, 550));
+              const fastCheck = await withUserLock(verifiedUserId, async () => {
+                const pendingObj = (appStore.transactions || []).find((t) => String(t.id) === String(result.pendingTxId));
+                if (!pendingObj) return null;
+                if (pendingObj.status === "paid") {
+                  const userObj = appStore.findUserById(verifiedUserId) || {};
+                  const usdVal = Number(pendingObj.amount || 0) / Math.max(1, RUB_PER_USD);
+                  return {
+                    ok: true,
+                    matched: true,
+                    txId: pendingObj.gatewayTxId || txId,
+                    amountLocal: pendingObj.gatewayAmountLocal || amountLocal,
+                    currency: pendingObj.gatewayCurrency || (isJeeb ? "YER" : "USD"),
+                    usdAdded: Number(usdVal.toFixed(2)),
+                    newBalanceUsd: Number(getUserUsdBalance(userObj).toFixed(2)),
+                    message: `تم تلقي إشعار الدفع ✅ تم شحن حسابك بمبلغ $${usdVal.toFixed(2)} دولار.`,
+                  };
+                }
+                const pollMatch = await checkAndFinalizePendingGatewayTopup(bot, appStore, pendingObj);
+                return pollMatch?.matched ? { ok: true, matched: true, ...pollMatch } : null;
+              });
+              if (fastCheck?.matched) {
+                result = fastCheck;
+                break;
+              }
+            }
+          }
 
           if (!result.ok || !result.matched) {
             const errorMessages = {
@@ -701,7 +733,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               rate_limited: "⏳ تم تجاوز الحد المسموح لمحاولات التحقق، حاول بعد 20 دقيقة.",
               amount_mismatch: `⚠️ المبلغ المدخل لا يطابق الإشعار المسجل (${result.receivedAmount || ""} ${result.currency || ""}).`,
               invalid_rate: "تعذر احتساب قيمة التحويل.",
-              no_matching_payment: "لا توجد عملية مطابقة للشحن الخاص بك.",
+              no_matching_payment: "لم تتم المطابقة",
             };
             res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
             res.end(JSON.stringify({
@@ -709,7 +741,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               matched: false,
               pendingSaved: Boolean(result.pendingSaved),
               error: result.error || "no_matching_payment",
-              message: result.message || errorMessages[result.error] || "لا توجد عملية مطابقة للشحن الخاص بك.",
+              message: result.message || errorMessages[result.error] || "لم تتم المطابقة",
             }));
             return;
           }
@@ -4402,20 +4434,15 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 preview: rawPreview || "MacroDroid Test Ping",
               });
             }
-            if (ADMIN_ID) {
+            const shouldNotifyTestOnce =
+              ADMIN_ID &&
+              (req.query?.notify === "1" || Date.now() - lastMacroDroidTestPingAlertAt >= 24 * 60 * 60 * 1000);
+            if (shouldNotifyTestOnce) {
+              lastMacroDroidTestPingAlertAt = Date.now();
               safeTelegramCall("http.webhook.testPingOk", () =>
                 bot.sendMessage(
                   ADMIN_ID,
-                  [
-                    "✅ <b>نجح اختبار الاتصال التجريبي من MacroDroid (HTTP 200)</b>",
-                    `• <b>المسار:</b> <code>${esc(requestUrl.pathname)}</code>`,
-                    "• <b>رمز الأمان:</b> 🟢 صحيح ومقبول",
-                    "",
-                    "⚠️ <b>ملاحظة مهمة لتصل الحوالات الحقيقية تلقائياً:</b>",
-                    "الزر التجريبي يختبر الرابط فقط. تأكد داخل الماكرو من إضافة مشغّلَيّ:",
-                    "1) <code>Notification Received</code> ← تطبيق <b>Jaib</b> (مع تفعيل إذن الإشعارات)",
-                    "2) <code>SMS Received</code> ← اختر <b>Any Number / الكل</b> (مع تفعيل إذن الرسائل وإلغاء توفير البطارية).",
-                  ].join("\n"),
+                  `✅ تم استلام اتصال اختبار من MacroDroid (<code>${esc(requestUrl.pathname)}</code> • HTTP 200).`,
                   { parse_mode: "HTML", disable_notification: true }
                 )
               ).catch(() => {});

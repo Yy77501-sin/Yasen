@@ -1508,6 +1508,7 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
     instant: false,
     matched: false,
     pendingSaved,
+    pendingTxId: savedPendingTx?.id || null,
     reusedPending: reusedExistingPending,
     error: "no_matching_payment",
     message: "لم تتم المطابقة",
@@ -1892,58 +1893,29 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
       };
       if (tg?.initData) {
         try {
+          showStatus(lang === "ar" ? "⏳ جاري مطابقة طلبك..." : "⏳ Matching your payment...", true);
+          const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
           const resp = await fetch("/webapp/gateway-topup", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
-          });
+            ...(ctrl ? { signal: ctrl.signal } : {}),
+          }).finally(() => { if (timer) clearTimeout(timer); });
           const data = await resp.json().catch(() => ({}));
           if (data?.ok) {
             const okText = data.message || (lang === "ar" ? "✅ تم استلام الطلب بنجاح" : "✅ Payment submitted");
             showStatus(okText, true);
             if (tg.showAlert) tg.showAlert(okText);
-            setTimeout(() => tg.close && tg.close(), 1200);
-            return;
-          }
-          if (data?.pendingSaved) {
-            const waitMsg = lang === "ar"
-              ? "⏳ جاري مطابقة طلبك..."
-              : "⏳ Matching your payment...";
-            showStatus(waitMsg, true);
-            let credited = false;
-            for (let attempt = 0; attempt < 6; attempt++) {
-              await new Promise((r) => setTimeout(r, 500));
-              try {
-                const pollResp = await fetch("/webapp/gateway-status", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ initData: tg.initData, method }),
-                });
-                const pollData = await pollResp.json().catch(() => ({}));
-                if (pollData?.status === "paid") {
-                  credited = true;
-                  const okText = pollData.message || (lang === "ar" ? "✅ تم وصول الإشعار وشحن رصيدك فوراً!" : "✅ Payment received & credited!");
-                  showStatus(okText, true);
-                  if (tg.showAlert) tg.showAlert(okText);
-                  setTimeout(() => tg.close && tg.close(), 1200);
-                  break;
-                }
-              } catch (_) {}
-            }
-            if (!credited) {
-              const failText = lang === "ar" ? "لم تتم المطابقة" : "Payment not matched";
-              showStatus(failText, false);
-            }
+            setTimeout(() => tg.close && tg.close(), 1000);
             return;
           }
           const errText = (data?.error === "no_matching_payment" || !data?.message)
             ? (lang === "ar" ? "لم تتم المطابقة" : "Payment not matched")
             : data.message;
           showStatus(errText, false);
-          if (tg.showAlert) tg.showAlert(errText);
         } catch (_) {
-          showStatus(labels.invalid, false);
-          if (tg.showAlert) tg.showAlert(labels.invalid);
+          showStatus(lang === "ar" ? "لم تتم المطابقة" : "Payment not matched", false);
         } finally {
           confirmBtn.classList.remove("loading");
           confirmBtn.disabled = false;

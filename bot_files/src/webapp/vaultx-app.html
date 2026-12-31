@@ -389,8 +389,15 @@
       const cleanRef = normDigits(String(txid || "")).trim();
       const payload = { type: "gateway_topup", initData: tg?.initData || "", method, amount_local: Number(amountLocal), tx_id: cleanRef, sender_phone: cleanRef, user_id: uid() };
       if (tg?.initData) {
-        const r = await fetch('/webapp/gateway-topup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-        return await r.json().catch(() => ({ ok: false, message: isAr ? 'تعذر الاتصال بالسيرفر' : 'Server error' }));
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+        const r = await fetch('/webapp/gateway-topup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          ...(ctrl ? { signal: ctrl.signal } : {}),
+        }).finally(() => { if (timer) clearTimeout(timer); });
+        return await r.json().catch(() => ({ ok: false, message: isAr ? 'لم تتم المطابقة' : 'Payment not matched' }));
       }
       if (tg?.sendData) { tg.sendData(JSON.stringify(payload)); return { ok: true, instant: false, message: isAr ? 'تم إرسال بيانات الدفع' : 'Payment data sent' }; }
       return { ok: false, message: t.openInTelegram };
@@ -1137,45 +1144,10 @@
           return;
         }
         sp.disabled = true; sp.innerHTML = `<div class="loader"></div>`;
+        showPayFeedback(isAr ? '⏳ جاري مطابقة طلبك...' : '⏳ Matching your payment...', 'pending');
         try {
           const res = await submitGateway(state.selectedMethod, n, tx);
           if (!res?.ok || !res?.matched) {
-            if (res?.pendingSaved && tg?.initData) {
-              const matchingMsg = isAr
-                ? '⏳ جاري مطابقة طلبك...'
-                : '⏳ Matching your payment...';
-              showPayFeedback(matchingMsg, 'pending');
-              let credited = false;
-              for (let attempt = 0; attempt < 6; attempt++) {
-                await new Promise((r) => setTimeout(r, 500));
-                try {
-                  const pr = await fetch('/webapp/gateway-status', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ initData: tg.initData, method: state.selectedMethod }),
-                  });
-                  const pd = await pr.json().catch(() => ({}));
-                  if (pd?.status === 'paid') {
-                    credited = true;
-                    await Promise.all([refreshProfile(), loadOps()]);
-                    const okMsg = pd.message || (isAr ? 'تم تلقي إشعار الدفع ✅ تم شحن حسابك تلقائياً.' : 'Payment verified ✅');
-                    showPayFeedback(okMsg, 'ok');
-                    toast(okMsg, true);
-                    if (tg?.showAlert) tg.showAlert(okMsg);
-                    sp.disabled = false; sp.textContent = t.payConfirm;
-                    if (tg?.close) setTimeout(() => tg.close(), 1200);
-                    break;
-                  }
-                } catch (_) {}
-              }
-              if (!credited) {
-                const failMsg = isAr ? 'لم تتم المطابقة' : 'Payment not matched';
-                showPayFeedback(failMsg, 'err');
-                toast(failMsg, false);
-                sp.disabled = false; sp.textContent = t.payConfirm;
-              }
-              return;
-            }
             const errMsg = (res?.error === 'no_matching_payment' || !res?.message)
               ? (isAr ? 'لم تتم المطابقة' : 'Payment not matched')
               : res.message;
@@ -1190,12 +1162,11 @@
           toast(okMsg, true);
           if (tg?.showAlert) tg.showAlert(okMsg);
           sp.disabled = false; sp.textContent = t.payConfirm;
-          if (tg?.close) setTimeout(() => tg.close(), 1400);
+          if (tg?.close) setTimeout(() => tg.close(), 1000);
         } catch (_) {
-          const errMsg = isAr ? 'حدث خطأ أثناء التحقق من الدفع' : 'Verification error';
+          const errMsg = isAr ? 'لم تتم المطابقة' : 'Payment not matched';
           showPayFeedback(errMsg, 'err');
           toast(errMsg, false);
-          if (tg?.showAlert) tg.showAlert(errMsg);
           sp.disabled = false; sp.textContent = t.payConfirm;
         }
       };
