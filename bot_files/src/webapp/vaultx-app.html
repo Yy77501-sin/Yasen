@@ -76,7 +76,7 @@
 
     const isAr = BOOT.lang === "ar";
     const t = {
-      appTitle: "𝐓 𝐨 𝐩 𝐒 𝐈 𝐌",
+      appTitle: "TopSIM",
       back: isAr ? "🔙 رجوع" : "🔙 Back",
       loading: isAr ? "جاري التحميل..." : "Loading...",
       openInTelegram: isAr ? "يرجى فتح التطبيق من داخل تيليجرام" : "Please open inside Telegram",
@@ -168,7 +168,26 @@
     }
 
     function uid() { return Number(tg?.initDataUnsafe?.user?.id || state.user.id || 0); }
-    function esc(v) { return String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+    function esc(v) {
+      return (v == null ? "" : String(v))
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+    function haptic(kind) { try { tg?.HapticFeedback?.notificationOccurred?.(kind); } catch (_) {} }
+    // قفل منع تكرار الإرسال: لا يسمح بطلبين متزامنين لنفس العملية
+    const inflight = new Set();
+    function lockOnce(key) { if (inflight.has(key)) return false; inflight.add(key); return true; }
+    function unlockOnce(key) { inflight.delete(key); }
+    // POST موحّد: لا يرمي استثناءً أبداً، ويعيد رسالة واضحة عند فشل الشبكة أو الرد
+    async function postJson(url, body) {
+      try {
+        const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const d = await r.json().catch(() => null);
+        return d && typeof d === "object" ? d : { ok: false, message: isAr ? "استجابة غير صالحة من الخادم" : "Invalid server response" };
+      } catch (_) {
+        return { ok: false, message: isAr ? "تعذر الاتصال بالخادم، حاول مرة أخرى" : "Connection error, please retry" };
+      }
+    }
     function rub(v) { return Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
     function normDigits(v) {
       return String(v || "")
@@ -181,8 +200,10 @@
     function toast(text, ok) {
       const d = document.createElement("div");
       d.className = `fixed left-1/2 -translate-x-1/2 bottom-5 px-4 py-2.5 rounded-xl border z-50 text-xs font-bold text-center max-w-[92vw] shadow-lg ${ok ? "bg-emerald-600/90 border-emerald-400/60 text-white" : "bg-rose-600/90 border-rose-400/60 text-white"}`;
+      d.setAttribute("role", "status");
       d.textContent = text;
       document.body.appendChild(d);
+      haptic(ok ? "success" : "error");
       setTimeout(() => d.remove(), 2600);
     }
 
@@ -390,7 +411,7 @@
       const payload = { type: "gateway_topup", initData: tg?.initData || "", method, amount_local: Number(amountLocal), tx_id: cleanRef, sender_phone: cleanRef, user_id: uid() };
       if (tg?.initData) {
         const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : null;
         const r = await fetch('/webapp/gateway-topup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -539,7 +560,7 @@
               return `<div class="glass rounded-xl p-2.5 flex items-center justify-between gap-2">
                 <div class="min-w-0">
                   <div class="text-sm font-bold truncate">${esc(c.flag)} ${esc(cname)} ${c.dialCode ? `<span class="text-xs text-vxmuted">+${esc(c.dialCode)}</span>` : ""}</div>
-                  <div class="text-[11px] text-vxmuted">📦 ${c.stock} • $${Number(c.priceUsd || 0).toFixed(2)}</div>
+                  <div class="text-[11px] text-vxmuted">📦 ${esc(c.stock)} • $${Number(c.priceUsd || 0).toFixed(2)}</div>
                 </div>
                 <button data-ready-buy="${esc(c.id)}" ${busy ? "disabled" : ""} class="btn-active shrink-0 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">
                   ${busy ? `<span class="loader"></span>` : `${t.buyNow} $${Number(c.priceUsd || 0).toFixed(2)}`}
@@ -594,12 +615,12 @@
     }
 
     function virtualNumbers() {
-      const appBtns = (state.vn.apps || []).map(n => `<button data-vn-app="${n}" class="px-3 py-2 rounded-xl border text-xs font-bold ${state.vn.app === n ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${n}</button>`).join('');
+      const appBtns = (state.vn.apps || []).map(n => `<button data-vn-app="${esc(n)}" class="px-3 py-2 rounded-xl border text-xs font-bold ${state.vn.app === n ? 'bg-blue-600 text-white border-blue-400' : 'bg-white/5 border-vxline'}">${esc(n)}</button>`).join('');
       const countryBtns = state.vn.loading
         ? `<div class="col-span-2 py-6 flex justify-center"><div class="loader"></div></div>`
-        : (state.vn.countries || []).slice(0, 80).map(c => `<button data-vn-country="${c.id}" class="glass rounded-xl p-2 text-start"><div class="text-xs font-bold truncate">${esc(c.flag || '🌍')} ${esc(isAr ? (c.name_ar || c.name || c.name_en) : (c.name_en || c.name || c.name_ar))}</div><div class="text-[11px] text-vxmuted">$${Number(c.minSellPriceUsd || 0).toFixed(2)} • ${c.availableCount || 0}</div></button>`).join('');
+        : (state.vn.countries || []).slice(0, 80).map(c => `<button data-vn-country="${esc(c.id)}" class="glass rounded-xl p-2 text-start"><div class="text-xs font-bold truncate">${esc(c.flag || '🌍')} ${esc(isAr ? (c.name_ar || c.name || c.name_en) : (c.name_en || c.name || c.name_ar))}</div><div class="text-[11px] text-vxmuted">$${Number(c.minSellPriceUsd || 0).toFixed(2)} • ${c.availableCount || 0}</div></button>`).join('');
       const selected = state.vn.selectedCountry;
-      const options = selected ? (selected.options || []).map(op => `<button data-vn-buy="${selected.id}" data-vn-provider="${op.providerKey}" data-vn-price="${op.sellPrice}" class="glass rounded-xl p-3 text-start w-full flex items-center justify-between"><span class="text-xs font-bold">🖥️ ${op.providerKey === 'server1' ? (isAr ? 'سيرفر 1' : 'Server 1') : (isAr ? 'سيرفر 2' : 'Server 2')}</span><span class="text-[11px] text-blue-300 font-bold">$${Number(op.sellPriceUsd || 0).toFixed(2)} • ${op.availableCount || 0}</span></button>`).join('') : '';
+      const options = selected ? (selected.options || []).map(op => `<button data-vn-buy="${esc(selected.id)}" data-vn-provider="${esc(op.providerKey)}" data-vn-price="${esc(op.sellPrice)}" class="glass rounded-xl p-3 text-start w-full flex items-center justify-between"><span class="text-xs font-bold">🖥️ ${op.providerKey === 'server1' ? (isAr ? 'سيرفر 1' : 'Server 1') : (isAr ? 'سيرفر 2' : 'Server 2')}</span><span class="text-[11px] text-blue-300 font-bold">$${Number(op.sellPriceUsd || 0).toFixed(2)} • ${op.availableCount || 0}</span></button>`).join('') : '';
       const order = state.vn.order ? `<div class="glass rounded-xl p-3 space-y-1"><div class="font-bold">📦 ${esc(state.vn.order.app)}</div><div class="text-sm">${esc(state.vn.order.flag)} ${esc(state.vn.order.country_name)}</div><div class="text-sm">☎️ <code>${esc(state.vn.order.number)}</code></div><div class="text-sm">💰 $${Number(state.vn.order.price_usd || 0).toFixed(2)} USD</div><button data-action="vn-check-code" class="w-full mt-2 rounded-xl bg-blue-600 text-white font-extrabold py-2.5">${t.reqCode}</button><div id="vnCode" class="text-sm mt-1 text-vxmuted"></div></div>` : '';
       return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">📱 ${t.digital_numbers}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.chooseApp}</div><div class="flex flex-wrap gap-1.5">${appBtns}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.chooseCountry}</div><div class="grid grid-cols-2 gap-2 max-h-72 overflow-auto">${countryBtns}</div></div>${selected ? `<div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.choosePrice}</div><div class="grid grid-cols-1 gap-2">${options}</div></div>` : ''}${order}</section>`;
     }
@@ -623,7 +644,7 @@
           }).join('');
       const service = state.smm.service;
       const selectedPer1kUsd = service ? Number(service.sellUsdPer1000 || (Number(service.pricePer1000Rub || (Number(service.pricePerUnitRub || 0) * 1000)) / rubRateSmm)) : 0;
-      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🚀 ${t.social_boost}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${isAr ? 'اختر السيرفر' : 'Select Server'}</div><div class="grid grid-cols-1 gap-2">${srvBtns}</div></div><div class="glass rounded-2xl p-3 flex gap-2"><input id="smmSearch" value="${esc(state.smm.query || '')}" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-xs" placeholder="${isAr ? 'ابحث باسم الخدمة أو رقم ID...' : 'Search service or ID...'}"><button data-action="smm-search-btn" class="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold shrink-0">🔍</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialPlatform}</div><div class="flex flex-wrap gap-1.5">${pBtns || `<div class="text-xs text-vxmuted">${isAr ? 'لا توجد خدمات متاحة في هذا السيرفر حالياً' : 'No services available on this server'}</div>`}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialCategory}</div><div class="flex flex-wrap gap-1.5">${cBtns || `<div class="text-xs text-vxmuted">-</div>`}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialService}</div><div class="space-y-1.5 max-h-72 overflow-auto">${sBtns || `<div class="text-xs text-vxmuted">-</div>`}</div></div>${service ? `<div class="glass rounded-2xl p-3 space-y-2"><div class="text-xs font-bold text-blue-300">${esc(service.name)} ($${selectedPer1kUsd.toFixed(3)} / 1000)</div><div class="text-[11px] text-vxmuted">🖥️ ${esc(service.serverLabel || (state.smm.server === 's1' ? (isAr ? 'سيرفر 1' : 'Server 1') : (isAr ? 'سيرفر 2' : 'Server 2')))} • ⏱ ${isAr ? 'الوقت المقدر لإتمام الخدمة: ' : 'Estimated time: '}${esc(service.estimatedTime || (isAr ? 'غير محدد حالياً' : 'Not specified currently'))}</div><input id="smmLink" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.accountLink}"><input id="smmQty" inputmode="numeric" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.quantity} (${service.min}-${service.max})"><button data-action="smm-order" class="btn-active w-full rounded-xl bg-blue-600 text-white font-extrabold py-2.5">${t.placeOrder}</button></div>` : ''}</section>`;
+      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🚀 ${t.social_boost}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${isAr ? 'اختر السيرفر' : 'Select Server'}</div><div class="grid grid-cols-1 gap-2">${srvBtns}</div></div><div class="glass rounded-2xl p-3 flex gap-2"><input id="smmSearch" value="${esc(state.smm.query || '')}" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-xs" placeholder="${isAr ? 'ابحث باسم الخدمة أو رقم ID...' : 'Search service or ID...'}"><button data-action="smm-search-btn" class="px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold shrink-0">🔍</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialPlatform}</div><div class="flex flex-wrap gap-1.5">${pBtns || `<div class="text-xs text-vxmuted">${isAr ? 'لا توجد خدمات متاحة في هذا السيرفر حالياً' : 'No services available on this server'}</div>`}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialCategory}</div><div class="flex flex-wrap gap-1.5">${cBtns || `<div class="text-xs text-vxmuted">-</div>`}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.socialService}</div><div class="space-y-1.5 max-h-72 overflow-auto">${sBtns || `<div class="text-xs text-vxmuted py-2 text-center">${isAr ? 'لا توجد خدمات مطابقة لهذا الاختيار' : 'No services match this selection'}</div>`}</div></div>${service ? `<div class="glass rounded-2xl p-3 space-y-2"><div class="text-xs font-bold text-blue-300">${esc(service.name)} ($${selectedPer1kUsd.toFixed(3)} / 1000)</div><div class="text-[11px] text-vxmuted">🖥️ ${esc(service.serverLabel || (state.smm.server === 's1' ? (isAr ? 'سيرفر 1' : 'Server 1') : (isAr ? 'سيرفر 2' : 'Server 2')))} • ⏱ ${isAr ? 'الوقت المقدر لإتمام الخدمة: ' : 'Estimated time: '}${esc(service.estimatedTime || (isAr ? 'غير محدد حالياً' : 'Not specified currently'))}</div><input id="smmLink" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.accountLink}"><input id="smmQty" inputmode="numeric" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.quantity} (${service.min}-${service.max})"><button data-action="smm-order" class="btn-active w-full rounded-xl bg-blue-600 text-white font-extrabold py-2.5">${t.placeOrder}</button></div>` : ''}</section>`;
     }
 
     function gameTopup() {
@@ -633,7 +654,7 @@
         ? `<div class="py-4 flex justify-center"><div class="loader"></div></div>`
         : (state.game.packages || []).map(p => `<button data-game-package="${p.index}" class="glass rounded-xl p-2.5 text-start w-full"><div class="text-xs font-bold">${esc(p.label)}</div><div class="text-[11px] text-blue-300 font-bold">$${Number(p.priceUsd || 0).toFixed(2)} USD</div></button>`).join('');
       const custom = state.game.custom ? `<div class="glass rounded-xl p-2.5 mt-2 space-y-2"><div class="text-xs text-vxmuted">${t.customAmount} (${state.game.custom.min}-${state.game.custom.max})</div><input id="gameCustomQty" inputmode="numeric" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.quantity}"><button data-action="game-custom-order" class="btn-active w-full rounded-xl bg-amber-500 text-black font-extrabold py-2.5">${t.placeOrder}</button></div>` : '';
-      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🎮 ${t.game_topup}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.gameCategory}</div><div class="flex flex-wrap gap-1.5">${catBtns}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.gameSelect}</div><div class="flex flex-wrap gap-1.5">${gameBtns}</div></div><div class="glass rounded-2xl p-3"><input id="gamePlayerId" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.playerId}"><div class="text-xs text-vxmuted mt-2 mb-2">${t.packageSelect}</div><div class="space-y-1.5">${pkgBtns || `<div class="text-xs text-vxmuted">-</div>`}</div>${custom}</div></section>`;
+      return `<section class="mt-3 space-y-2"><div class="glass rounded-2xl p-3 flex justify-between items-center"><div class="font-bold">🎮 ${t.game_topup}</div><button data-action="go-dashboard" class="text-xs px-2.5 py-1 rounded-lg border border-vxline bg-white/5">${t.back}</button></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.gameCategory}</div><div class="flex flex-wrap gap-1.5">${catBtns}</div></div><div class="glass rounded-2xl p-3"><div class="text-xs text-vxmuted mb-2">${t.gameSelect}</div><div class="flex flex-wrap gap-1.5">${gameBtns}</div></div><div class="glass rounded-2xl p-3"><input id="gamePlayerId" class="w-full rounded-xl bg-black/35 border border-vxline px-3 py-2 text-sm" placeholder="${t.playerId}"><div class="text-xs text-vxmuted mt-2 mb-2">${t.packageSelect}</div><div class="space-y-1.5">${pkgBtns || `<div class="text-xs text-vxmuted py-2 text-center">${state.game.game ? (isAr ? 'لا توجد باقات متاحة' : 'No packages available') : (isAr ? 'اختر اللعبة لعرض الباقات' : 'Select a game to see packages')}</div>`}</div>${custom}</div></section>`;
     }
 
     function payments() {
@@ -694,7 +715,7 @@
         const curUsd = Number(state.pay.starsUsd || 2);
         const estStars = Math.max(1, Math.ceil(curUsd * rate));
         const presetBtns = presets.map(v =>
-          `<button data-star-preset="${v}" class="btn-active py-2 rounded-xl border text-xs font-extrabold ${Number(curUsd) === Number(v) ? 'bg-sky-500 text-slate-950 border-sky-300' : 'bg-white/5 border-vxline text-[#eaf2ff]'}">$${v}</button>`
+          `<button data-star-preset="${esc(v)}" class="btn-active py-2 rounded-xl border text-xs font-extrabold ${Number(curUsd) === Number(v) ? 'bg-sky-500 text-slate-950 border-sky-300' : 'bg-white/5 border-vxline text-[#eaf2ff]'}">$${v}</button>`
         ).join('');
         detailCard = `<div class="glass rounded-2xl p-4 space-y-3 border border-sky-400/25">
           <div class="flex items-center justify-between">
@@ -715,7 +736,7 @@
       } else if (state.selectedMethod === 'crypto') {
         const assets = BOOT.crypto?.assets || ['USDT', 'TON', 'TRX', 'BTC', 'ETH'];
         const assetBtns = assets.map(a =>
-          `<button data-crypto-asset="${a}" class="btn-active py-2 rounded-xl border text-xs font-extrabold ${state.pay.cryptoAsset === a ? 'bg-indigo-500 text-white border-indigo-300' : 'bg-white/5 border-vxline text-[#eaf2ff]'}">${a}</button>`
+          `<button data-crypto-asset="${esc(a)}" class="btn-active py-2 rounded-xl border text-xs font-extrabold ${state.pay.cryptoAsset === a ? 'bg-indigo-500 text-white border-indigo-300' : 'bg-white/5 border-vxline text-[#eaf2ff]'}">${esc(a)}</button>`
         ).join('');
         const enabled = Boolean(BOOT.crypto?.enabled);
         detailCard = `<div class="glass rounded-2xl p-4 space-y-3 border border-indigo-400/25">
@@ -838,6 +859,18 @@
       </section>`;
     }
 
+    // زر الرجوع الأصلي في تيليجرام: يظهر خارج الرئيسية ويعيد للرئيسية
+    let backBound = false;
+    function syncBackButton() {
+      const bb = tg?.BackButton;
+      if (!bb) return;
+      if (!backBound) {
+        bb.onClick(() => { state.view = "dashboard"; render(); });
+        backBound = true;
+      }
+      if (state.view === "dashboard") bb.hide(); else bb.show();
+    }
+
     function render() {
       const hideTop = ["ready", "virtual_numbers", "payments", "social_boost", "game_topup", "transfer"];
       let html = hideTop.includes(state.view) ? "" : topBar();
@@ -855,6 +888,7 @@
       document.getElementById("app").innerHTML = html;
       bind();
       refreshPaymentPreview();
+      syncBackButton();
     }
 
     function refreshPaymentPreview() {
@@ -871,15 +905,15 @@
     }
 
     async function buyVirtual(app, countryId, providerKey, priceRub) {
+      if (!lockOnce('vn-buy')) return;
       try {
-        const r = await fetch('/webapp/virtual-numbers/buy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: uid(), app, country_id: countryId, provider_key: providerKey, price_rub: priceRub }) });
-        const d = await r.json();
+        const d = await postJson('/webapp/virtual-numbers/buy', { user_id: uid(), app, country_id: countryId, provider_key: providerKey, price_rub: priceRub });
         if (!d?.ok) { toast(d?.message || (isAr ? 'فشل شراء الرقم' : 'Failed to buy number'), false); return; }
         state.vn.order = d.order;
         await Promise.all([refreshProfile(), loadOps()]);
         toast(t.buyOk, true);
         render();
-      } catch (_) { toast(isAr ? 'فشل شراء الرقم' : 'Failed to buy number', false); }
+      } finally { unlockOnce('vn-buy'); }
     }
 
     async function checkCode() {
@@ -898,13 +932,17 @@
     async function submitTransfer(currency) {
       const target = Number(normDigits(document.getElementById('trTarget')?.value || 0));
       const amount = Number(normDigits(document.getElementById('trAmount')?.value || 0));
-      if (!target || !amount || amount <= 0) { toast(isAr ? 'تحقق من الآيدي والمبلغ' : 'Invalid data', false); return; }
-      const r = await fetch('/webapp/transfer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: uid(), target_id: target, amount, currency }) });
-      const d = await r.json();
-      if (!d?.ok) { toast(d?.message || (isAr ? 'فشل التحويل' : 'Transfer failed'), false); return; }
-      await Promise.all([refreshProfile(), loadOps()]);
-      toast(isAr ? '✅ تم التحويل بنجاح' : 'Transfer success', true);
-      render();
+      if (!Number.isInteger(target) || target <= 0 || !Number.isFinite(amount) || amount <= 0) {
+        toast(isAr ? 'تحقق من الآيدي والمبلغ' : 'Invalid data', false); return;
+      }
+      if (!lockOnce('transfer')) return;
+      try {
+        const d = await postJson('/webapp/transfer', { user_id: uid(), target_id: target, amount, currency });
+        if (!d?.ok) { toast(d?.message || (isAr ? 'فشل التحويل' : 'Transfer failed'), false); return; }
+        await Promise.all([refreshProfile(), loadOps()]);
+        toast(isAr ? '✅ تم التحويل بنجاح' : 'Transfer success', true);
+        render();
+      } finally { unlockOnce('transfer'); }
     }
 
     function bind() {
@@ -1007,38 +1045,46 @@
       if (smmOrder) smmOrder.onclick = async () => {
         const link = document.getElementById('smmLink')?.value?.trim() || '';
         const qty = Number(normDigits(document.getElementById('smmQty')?.value || 0));
-        if (!state.smm.service || !link || !qty) { toast(isAr ? 'تحقق من الرابط والكمية' : 'Check fields', false); return; }
-        const r = await fetch('/webapp/social-boost/order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: uid(), initData: tg?.initData || '', server_key: state.smm.service.serverKey || state.smm.server || '', platform: state.smm.platform, category: state.smm.category, service_id: state.smm.service.id, link, quantity: qty }) });
-        const d = await r.json();
-        if (!d?.ok) { toast(d?.message || (isAr ? 'فشل تنفيذ الطلب' : 'Order failed'), false); return; }
-        await Promise.all([refreshProfile(), loadOps()]);
-        toast((isAr ? '✅ تم تنفيذ الطلب: ' : 'Order created: ') + (d.internal_order_id || d.order_id || '') + (d.server_label ? ' • ' + d.server_label : ''), true);
-        render();
+        if (!state.smm.service || !link || !Number.isInteger(qty) || qty <= 0) { toast(isAr ? 'تحقق من الرابط والكمية' : 'Check fields', false); return; }
+        if (!lockOnce('smm-order')) return;
+        try {
+          const d = await postJson('/webapp/social-boost/order', { user_id: uid(), initData: tg?.initData || '', server_key: state.smm.service.serverKey || state.smm.server || '', platform: state.smm.platform, category: state.smm.category, service_id: state.smm.service.id, link, quantity: qty });
+          if (!d?.ok) { toast(d?.message || (isAr ? 'فشل تنفيذ الطلب' : 'Order failed'), false); return; }
+          await Promise.all([refreshProfile(), loadOps()]);
+          toast((isAr ? '✅ تم تنفيذ الطلب: ' : 'Order created: ') + (d.internal_order_id || d.order_id || '') + (d.server_label ? ' • ' + d.server_label : ''), true);
+          render();
+        } finally { unlockOnce('smm-order'); }
       };
       document.querySelectorAll('[data-game-category]').forEach(b => b.onclick = async () => { state.game.category = b.dataset.gameCategory; await loadGameGames(state.game.category); });
       document.querySelectorAll('[data-game-game]').forEach(b => b.onclick = async () => { state.game.game = b.dataset.gameGame; await loadGamePackages(state.game.game); });
       document.querySelectorAll('[data-game-package]').forEach(b => b.onclick = async () => {
         const playerId = document.getElementById('gamePlayerId')?.value?.trim() || '';
         if (!playerId) { toast(isAr ? 'أدخل ايدي اللعبة' : 'Enter game ID', false); return; }
-        const r = await fetch('/webapp/game-topup/order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: uid(), game_key: state.game.game, player_id: playerId, package_index: Number(b.dataset.gamePackage) }) });
-        const d = await r.json();
-        if (!d?.ok) { toast(d?.message || (isAr ? 'فشل تنفيذ الطلب' : 'Order failed'), false); return; }
-        await Promise.all([refreshProfile(), loadOps()]);
-        toast((isAr ? '✅ تم تنفيذ الطلب: ' : 'Order created: ') + (d.order_id || ''), true);
-        render();
+        if (!lockOnce('game-order')) return;
+        try {
+          const d = await postJson('/webapp/game-topup/order', { user_id: uid(), game_key: state.game.game, player_id: playerId, package_index: Number(b.dataset.gamePackage) });
+          if (!d?.ok) { toast(d?.message || (isAr ? 'فشل تنفيذ الطلب' : 'Order failed'), false); return; }
+          await Promise.all([refreshProfile(), loadOps()]);
+          toast((isAr ? '✅ تم تنفيذ الطلب: ' : 'Order created: ') + (d.order_id || ''), true);
+          render();
+        } finally { unlockOnce('game-order'); }
       });
       const gameCustom = document.querySelector('[data-action="game-custom-order"]');
       if (gameCustom) gameCustom.onclick = async () => {
         const playerId = document.getElementById('gamePlayerId')?.value?.trim() || '';
         const q = Number(normDigits(document.getElementById('gameCustomQty')?.value || 0));
-        if (!playerId || !q) { toast(isAr ? 'تحقق من البيانات' : 'Check fields', false); return; }
-        const r = await fetch('/webapp/game-topup/order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: uid(), game_key: state.game.game, player_id: playerId, custom_quantity: q }) });
-        const d = await r.json();
-        if (!d?.ok) { toast(d?.message || (isAr ? 'فشل تنفيذ الطلب' : 'Order failed'), false); return; }
-        await Promise.all([refreshProfile(), loadOps()]);
-        toast((isAr ? '✅ تم تنفيذ الطلب: ' : 'Order created: ') + (d.order_id || ''), true);
-        render();
+        if (!playerId || !Number.isInteger(q) || q <= 0) { toast(isAr ? 'تحقق من البيانات' : 'Check fields', false); return; }
+        if (!lockOnce('game-order')) return;
+        try {
+          const d = await postJson('/webapp/game-topup/order', { user_id: uid(), game_key: state.game.game, player_id: playerId, custom_quantity: q });
+          if (!d?.ok) { toast(d?.message || (isAr ? 'فشل تنفيذ الطلب' : 'Order failed'), false); return; }
+          await Promise.all([refreshProfile(), loadOps()]);
+          toast((isAr ? '✅ تم تنفيذ الطلب: ' : 'Order created: ') + (d.order_id || ''), true);
+          render();
+        } finally { unlockOnce('game-order'); }
       };
+      const smmSearchInput = document.getElementById('smmSearch');
+      if (smmSearchInput) smmSearchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.querySelector('[data-action="smm-search-btn"]')?.click(); });
       const vc = document.querySelector('[data-action="vn-check-code"]'); if (vc) vc.onclick = () => checkCode();
       document.querySelectorAll('[data-method]').forEach(b => b.onclick = () => { state.selectedMethod = b.dataset.method; render(); });
 
@@ -1188,8 +1234,11 @@
           if (tg?.showAlert) tg.showAlert(okMsg);
           sp.disabled = false; sp.textContent = t.payConfirm;
           if (tg?.close) setTimeout(() => tg.close(), 1000);
-        } catch (_) {
-          const errMsg = isAr ? 'لم تتم المطابقة' : 'Payment not matched';
+        } catch (e) {
+          // انتهاء المهلة لا يعني فشل الدفع: قد تكون المطابقة مستمرة على الخادم، لذا نمنع إعادة الإرسال المتسرعة
+          const errMsg = e?.name === 'AbortError'
+            ? (isAr ? '⏳ التحقق يستغرق وقتاً أطول من المعتاد. راجع 🧾 عملياتي خلال دقيقة قبل إعادة المحاولة لتجنب الشحن المكرر.' : '⏳ Verification is taking longer than usual. Check 🧾 Operations in a minute before retrying to avoid a double credit.')
+            : (isAr ? 'لم تتم المطابقة' : 'Payment not matched');
           showPayFeedback(errMsg, 'err');
           toast(errMsg, false);
           sp.disabled = false; sp.textContent = t.payConfirm;

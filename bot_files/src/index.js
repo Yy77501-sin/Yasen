@@ -3949,12 +3949,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             }
           }
 
-          const clientIp = String(
-            String(req.headers?.["x-forwarded-for"] || "").split(",")[0].trim() ||
-              req.headers?.["x-real-ip"] ||
-              req.socket?.remoteAddress ||
-              "unknown"
-          ).slice(0, 64);
+          // Trust proxy headers only when explicitly enabled behind a known reverse proxy (TRUST_PROXY=1),
+          // otherwise a client could spoof x-forwarded-for to bypass per-IP limits.
+          const trustProxy = String(process.env.TRUST_PROXY || "").trim() === "1";
+          const proxyIp = trustProxy ? String(String(req.headers?.["x-forwarded-for"] || "").split(",")[0].trim()) : "";
+          const clientIp = String(proxyIp || req.socket?.remoteAddress || "unknown").slice(0, 64);
           if (!checkRateLimit(`api_ip:${clientIp}`, 60, 10000)) {
             sendApiJson(429, { ok: false, error: "rate_limited", message: "Too many requests from this IP. Please slow down." });
             return;

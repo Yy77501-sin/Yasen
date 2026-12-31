@@ -136,7 +136,8 @@ function renderVaultXWebAppPage(req, res, appStore) {
   const html = template
     .replace(/__LANG__/g, lang)
     .replace(/__DIR__/g, lang === "ar" ? "rtl" : "ltr")
-    .replace("__BOOTSTRAP_JSON__", safeJson(bootstrap));
+    // دالة بدل نص: حتى لا تُفسَّر رموز مثل $& أو $` داخل اسم المستخدم كجزء من القالب
+    .replace("__BOOTSTRAP_JSON__", () => safeJson(bootstrap));
 
   res.writeHead(200, {
     "Content-Type": "text/html; charset=utf-8",
