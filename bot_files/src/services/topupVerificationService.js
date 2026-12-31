@@ -1510,9 +1510,7 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
     pendingSaved,
     reusedPending: reusedExistingPending,
     error: "no_matching_payment",
-    message: pendingSaved
-      ? "⏳ جاري مطابقة طلبك — تم تسجيل بيانات العملية وسيُشحن حسابك تلقائياً فور وصول إشعار التحويل."
-      : "جاري مطابقة طلبك...",
+    message: "لم تتم المطابقة",
   };
 }
 
@@ -1774,6 +1772,7 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
   <div class="wrap">
     <div class="card">
       <h1>${escapeHtml(title)} · ${escapeHtml(i18n.heading)}</h1>
+      <div id="statusBox" style="display:none;margin:0 0 12px;padding:12px 14px;border-radius:12px;font-size:14px;font-weight:700;text-align:center;line-height:1.5;"></div>
       <div class="muted">${escapeHtml(i18n.hint)}</div>
 
       <label>${escapeHtml(i18n.account)}</label>
@@ -1798,7 +1797,6 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
       <input id="txid" ${isJeeb ? 'inputmode="tel"' : ""} autocomplete="off" placeholder="${escapeHtml(i18n.txPlaceholder)}" />
 
       <div class="meta" id="rubValue">${escapeHtml(i18n.converted)}: $0.00</div>
-      <div id="statusBox" style="display:none;margin-top:10px;padding:10px 12px;border-radius:12px;font-size:13px;line-height:1.5;"></div>
 
       <button class="ghost" id="confirmBtn" type="button">
         <span class="spin" id="spinner"></span>
@@ -1913,8 +1911,8 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
               : "⏳ Matching your payment...";
             showStatus(waitMsg, true);
             let credited = false;
-            for (let attempt = 0; attempt < 3; attempt++) {
-              await new Promise((r) => setTimeout(r, 1000));
+            for (let attempt = 0; attempt < 6; attempt++) {
+              await new Promise((r) => setTimeout(r, 500));
               try {
                 const pollResp = await fetch("/webapp/gateway-status", {
                   method: "POST",
@@ -1933,14 +1931,14 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
               } catch (_) {}
             }
             if (!credited) {
-              const stillPendingMsg = lang === "ar"
-                ? "⏳ جاري مطابقة طلبك — تم حفظ الطلب وسيُشحن حسابك تلقائياً فور وصول إشعار التحويل."
-                : "⏳ Matching your payment — your claim is saved and will credit automatically once the wallet alert arrives.";
-              showStatus(stillPendingMsg, true);
+              const failText = lang === "ar" ? "لم تتم المطابقة" : "Payment not matched";
+              showStatus(failText, false);
             }
             return;
           }
-          const errText = data?.message || labels.invalid;
+          const errText = (data?.error === "no_matching_payment" || !data?.message)
+            ? (lang === "ar" ? "لم تتم المطابقة" : "Payment not matched")
+            : data.message;
           showStatus(errText, false);
           if (tg.showAlert) tg.showAlert(errText);
         } catch (_) {

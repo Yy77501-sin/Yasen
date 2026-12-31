@@ -4407,11 +4407,14 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 bot.sendMessage(
                   ADMIN_ID,
                   [
-                    "✅ <b>تم نجاح الاتصال من MacroDroid بالبوت!</b>",
+                    "✅ <b>نجح اختبار الاتصال التجريبي من MacroDroid (HTTP 200)</b>",
                     `• <b>المسار:</b> <code>${esc(requestUrl.pathname)}</code>`,
-                    "• <b>رمز الأمان:</b> 🟢 صحيح ومقبول (HTTP 200)",
+                    "• <b>رمز الأمان:</b> 🟢 صحيح ومقبول",
                     "",
-                    "🚀 الربط جاهز الآن لاستقبال إشعارات <b>Jaib</b> تلقائياً عند وصول أي حوالة حقيقية.",
+                    "⚠️ <b>ملاحظة مهمة لتصل الحوالات الحقيقية تلقائياً:</b>",
+                    "الزر التجريبي يختبر الرابط فقط. تأكد داخل الماكرو من إضافة مشغّلَيّ:",
+                    "1) <code>Notification Received</code> ← تطبيق <b>Jaib</b> (مع تفعيل إذن الإشعارات)",
+                    "2) <code>SMS Received</code> ← اختر <b>Any Number / الكل</b> (مع تفعيل إذن الرسائل وإلغاء توفير البطارية).",
                   ].join("\n"),
                   { parse_mode: "HTML", disable_notification: true }
                 )

@@ -1197,13 +1197,13 @@ function buildMacroDroidGuideText(appStore = null) {
     "• <b>Content Type:</b> <code>application/json</code>",
     `• <b>Header (اختياري إذا استخدمت الرابط الشامل ?token=):</b>\n  <code>X-Webhook-Token</code> = <code>${escapeHtml(token || "YOUR_TOKEN")}</code>`,
     "• <b>Request Body (JSON):</b>",
-    "<code>{\n  \"sender\": \"{sms_number}\",\n  \"app\": \"{not_app_name}\",\n  \"title\": \"{not_title}\",\n  \"text\": \"{notification} {sms_body}\"\n}</code>",
+    "<code>{\n  \"sender\": \"{sms_number}\",\n  \"app\": \"{not_app_name}\",\n  \"title\": \"{not_title}\",\n  \"not_text\": \"{not_text}\",\n  \"text\": \"{notification} {sms_body}\"\n}</code>",
     "",
     "3️⃣ <b>المشغّلات (Triggers) داخل MacroDroid:</b>",
     "• <b>المشغّل 1:</b> <code>Notification Received</code> ← اختر تطبيقات الدفع (جيب Jaib / الكريمي / باينانس).",
-    "• <b>المشغّل 2:</b> <code>SMS Received</code> ← لرسائل البنوك والمحافظ.",
+    "• <b>المشغّل 2:</b> <code>SMS Received</code> ← اختر <b>Any Number / الكل</b> لرسائل البنوك والمحافظ.",
     "",
-    "💡 <b>تحقق من النجاح:</b> بعد الحفظ في MacroDroid اضغط <b>Test Action</b> في التطبيق ثم راجع <b>حالة اتصال MacroDroid</b> في اللوحة؛ سيصلك تنبيه فوري في البوت!",
+    "💡 <b>تحقق من النجاح:</b> بعد الحفظ في MacroDroid تأكد أن الماكرو <b>مفعّل (ON)</b> وأن إذن <b>الوصول للإشعارات</b> و<b>الرسائل</b> ممنوح للتطبيق.",
   ].join("\n");
 
   return {
@@ -1235,11 +1235,11 @@ function buildJeebMacroDroidOnlyGuide(appStore = null) {
     `• <b>Header (اتركه فارغاً إذا استخدمت الرابط أعلاه كما هو — لا تضع رمزاً قديماً في Header):</b>\n  <code>X-Webhook-Token</code> = <code>${escapeHtml(token || "YOUR_TOKEN")}</code>`,
     "",
     "3️⃣ <b>محتوى الرسالة (Request Body):</b>",
-    "<code>{\n  \"method\": \"jeeb\",\n  \"app\": \"Jaib\",\n  \"sender\": \"{sms_number}\",\n  \"title\": \"{not_title}\",\n  \"text\": \"{notification} {sms_body}\"\n}</code>",
+    "<code>{\n  \"method\": \"jeeb\",\n  \"app\": \"Jaib\",\n  \"sender\": \"{sms_number}\",\n  \"title\": \"{not_title}\",\n  \"not_text\": \"{not_text}\",\n  \"text\": \"{notification} {sms_body}\"\n}</code>",
     "",
     "4️⃣ <b>المشغّلات (Triggers) داخل MacroDroid:</b>",
     "• <code>Notification Received</code> ← اختر تطبيق <b>Jaib</b>",
-    "• <code>SMS Received</code> ← إذا وصلك إشعار من مرسل اسمه <b>Jaib</b>",
+    "• <code>SMS Received</code> ← اختر <b>Any Number / الكل</b> (لتصلك رسائل جيب حتى لو وصلت من رقم قصير)",
     "",
     "💡 <i>تنبيه مهم: رمز الأمان ثابت الآن ولا يتغير إلا إذا ضغطت زر «🔄 تغيير الرمز». فقط انسخ الرابط أعلاه وألصقه في خانة URL.</i>",
   ].join("\n");

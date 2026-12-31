@@ -743,6 +743,7 @@
           : (isAr ? 'مثال: 29481029384' : 'e.g. 29481029384');
 
         detailCard = hasAccount ? `<div class="glass rounded-2xl p-4 border border-blue-400/25 space-y-3">
+          <div id="payFeedback" class="hidden rounded-xl px-3 py-2.5 text-sm font-extrabold text-center leading-relaxed whitespace-pre-line"></div>
           <div class="rounded-xl bg-black/35 border border-white/10 p-3">
             <div class="text-[11px] text-vxmuted">${isAr ? 'حوّل أولاً إلى الحساب المستلم التالي:' : 'Transfer first to:'}</div>
             <div class="flex items-center gap-2 mt-1.5">
@@ -768,7 +769,6 @@
           </div>
 
           <div id="payConv" class="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2.5 text-sm font-extrabold text-emerald-200 text-center">${t.converter}: $0.00 USD</div>
-          <div id="payFeedback" class="hidden rounded-xl px-3 py-2.5 text-xs font-bold leading-relaxed whitespace-pre-line"></div>
           <div class="text-[11px] text-vxmuted text-center leading-relaxed">
             ${isAr ? '🔒 تحقق فوري وآمن: ادفع أولاً ثم اضغط الزر بالأسفل ليتم شحن حسابك مباشرةً عند المطابقة.' : '🔒 Instant verification: pay first, then tap below to credit immediately upon match.'}
           </div>
@@ -1145,10 +1145,9 @@
                 ? '⏳ جاري مطابقة طلبك...'
                 : '⏳ Matching your payment...';
               showPayFeedback(matchingMsg, 'pending');
-              toast(matchingMsg, true);
               let credited = false;
-              for (let attempt = 0; attempt < 3; attempt++) {
-                await new Promise((r) => setTimeout(r, 1000));
+              for (let attempt = 0; attempt < 6; attempt++) {
+                await new Promise((r) => setTimeout(r, 500));
                 try {
                   const pr = await fetch('/webapp/gateway-status', {
                     method: 'POST',
@@ -1170,18 +1169,18 @@
                 } catch (_) {}
               }
               if (!credited) {
-                const stillMsg = isAr
-                  ? '⏳ جاري مطابقة طلبك — تم حفظ الطلب وسيُشحن حسابك تلقائياً فور وصول إشعار التحويل.'
-                  : '⏳ Matching your payment — your claim is saved and will credit automatically once the wallet alert arrives.';
-                showPayFeedback(stillMsg, 'pending');
+                const failMsg = isAr ? 'لم تتم المطابقة' : 'Payment not matched';
+                showPayFeedback(failMsg, 'err');
+                toast(failMsg, false);
                 sp.disabled = false; sp.textContent = t.payConfirm;
               }
               return;
             }
-            const errMsg = res?.message || (isAr ? 'جاري مطابقة طلبك...' : 'Matching your payment...');
-            showPayFeedback(errMsg, res?.pendingSaved ? 'pending' : 'err');
+            const errMsg = (res?.error === 'no_matching_payment' || !res?.message)
+              ? (isAr ? 'لم تتم المطابقة' : 'Payment not matched')
+              : res.message;
+            showPayFeedback(errMsg, 'err');
             toast(errMsg, false);
-            if (tg?.showAlert) tg.showAlert(errMsg);
             sp.disabled = false; sp.textContent = t.payConfirm;
             return;
           }
