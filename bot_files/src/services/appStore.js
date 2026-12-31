@@ -114,7 +114,9 @@ class AppStore {
         enabled: true,
         accountId: String(process.env.KURAIMI_BANK_ACCOUNT || process.env.KURAIMI_ACCOUNT_ID || "3068499525").trim(),
         accountName: String(process.env.KURAIMI_BANK_NAME || process.env.KURAIMI_ACCOUNT_NAME || "ياسين محمد احمد اليمني").trim(),
-        yerPerUsd: Math.max(1, Number(process.env.KURAIMI_BANK_YER_PER_USD || process.env.YER_PER_USD || 550)),
+        region: String(process.env.KURAIMI_BANK_REGION || "north").trim().toLowerCase() === "south" ? "south" : "north",
+        yerPerUsd: Math.max(1, Number(process.env.KURAIMI_BANK_YER_PER_USD || process.env.YER_NORTH_PER_USD || 540)),
+        southYerPerUsd: Math.max(1, Number(process.env.YER_SOUTH_PER_USD || process.env.KURAIMI_BANK_SOUTH_YER_PER_USD || 1650)),
         minYer: Math.max(1, Number(process.env.KURAIMI_BANK_MIN_YER || 50)),
       },
       binanceSettings: {
@@ -409,15 +411,27 @@ class AppStore {
             yerPerUsd: Math.max(1, Number(loaded.kuraimiSettings?.yerPerUsd || defaults.kuraimiSettings.yerPerUsd || 550)),
             minYer: Math.max(1, Number(loaded.kuraimiSettings?.minYer || defaults.kuraimiSettings.minYer || 50)),
           },
-      kuraimiBankSettings: !loaded.paymentDefaultsV2Applied
-        ? { ...defaults.kuraimiBankSettings }
+      kuraimiBankNorthV1Applied: true,
+      kuraimiBankSettings: !loaded.kuraimiBankNorthV1Applied
+        ? {
+            ...defaults.kuraimiBankSettings,
+            enabled: loaded.kuraimiBankSettings?.enabled !== undefined ? Boolean(loaded.kuraimiBankSettings.enabled) : true,
+            accountId: String(loaded.kuraimiBankSettings?.accountId || defaults.kuraimiBankSettings.accountId || "3068499525").trim(),
+            accountName: String(loaded.kuraimiBankSettings?.accountName || defaults.kuraimiBankSettings.accountName || "ياسين محمد احمد اليمني").trim(),
+            region: defaults.kuraimiBankSettings.region,
+            yerPerUsd: defaults.kuraimiBankSettings.yerPerUsd,
+            southYerPerUsd: defaults.kuraimiBankSettings.southYerPerUsd,
+            minYer: Math.max(1, Number(loaded.kuraimiBankSettings?.minYer || defaults.kuraimiBankSettings.minYer || 50)),
+          }
         : {
             ...defaults.kuraimiBankSettings,
             ...(loaded.kuraimiBankSettings || {}),
             enabled: loaded.kuraimiBankSettings?.enabled !== undefined ? Boolean(loaded.kuraimiBankSettings.enabled) : true,
             accountId: String(loaded.kuraimiBankSettings?.accountId || defaults.kuraimiBankSettings.accountId || "3068499525").trim(),
             accountName: String(loaded.kuraimiBankSettings?.accountName || defaults.kuraimiBankSettings.accountName || "ياسين محمد احمد اليمني").trim(),
-            yerPerUsd: Math.max(1, Number(loaded.kuraimiBankSettings?.yerPerUsd || defaults.kuraimiBankSettings.yerPerUsd || 550)),
+            region: String(loaded.kuraimiBankSettings?.region || defaults.kuraimiBankSettings.region || "north").trim().toLowerCase() === "south" ? "south" : "north",
+            yerPerUsd: Math.max(1, Number(loaded.kuraimiBankSettings?.yerPerUsd || defaults.kuraimiBankSettings.yerPerUsd || 540)),
+            southYerPerUsd: Math.max(1, Number(loaded.kuraimiBankSettings?.southYerPerUsd || defaults.kuraimiBankSettings.southYerPerUsd || 1650)),
             minYer: Math.max(1, Number(loaded.kuraimiBankSettings?.minYer || defaults.kuraimiBankSettings.minYer || 50)),
           },
       binanceSettings: !loaded.paymentDefaultsV2Applied
@@ -1085,11 +1099,14 @@ class AppStore {
     const savedAcc = String(saved.accountId || "").trim();
     const DUMMY_ACCS = new Set(["123456789", "777000111", "000000000"]);
     const accountId = (savedAcc && !DUMMY_ACCS.has(savedAcc)) ? savedAcc : (!DUMMY_ACCS.has(envAcc) ? envAcc : "");
+    const regionRaw = String(saved.region || process.env.KURAIMI_BANK_REGION || "north").trim().toLowerCase();
     return {
       enabled: saved.enabled !== undefined ? Boolean(saved.enabled) : true,
       accountId,
       accountName: String(saved.accountName ?? process.env.KURAIMI_BANK_NAME ?? process.env.KURAIMI_ACCOUNT_NAME ?? "ياسين محمد احمد اليمني").trim(),
-      yerPerUsd: Math.max(1, Number(saved.yerPerUsd || process.env.KURAIMI_BANK_YER_PER_USD || process.env.YER_PER_USD || 550)),
+      region: regionRaw === "south" ? "south" : "north",
+      yerPerUsd: Math.max(1, Number(saved.yerPerUsd || process.env.KURAIMI_BANK_YER_PER_USD || process.env.YER_NORTH_PER_USD || 540)),
+      southYerPerUsd: Math.max(1, Number(saved.southYerPerUsd || process.env.YER_SOUTH_PER_USD || process.env.KURAIMI_BANK_SOUTH_YER_PER_USD || 1650)),
       minYer: Math.max(1, Number(saved.minYer || process.env.KURAIMI_BANK_MIN_YER || 50)),
     };
   }
@@ -1100,15 +1117,24 @@ class AppStore {
       enabled: current.enabled,
       accountId: current.accountId,
       accountName: current.accountName,
+      region: current.region,
       yerPerUsd: current.yerPerUsd,
+      southYerPerUsd: current.southYerPerUsd,
       minYer: current.minYer,
     };
     if (updates.enabled !== undefined) next.enabled = Boolean(updates.enabled);
     if (updates.accountId !== undefined) next.accountId = String(updates.accountId || "").trim();
     if (updates.accountName !== undefined) next.accountName = String(updates.accountName || "").trim();
+    if (updates.region !== undefined) {
+      next.region = String(updates.region || "").trim().toLowerCase() === "south" ? "south" : "north";
+    }
     if (updates.yerPerUsd !== undefined) {
       const rate = Number(updates.yerPerUsd);
       if (Number.isFinite(rate) && rate >= 1) next.yerPerUsd = rate;
+    }
+    if (updates.southYerPerUsd !== undefined) {
+      const rate = Number(updates.southYerPerUsd);
+      if (Number.isFinite(rate) && rate >= 1) next.southYerPerUsd = rate;
     }
     if (updates.minYer !== undefined) {
       const min = Number(updates.minYer);
@@ -1296,6 +1322,7 @@ class AppStore {
     const targetCurr = options.currency ? String(options.currency).trim().toUpperCase() : "";
     const maxAgeMs = Math.max(60 * 1000, Number(options.maxAgeMs || 30 * 60 * 1000));
     const requireMissingSender = Boolean(options.requireMissingSender);
+    const requireMissingSenderName = Boolean(options.requireMissingSenderName);
     const requireMissingTxId = Boolean(options.requireMissingTxId);
     const nowMs = Date.now();
     const list = this.getReceivedGatewayPayments(m);
@@ -1306,6 +1333,7 @@ class AppStore {
       if (!rec || rec.claimed) continue;
       if (targetCurr && String(rec.currency || "").toUpperCase() !== targetCurr) continue;
       if (requireMissingSender && (String(rec.senderPhoneNormalized || "").trim() || String(rec.senderMask || "").trim())) continue;
+      if (requireMissingSenderName && String(rec.senderName || "").trim()) continue;
       if (requireMissingTxId && rec.hasTxId && String(rec.normalizedTxId || "").trim()) continue;
 
       const recAmt = Number(rec.amountLocal || 0);
@@ -1318,6 +1346,54 @@ class AppStore {
     }
     // Anti-theft guard: only return if there is strictly ONE unambiguous matching receipt
     if (options.requireUnique && matches.length !== 1) return null;
+    return matches[0] || null;
+  }
+
+  findUnclaimedGatewayPaymentBySenderNameAndAmount(method, rawSenderName, amountLocal, options = {}) {
+    const normalizeArabicName = (val) =>
+      String(val || "")
+        .replace(/[\u064B-\u065F\u0670\u0640\u200e\u200f\ufeff]/g, "")
+        .replace(/[أإآٱ]/g, "ا")
+        .replace(/ة/g, "ه")
+        .replace(/ى/g, "ي")
+        .replace(/[\/\-_.,:;()]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+
+    const m = String(method || "").trim().toLowerCase();
+    const targetNorm = normalizeArabicName(rawSenderName);
+    const targetTokens = targetNorm.split(" ").filter((t) => t.length >= 2);
+    const targetAmt = Number(amountLocal || 0);
+    if (!m || !targetNorm || targetTokens.length < 2 || !Number.isFinite(targetAmt) || targetAmt <= 0) return null;
+
+    const targetCurr = options.currency ? String(options.currency).trim().toUpperCase() : "";
+    const maxAgeMs = Math.max(60 * 1000, Number(options.maxAgeMs || 120 * 60 * 1000));
+    const nowMs = Date.now();
+    const list = this.getReceivedGatewayPayments(m);
+    const matches = [];
+
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const rec = list[i];
+      if (!rec || rec.claimed) continue;
+      if (targetCurr && String(rec.currency || "").toUpperCase() !== targetCurr) continue;
+
+      const recAmt = Number(rec.amountLocal || 0);
+      if (!Number.isFinite(recAmt) || Math.abs(recAmt - targetAmt) > 0.01) continue;
+
+      const receivedMs = Date.parse(rec.receivedAt || "");
+      if (Number.isFinite(receivedMs) && nowMs - receivedMs > maxAgeMs) continue;
+
+      const recNorm = normalizeArabicName(rec.senderName || "");
+      if (!recNorm) continue;
+      const recTokens = new Set(recNorm.split(" ").filter((t) => t.length >= 2));
+      const exact = recNorm === targetNorm;
+      const allTargetInRec = targetTokens.every((t) => recTokens.has(t));
+      const allRecInTarget = recTokens.size >= 2 && [...recTokens].every((t) => targetTokens.includes(t));
+      if (!exact && !allTargetInRec && !allRecInTarget) continue;
+
+      matches.push(rec);
+    }
     return matches[0] || null;
   }
 
@@ -1344,14 +1420,15 @@ class AppStore {
         return { record: existing, isDuplicate: true };
       }
     } else {
-      // Prevent MacroDroid firing twice for the exact same SMS+Notification text within 30 seconds
+      // Prevent duplicate alerts (24h for Kuraimi Bank SMS without txId since balance makes each SMS unique; 30s otherwise)
       const nowMs = Date.now();
+      const dedupWindowMs = method === "kuraimi_bank" ? 24 * 60 * 60 * 1000 : 30 * 1000;
       const recentList = this.getReceivedGatewayPayments(method);
       const compactPreview = rawPreview.replace(/\s+/g, " ").trim();
       for (let i = recentList.length - 1; i >= 0; i -= 1) {
         const prev = recentList[i];
         const prevMs = Date.parse(prev.receivedAt || "");
-        if (!Number.isFinite(prevMs) || nowMs - prevMs > 30 * 1000) break;
+        if (!Number.isFinite(prevMs) || nowMs - prevMs > dedupWindowMs) break;
         const prevPreview = String(prev.rawPreview || "").replace(/\s+/g, " ").trim();
         if (
           !prev.hasTxId &&

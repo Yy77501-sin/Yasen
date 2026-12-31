@@ -35,14 +35,16 @@
       "verification_channel": "sms"
     },
     "kuraimi_bank": {
-      "title_ar": "حساب بنك الكريمي",
-      "title_en": "Kuraimi Bank Account",
+      "title_ar": "حساب بنك الكريمي (شمالي)",
+      "title_en": "Kuraimi Bank (North YER)",
       "account_id": "3068499525",
       "account_name": "ياسين محمد احمد اليمني",
+      "region": "north",
       "local_currency": "YER",
-      "yer_per_usd": 550,
+      "yer_per_usd": 540,
+      "south_yer_per_usd": 1650,
       "min_local": 50,
-      "local_per_rub": 6.4706,
+      "local_per_rub": 6.3529,
       "verification_channel": "sms"
     },
     "vodafone": {

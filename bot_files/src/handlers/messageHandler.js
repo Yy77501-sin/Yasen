@@ -49,6 +49,7 @@ const {
   buildJeebAdminHub,
   buildJeebIncomingLogMenu,
   buildKuraimiManageMenu,
+  buildKuraimiBankManageMenu,
   buildBinanceManageMenu,
   buildStarsManageMenu,
   buildUserManageCard,
@@ -1015,6 +1016,169 @@ async function handleAdminState(bot, msg, appStore) {
         "✅ تم تحديث الحد الأدنى.",
         { reply_markup: menu.keyboard }
       );
+      return true;
+    }
+
+    // --- Kuraimi Bank (North YER) Admin States ---
+    if (state.name === "ADMIN_KURAIMI_BANK_SET_ACCOUNT") {
+      if (!textTrim) return true;
+      appStore.updateKuraimiBankSettings({ accountId: textTrim });
+      clearUserState(msg.from.id);
+      const menu = buildKuraimiBankManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث رقم حساب بنك الكريمي إلى: <code>${escapeHtml(textTrim)}</code>\n\n${menu.text}`,
+        "✅ تم تحديث حساب بنك الكريمي.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_KURAIMI_BANK_SET_NAME") {
+      const nextName = textTrim === "-" ? "" : textTrim;
+      appStore.updateKuraimiBankSettings({ accountName: nextName });
+      clearUserState(msg.from.id);
+      const menu = buildKuraimiBankManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث اسم صاحب حساب بنك الكريمي.\n\n${menu.text}`,
+        "✅ تم تحديث اسم المستلم.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_KURAIMI_BANK_SET_RATE") {
+      const rate = Number(textTrim.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g, ""));
+      if (!Number.isFinite(rate) || rate < 1) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ أدخل رقماً صحيحاً أكبر من 1 (مثال: <code>540</code>):", "⚠️ أدخل رقماً صحيحاً.");
+        return true;
+      }
+      appStore.updateKuraimiBankSettings({ yerPerUsd: rate });
+      clearUserState(msg.from.id);
+      const menu = buildKuraimiBankManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث سعر صرف الريال الشمالي لبنك الكريمي: <code>$1.00 = ${rate} ر.ي</code>\n\n${menu.text}`,
+        "✅ تم تحديث سعر الصرف.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_KURAIMI_BANK_SET_SOUTH_RATE") {
+      const rate = Number(textTrim.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g, ""));
+      if (!Number.isFinite(rate) || rate < 1) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ أدخل رقماً صحيحاً أكبر من 1 (مثال: <code>1650</code>):", "⚠️ أدخل رقماً صحيحاً.");
+        return true;
+      }
+      appStore.updateKuraimiBankSettings({ southYerPerUsd: rate });
+      clearUserState(msg.from.id);
+      const menu = buildKuraimiBankManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث سعر الريال الجنوبي (مرجع): <code>$1.00 = ${rate} ر.ي</code>\n\n${menu.text}`,
+        "✅ تم تحديث سعر الجنوبي.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_KURAIMI_BANK_SET_MIN") {
+      const minYer = Number(textTrim.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g, ""));
+      if (!Number.isFinite(minYer) || minYer < 1) {
+        await safeSendHtmlOrText(bot, msg.chat.id, "⚠️ أدخل رقماً صحيحاً أكبر من 1 (مثال: <code>50</code>):", "⚠️ أدخل رقماً صحيحاً.");
+        return true;
+      }
+      appStore.updateKuraimiBankSettings({ minYer: Math.round(minYer) });
+      clearUserState(msg.from.id);
+      const menu = buildKuraimiBankManageMenu(appStore);
+      await safeSendHtmlOrText(
+        bot,
+        msg.chat.id,
+        `✅ تم تحديث الحد الأدنى لبنك الكريمي إلى: <code>${Math.round(minYer)} ر.ي</code>\n\n${menu.text}`,
+        "✅ تم تحديث الحد الأدنى.",
+        { reply_markup: menu.keyboard }
+      );
+      return true;
+    }
+
+    if (state.name === "ADMIN_KURAIMI_BANK_IMPORT_SMS") {
+      clearUserState(msg.from.id);
+      const parsed = parseGatewaySmsPayload({
+        method: "kuraimi_bank",
+        text: textTrim,
+        ignoredAccounts: getIgnoredReceiverAccounts(appStore),
+      });
+      if (parsed.ignored) {
+        await safeSendHtmlOrText(
+          bot,
+          msg.chat.id,
+          `🚫 <b>تم رفض هذه الرسالة (ليست إيداعاً وارداً):</b>\n• السبب: <code>${escapeHtml(parsed.reason)}</code>`,
+          "تم رفض الرسالة.",
+          { reply_markup: { inline_keyboard: [[{ text: "🔙 العودة لإدارة بنك الكريمي", callback_data: "admin:kuraimi_bank_manage" }]] } }
+        );
+        return true;
+      }
+      if (parsed.amountLocal <= 0 || (!parsed.txId && !parsed.senderName)) {
+        await safeSendHtmlOrText(
+          bot,
+          msg.chat.id,
+          "⚠️ تعذر استخراج <b>المبلغ واسم المودِع / رقم المرجع</b> من النص المرسل. تأكد من لصق كامل رسالة إيداع بنك الكريمي وحاول مجدداً.",
+          "تعذر استخراج البيانات.",
+          {
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🔄 إعادة المحاولة", callback_data: "admin:kuraimi_bank_import_sms" }],
+                [{ text: "🔙 العودة لإدارة بنك الكريمي", callback_data: "admin:kuraimi_bank_manage" }],
+              ],
+            },
+          }
+        );
+        return true;
+      }
+      const res = await processSmsWebhook(bot, appStore, {
+        method: "kuraimi_bank",
+        text: textTrim,
+        source: "admin_sms_import",
+      });
+      const idLine = parsed.txId
+        ? `🔢 <b>رقم المرجع:</b> <code>${escapeHtml(parsed.txId)}</code>`
+        : `👤 <b>اسم المودِع:</b> ${escapeHtml(parsed.senderName)}`;
+      let replyText = "";
+      if (res.duplicate) {
+        replyText = `⚠️ هذه الرسالة (${escapeHtml(parsed.txId || `${parsed.amountLocal} ${parsed.currency} - ${parsed.senderName}`)}) مسجلة مسبقاً في السجل ولم تُكرر.`;
+      } else if (res.matched) {
+        replyText = [
+          "✅ <b>تم تسجيل إيداع بنك الكريمي (شمالي) وشحن العميل فوراً!</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          `👤 <b>العميل المشحون:</b> <code>${res.userId}</code>`,
+          `💵 <b>المبلغ:</b> <code>${escapeHtml(res.amountLocal)} ${escapeHtml(res.currency || "YER")}</code> (<b>$${Number(res.usdAdded || 0).toFixed(2)}</b>)`,
+          idLine,
+        ].join("\n");
+      } else {
+        replyText = [
+          "📥 <b>تم تسجيل إشعار بنك الكريمي (شمالي) بنجاح (جاهز للمطابقة الفورية)</b>",
+          "━━━━━━━━━━━━━━━━━━━",
+          `💵 <b>المبلغ:</b> <code>${escapeHtml(parsed.amountLocal)} ${escapeHtml(parsed.currency || "YER")}</code>`,
+          ...(parsed.senderName ? [`👤 <b>المودِع:</b> ${escapeHtml(parsed.senderName)}`] : []),
+          ...(parsed.txId ? [`🔢 <b>رقم المرجع:</b> <code>${escapeHtml(parsed.txId)}</code>`] : []),
+          "",
+          "✅ فور إدخال العميل نفس المبلغ + اسم المودِع في البوت أو التطبيق المصغر سيتم شحن حسابه فوراً.",
+        ].join("\n");
+      }
+      await safeSendHtmlOrText(bot, msg.chat.id, replyText, "تمت معالجة رسالة بنك الكريمي.", {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "📋 سجل إشعارات بنك الكريمي", callback_data: "admin:kuraimi_bank_incoming" }],
+            [{ text: "🔙 العودة لإدارة بنك الكريمي", callback_data: "admin:kuraimi_bank_manage" }],
+          ],
+        },
+      });
       return true;
     }
 
@@ -2690,9 +2854,10 @@ async function handleTextMessage(bot, msg, appStore) {
         if (/^(?:00?967|967|0)?7[01378]\d{7}$/.test(tok)) return true;
         return tok.length >= 6;
       };
+      const isBank = targetMethod === "kuraimi_bank";
       const amountToken =
-        numericTokens.find((tok) => !isPhoneOrRef(tok) && Number(tok) > 0 && Number(tok) <= 1000000) ||
-        numericTokens.find((tok) => Number(tok) > 0 && Number(tok) <= 1000000) ||
+        numericTokens.find((tok) => !isPhoneOrRef(tok) && Number(tok) > 0 && Number(tok) <= 10000000) ||
+        numericTokens.find((tok) => Number(tok) > 0 && Number(tok) <= 10000000) ||
         null;
       const amountLocal = amountToken ? Number(amountToken) : 0;
       const refText = (amountToken ? rawInput.replace(amountToken, "") : rawInput).replace(/\s+/g, " ").trim();
@@ -2701,8 +2866,12 @@ async function handleTextMessage(bot, msg, appStore) {
           bot.sendMessage(
             msg.chat.id,
             lang === "ar"
-              ? "❌ أرسل <b>المبلغ باليمني + رقم المرجع</b> في رسالة واحدة.\n• مثال: <code>1000 69934250</code>"
-              : "❌ Send <b>Amount (YER) + Reference Number</b> in one message.\n• Example: <code>1000 69934250</code>",
+              ? isBank
+                ? "❌ أرسل <b>المبلغ بالريال الشمالي + اسم المودِع</b> في رسالة واحدة.\n• مثال: <code>33000 ياسين محمد احمد اليمني</code>"
+                : "❌ أرسل <b>المبلغ باليمني + رقم المرجع</b> في رسالة واحدة.\n• مثال: <code>1000 69934250</code>"
+              : isBank
+                ? "❌ Send <b>Amount (North YER) + Depositor Name</b> in one message.\n• Example: <code>33000 Yassin Mohammed Ahmed</code>"
+                : "❌ Send <b>Amount (YER) + Reference Number</b> in one message.\n• Example: <code>1000 69934250</code>",
             { parse_mode: "HTML" }
           )
         );
@@ -2745,12 +2914,16 @@ async function handleTextMessage(bot, msg, appStore) {
             : "⚠️ This reference number has already been claimed.";
         } else if (res.error === "amount_mismatch") {
           errText = lang === "ar"
-            ? `⚠️ رقم المرجع مسجل بمبلغ مختلف (${escapeHtml(res.receivedAmount)} ${escapeHtml(res.currency || "YER")}). تأكد من المبلغ.`
-            : `⚠️ Reference amount mismatch (${escapeHtml(res.receivedAmount)} ${escapeHtml(res.currency || "YER")}).`;
+            ? `⚠️ المبلغ غير مطابق (${escapeHtml(res.receivedAmount)} ${escapeHtml(res.currency || "YER")}). تأكد من المبلغ.`
+            : `⚠️ Amount mismatch (${escapeHtml(res.receivedAmount)} ${escapeHtml(res.currency || "YER")}).`;
         } else if (res.error === "invalid_input") {
           errText = lang === "ar"
-            ? "❌ تأكد من كتابة المبلغ ورقم المرجع بشكل صحيح (مثال: <code>1000 69934250</code>)."
-            : "❌ Invalid amount or reference number (e.g. <code>1000 69934250</code>).";
+            ? isBank
+              ? "❌ تأكد من كتابة المبلغ واسم المودِع بشكل صحيح (مثال: <code>33000 ياسين محمد احمد اليمني</code>)."
+              : "❌ تأكد من كتابة المبلغ ورقم المرجع بشكل صحيح (مثال: <code>1000 69934250</code>)."
+            : isBank
+              ? "❌ Invalid amount or depositor name (e.g. <code>33000 Yassin Mohammed Ahmed</code>)."
+              : "❌ Invalid amount or reference number (e.g. <code>1000 69934250</code>).";
         }
         await safeTelegramCall("kuraimi.noMatch", () => bot.sendMessage(msg.chat.id, errText, { parse_mode: "HTML" }));
         return;

@@ -191,7 +191,7 @@
       const val = Number(normDigits(amount));
       if (!Number.isFinite(val) || val <= 0 || !m) return 0;
       if (method === "binance") return val;
-      if (method === "jeeb" || method === "kuraimi_pos" || method === "kuraimi_bank") return val / Math.max(1, Number(m.yer_per_usd || 550));
+      if (method === "jeeb" || method === "kuraimi_pos" || method === "kuraimi_bank") return val / Math.max(1, Number(m.yer_per_usd || (method === "kuraimi_bank" ? 540 : 550)));
       const p = Number(m.local_per_rub || 0);
       const r = Number(BOOT.rubPerUsd || 85);
       return p ? ((val / p) / r) : 0;
@@ -669,7 +669,7 @@
           : x.key === 'kuraimi_pos'
             ? (isAr ? 'نقطة مشتريات الكريمي (حاسب)' : 'Kuraimi POS')
             : x.key === 'kuraimi_bank'
-              ? (isAr ? 'تحويل إلى حساب بنك الكريمي' : 'Kuraimi Bank Account')
+              ? (isAr ? 'حساب شمالي فقط • $1 = ' + (x.yer_per_usd || 540) + ' ر.ي' : 'North YER only • $1 = ' + (x.yer_per_usd || 540) + ' YER')
               : (isAr ? 'تحويل مباشر بالريال اليمني' : 'Direct YER wallet transfer');
         return renderMethodRow(x.key, isAr ? x.title_ar : x.title_en, sub, Boolean(x.account_id));
       }).join('');
@@ -740,22 +740,32 @@
       } else {
         const m = BOOT.methods.find(x => x.key === state.selectedMethod) || BOOT.methods[0];
         const isKuraimi = m?.key === 'kuraimi_pos' || m?.key === 'kuraimi_bank';
+        const isKuraimiBank = m?.key === 'kuraimi_bank';
         const isLocalYer = m?.key === 'jeeb' || isKuraimi;
         const hasAccount = Boolean(m?.account_id);
+        const effRate = Number(m?.yer_per_usd || (isKuraimiBank ? 540 : 550));
+        const southRate = Number(m?.south_yer_per_usd || 1650);
         const rate = m?.key === 'binance'
           ? (isAr ? 'كل $1.00 = $1.00 (تحقق فوري عبر البريد)' : '$1.00 = $1.00 (Instant email verify)')
-          : (isAr ? `كل $1.00 = ${m?.yer_per_usd || 550} ريال يمني` : `$1.00 = ${m?.yer_per_usd || 550} YER`);
+          : isKuraimiBank
+            ? (isAr ? `شمالي: $1.00 = ${effRate} ر.ي` : `North: $1.00 = ${effRate} YER`)
+            : (isAr ? `كل $1.00 = ${effRate} ريال يمني` : `$1.00 = ${effRate} YER`);
+        const northWarning = isKuraimiBank ? `<div class="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100 leading-relaxed">${isAr ? `⚠️ <b>حساب شمالي فقط (العملة القديمة):</b> سعر الشمالي <b>$1 = ${effRate} ر.ي</b>. لا تحوّل من حساب جنوبي (سعر الجنوبي <b>$1 = ${southRate} ر.ي</b>).` : `⚠️ <b>North YER only:</b> North rate <b>$1 = ${effRate} YER</b>. Do not transfer from a South YER account (<b>$1 = ${southRate} YER</b>).`}</div>` : '';
         const accNameRow = m?.account_name ? `<div class="text-xs text-vxmuted mt-1.5">${isAr ? 'اسم المستلم:' : 'Recipient:'} <span class="text-[#eaf2ff] font-extrabold">${esc(m.account_name)}</span></div>` : '';
-        const refLabel = isKuraimi
-          ? (isAr ? 'رقم المرجع (من رسالة/إيصال التحويل)' : 'Reference Number (from receipt)')
-          : isLocalYer
-            ? (isAr ? 'رقم جوالك المرسل أو الرقم البديل' : 'Your Sender Phone / Alternative Number')
-            : (isAr ? 'رقم العملية (Order ID / TxID)' : 'Order ID / Transaction ID');
-        const refPlaceholder = isKuraimi
-          ? (isAr ? 'مثال: 69934250' : 'e.g. 69934250')
-          : isLocalYer
-            ? (isAr ? 'مثال: 771234567 أو الرقم البديل' : 'e.g. 771234567 or alternative number')
-            : (isAr ? 'مثال: 29481029384' : 'e.g. 29481029384');
+        const refLabel = isKuraimiBank
+          ? (isAr ? 'اسم المودِع الكامل (كما يظهر في الكريمي)' : 'Full Depositor Name (as shown in Kuraimi)')
+          : isKuraimi
+            ? (isAr ? 'رقم المرجع (من رسالة/إيصال التحويل)' : 'Reference Number (from receipt)')
+            : isLocalYer
+              ? (isAr ? 'رقم جوالك المرسل أو الرقم البديل' : 'Your Sender Phone / Alternative Number')
+              : (isAr ? 'رقم العملية (Order ID / TxID)' : 'Order ID / Transaction ID');
+        const refPlaceholder = isKuraimiBank
+          ? (isAr ? 'مثال: ياسين محمد احمد اليمني' : 'e.g. Yassin Mohammed Ahmed')
+          : isKuraimi
+            ? (isAr ? 'مثال: 69934250' : 'e.g. 69934250')
+            : isLocalYer
+              ? (isAr ? 'مثال: 771234567 أو الرقم البديل' : 'e.g. 771234567 or alternative number')
+              : (isAr ? 'مثال: 29481029384' : 'e.g. 29481029384');
 
         detailCard = hasAccount ? `<div class="glass rounded-2xl p-4 border border-blue-400/25 space-y-3">
           <div id="payFeedback" class="hidden rounded-xl px-3 py-2.5 text-sm font-extrabold text-center leading-relaxed whitespace-pre-line"></div>
@@ -771,15 +781,16 @@
               ${m?.min_local ? `<span>${isAr ? 'الحد الأدنى:' : 'Min:'} <b>${m.min_local} ${m.local_currency || ''}</b></span>` : ''}
             </div>
           </div>
+          ${northWarning}
 
           <div class="space-y-2.5">
             <div>
               <label class="text-xs text-vxmuted font-semibold">${t.amount} (${m?.local_currency || 'YER'})</label>
-              <input id="payAmount" inputmode="decimal" class="w-full mt-1 rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-blue-400" placeholder="${isLocalYer ? '300' : '5.00'}">
+              <input id="payAmount" inputmode="decimal" class="w-full mt-1 rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-blue-400" placeholder="${isKuraimiBank ? '33000' : isLocalYer ? '300' : '5.00'}">
             </div>
             <div>
               <label class="text-xs text-vxmuted font-semibold">${refLabel}</label>
-              <input id="payTx" ${isLocalYer ? 'inputmode="tel"' : ''} class="w-full mt-1 rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-blue-400" placeholder="${refPlaceholder}">
+              <input id="payTx" ${isLocalYer && !isKuraimiBank ? 'inputmode="tel"' : ''} class="w-full mt-1 rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-blue-400" placeholder="${refPlaceholder}">
             </div>
           </div>
 
@@ -1143,12 +1154,15 @@
         const tx = normDigits(document.getElementById('payTx')?.value || '').trim();
         const n = Number(amount);
         if (!Number.isFinite(n) || n <= 0 || !tx || tx.length < 4) {
-          const isKur = state.selectedMethod === 'kuraimi_pos' || state.selectedMethod === 'kuraimi_bank';
-          const invalidMsg = isKur
-            ? (isAr ? 'أدخل المبلغ ورقم المرجع الموجود في رسالة التحويل (4 خانات فأكثر).' : 'Check amount and reference number (4+ chars)')
-            : state.selectedMethod === 'jeeb'
-              ? (isAr ? 'أدخل المبلغ ورقم جوالك أو الرقم البديل بشكل صحيح (4 خانات فأكثر).' : 'Check amount and phone/alt number')
-              : (isAr ? 'أدخل المبلغ ورقم العملية بشكل صحيح.' : 'Check amount and Transaction ID');
+          const isBank = state.selectedMethod === 'kuraimi_bank';
+          const isKur = state.selectedMethod === 'kuraimi_pos' || isBank;
+          const invalidMsg = isBank
+            ? (isAr ? 'أدخل المبلغ بالريال الشمالي واسم المودِع الكامل.' : 'Check amount and full depositor name')
+            : isKur
+              ? (isAr ? 'أدخل المبلغ ورقم المرجع الموجود في رسالة التحويل (4 خانات فأكثر).' : 'Check amount and reference number (4+ chars)')
+              : state.selectedMethod === 'jeeb'
+                ? (isAr ? 'أدخل المبلغ ورقم جوالك أو الرقم البديل بشكل صحيح (4 خانات فأكثر).' : 'Check amount and phone/alt number')
+                : (isAr ? 'أدخل المبلغ ورقم العملية بشكل صحيح.' : 'Check amount and Transaction ID');
           showPayFeedback(invalidMsg, 'err');
           toast(invalidMsg, false);
           if (tg?.showAlert) tg.showAlert(invalidMsg);

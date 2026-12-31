@@ -18,7 +18,7 @@ function getTopupHomeKeyboard(lang = "ar", appStore = null) {
     inline_keyboard.push([{ text: isAr ? "📲 محفظة جيب (تلقائي)" : "📲 Jaib Wallet (Auto)", callback_data: "topup:auto:jeeb" }]);
   }
   if (isEnabled("kuraimi_bank")) {
-    inline_keyboard.push([{ text: isAr ? "🏦 حساب بنك الكريمي" : "🏦 Kuraimi Bank Account", callback_data: "topup:auto:kuraimi_bank" }]);
+    inline_keyboard.push([{ text: isAr ? "🏦 حساب بنك الكريمي (شمالي)" : "🏦 Kuraimi Bank (North YER)", callback_data: "topup:auto:kuraimi_bank" }]);
   }
   if (isEnabled("kuraimi_pos")) {
     inline_keyboard.push([{ text: isAr ? "🏪 نقطة مشتريات كريمي" : "🏪 Kuraimi POS", callback_data: "topup:auto:kuraimi_pos" }]);

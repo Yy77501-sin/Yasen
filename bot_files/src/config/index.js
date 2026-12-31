@@ -57,6 +57,9 @@ const KURAIMI_POS_NUMBER = String(process.env.KURAIMI_POS_NUMBER || "2220170").t
 const KURAIMI_POS_NAME = String(process.env.KURAIMI_POS_NAME || "متجر لونكس").trim();
 const KURAIMI_BANK_ACCOUNT = String(process.env.KURAIMI_BANK_ACCOUNT || process.env.KURAIMI_ACCOUNT_ID || "3068499525").trim();
 const KURAIMI_BANK_NAME = String(process.env.KURAIMI_BANK_NAME || process.env.KURAIMI_ACCOUNT_NAME || "ياسين محمد احمد اليمني").trim();
+const KURAIMI_BANK_REGION = String(process.env.KURAIMI_BANK_REGION || "north").trim().toLowerCase() === "south" ? "south" : "north";
+const KURAIMI_BANK_YER_PER_USD = Math.max(1, Number(process.env.KURAIMI_BANK_YER_PER_USD || process.env.YER_NORTH_PER_USD || 540));
+const YER_SOUTH_PER_USD = Math.max(1, Number(process.env.YER_SOUTH_PER_USD || process.env.KURAIMI_BANK_SOUTH_YER_PER_USD || 1650));
 const BINANCE_PAY_ID = String(process.env.BINANCE_PAY_ID || process.env.BINANCE_ACCOUNT_ID || "979688758").trim();
 const BINANCE_ACCOUNT_NAME = String(process.env.BINANCE_ACCOUNT_NAME || "Yassin AL yemeni").trim();
 const GMAIL_IMAP_USER = String(process.env.GMAIL_IMAP_USER || "").trim();
@@ -169,6 +172,9 @@ module.exports = {
   KURAIMI_POS_NAME,
   KURAIMI_BANK_ACCOUNT,
   KURAIMI_BANK_NAME,
+  KURAIMI_BANK_REGION,
+  KURAIMI_BANK_YER_PER_USD,
+  YER_SOUTH_PER_USD,
   BINANCE_PAY_ID,
   BINANCE_ACCOUNT_NAME,
   GMAIL_IMAP_USER,

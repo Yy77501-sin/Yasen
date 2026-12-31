@@ -160,6 +160,9 @@ const {
   buildJeebIncomingLogMenu,
   buildKuraimiIncomingLogMenu,
   buildKuraimiMacroDroidGuide,
+  buildKuraimiBankIncomingLogMenu,
+  buildKuraimiBankMacroDroidGuide,
+  buildKuraimiBankManageMenu,
   buildMacroDroidGuideText,
   buildJeebMacroDroidOnlyGuide,
   buildMacroDroidHub,
@@ -276,6 +279,146 @@ async function handleAdminCallbacks(bot, query, appStore) {
         );
         return true;
       }
+
+      case "admin:kuraimi_bank_manage": {
+        clearUserState(query.from.id);
+        const menu = buildKuraimiBankManageMenu(appStore);
+        await safeTelegramCall("admin.kuraimiBankManage", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:kuraimi_bank_incoming": {
+        clearUserState(query.from.id);
+        const menu = buildKuraimiBankIncomingLogMenu(appStore);
+        await safeTelegramCall("admin.kuraimiBankIncoming", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:kuraimi_bank_guide": {
+        clearUserState(query.from.id);
+        const menu = buildKuraimiBankMacroDroidGuide(appStore);
+        await safeTelegramCall("admin.kuraimiBankGuide", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:kuraimi_bank_toggle": {
+        const cur = typeof appStore.getKuraimiBankSettings === "function" ? appStore.getKuraimiBankSettings() : { enabled: true };
+        if (typeof appStore.updateKuraimiBankSettings === "function") {
+          appStore.updateKuraimiBankSettings({ enabled: !(cur.enabled !== false) });
+        }
+        const menu = buildKuraimiBankManageMenu(appStore);
+        await safeTelegramCall("admin.kuraimiBankToggle", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:kuraimi_bank_import_sms":
+        setUserState(query.from.id, "ADMIN_KURAIMI_BANK_IMPORT_SMS");
+        await safeTelegramCall("admin.kuraimiBankImportSms", () =>
+          bot.sendMessage(
+            chatId,
+            [
+              "📥 <b>استيراد وتسجيل رسالة إيداع حساب بنك الكريمي (شمالي)</b>",
+              "━━━━━━━━━━━━━━━━━━━",
+              "أرسل أو ألصق الآن نص رسالة الإيداع كما وصلتك من بنك الكريمي، مثال:",
+              "<code>أودع/ياسين محمد احمد علي اليمني لحسابك مبلغ 33000 رصيدك 33022.6 YER</code>",
+              "",
+              "أو اكتب <code>Cancel</code> للإلغاء:",
+            ].join("\n"),
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [[{ text: "❌ إلغاء", callback_data: "admin:kuraimi_bank_manage" }]],
+              },
+            }
+          )
+        );
+        return true;
+
+      case "admin:kuraimi_bank_set_account":
+        setUserState(query.from.id, "ADMIN_KURAIMI_BANK_SET_ACCOUNT");
+        await safeTelegramCall("admin.kuraimiBankSetAccount", () =>
+          bot.sendMessage(
+            chatId,
+            "✏️ <b>تحديث رقم حساب بنك الكريمي (شمالي)</b>\n\nأرسل الآن رقم الحساب المستلم:\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:kuraimi_bank_set_name":
+        setUserState(query.from.id, "ADMIN_KURAIMI_BANK_SET_NAME");
+        await safeTelegramCall("admin.kuraimiBankSetName", () =>
+          bot.sendMessage(
+            chatId,
+            "👤 <b>تحديث اسم صاحب حساب بنك الكريمي</b>\n\nأرسل الاسم الذي يظهر للعملاء (أو <code>-</code> لمسحه، أو <code>Cancel</code> للإلغاء):",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:kuraimi_bank_set_rate":
+        setUserState(query.from.id, "ADMIN_KURAIMI_BANK_SET_RATE");
+        await safeTelegramCall("admin.kuraimiBankSetRate", () =>
+          bot.sendMessage(
+            chatId,
+            "💱 <b>تعديل سعر صرف الريال الشمالي (حساب بنك الكريمي)</b>\n\nأرسل كم ريال شمالي يساوي <code>$1.00</code> (مثال: <code>540</code>):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:kuraimi_bank_set_south_rate":
+        setUserState(query.from.id, "ADMIN_KURAIMI_BANK_SET_SOUTH_RATE");
+        await safeTelegramCall("admin.kuraimiBankSetSouthRate", () =>
+          bot.sendMessage(
+            chatId,
+            "📌 <b>تعديل سعر صرف الريال الجنوبي (مرجع وتنبيه للعملاء)</b>\n\nأرسل كم ريال جنوبي يساوي <code>$1.00</code> (مثال: <code>1650</code>):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
+
+      case "admin:kuraimi_bank_set_min":
+        setUserState(query.from.id, "ADMIN_KURAIMI_BANK_SET_MIN");
+        await safeTelegramCall("admin.kuraimiBankSetMin", () =>
+          bot.sendMessage(
+            chatId,
+            "📉 <b>تعديل الحد الأدنى للإيداع عبر حساب بنك الكريمي</b>\n\nأرسل أقل مبلغ مسموح بالريال الشمالي (مثال: <code>50</code>):\nأو اكتب <code>Cancel</code> للإلغاء:",
+            { parse_mode: "HTML" }
+          )
+        );
+        return true;
 
       case "admin:kuraimi_manage": {
         clearUserState(query.from.id);
@@ -4444,22 +4587,40 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
             bot.sendMessage(
               chatId,
               lang === "ar"
-                ? [
-                    isBank ? "🏦 <b>تأكيد السداد عبر حساب بنك الكريمي</b>" : "🏪 <b>تأكيد السداد عبر نقطة مشتريات كريمي</b>",
-                    "━━━━━━━━━━━━━━━━━━━",
-                    "أرسل الآن <b>المبلغ بالريال اليمني + رقم المرجع</b> (الموجود في رسالة/إيصال التحويل) في رسالة واحدة:",
-                    "• مثال: <code>1000 69934250</code>",
-                    "",
-                    "💡 أرسل <code>Cancel</code> للإلغاء.",
-                  ].join("\n")
-                : [
-                    isBank ? "🏦 <b>Confirm Kuraimi Bank Payment</b>" : "🏪 <b>Confirm Kuraimi POS Payment</b>",
-                    "━━━━━━━━━━━━━━━━━━━",
-                    "Send the <b>Amount (YER) + Reference Number</b> (from your transfer SMS/receipt) in one message:",
-                    "• Example: <code>1000 69934250</code>",
-                    "",
-                    "💡 Send <code>Cancel</code> to cancel.",
-                  ].join("\n"),
+                ? isBank
+                  ? [
+                      "🏦 <b>تأكيد السداد عبر حساب بنك الكريمي (شمالي)</b>",
+                      "━━━━━━━━━━━━━━━━━━━",
+                      "أرسل الآن <b>المبلغ بالريال الشمالي + اسم المودِع</b> (كما يظهر في الكريمي) في رسالة واحدة:",
+                      "• مثال: <code>33000 ياسين محمد احمد اليمني</code>",
+                      "",
+                      "💡 أرسل <code>Cancel</code> للإلغاء.",
+                    ].join("\n")
+                  : [
+                      "🏪 <b>تأكيد السداد عبر نقطة مشتريات كريمي</b>",
+                      "━━━━━━━━━━━━━━━━━━━",
+                      "أرسل الآن <b>المبلغ بالريال اليمني + رقم المرجع</b> (الموجود في رسالة/إيصال التحويل) في رسالة واحدة:",
+                      "• مثال: <code>1000 69934250</code>",
+                      "",
+                      "💡 أرسل <code>Cancel</code> للإلغاء.",
+                    ].join("\n")
+                : isBank
+                  ? [
+                      "🏦 <b>Confirm Kuraimi Bank Payment (North YER)</b>",
+                      "━━━━━━━━━━━━━━━━━━━",
+                      "Send the <b>Amount (North YER) + Depositor Name</b> in one message:",
+                      "• Example: <code>33000 Yassin Mohammed Ahmed</code>",
+                      "",
+                      "💡 Send <code>Cancel</code> to cancel.",
+                    ].join("\n")
+                  : [
+                      "🏪 <b>Confirm Kuraimi POS Payment</b>",
+                      "━━━━━━━━━━━━━━━━━━━",
+                      "Send the <b>Amount (YER) + Reference Number</b> (from your transfer SMS/receipt) in one message:",
+                      "• Example: <code>1000 69934250</code>",
+                      "",
+                      "💡 Send <code>Cancel</code> to cancel.",
+                    ].join("\n"),
               {
                 parse_mode: "HTML",
                 reply_markup: {

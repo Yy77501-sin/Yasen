@@ -1557,6 +1557,9 @@ function buildSingleManualSmmMenu(appStore, manualId) {
 function buildPaymentMethodsHub(appStore) {
   const settings = appStore.getJeebSettings();
   const accOk = Boolean(settings.accountId && settings.accountId !== "123456789");
+  const kuraimiBankCfg = typeof appStore.getKuraimiBankSettings === "function"
+    ? appStore.getKuraimiBankSettings()
+    : { enabled: true, accountId: process.env.KURAIMI_BANK_ACCOUNT || "3068499525", region: "north", yerPerUsd: 540, southYerPerUsd: 1650 };
   const kuraimiCfg = typeof appStore.getKuraimiSettings === "function"
     ? appStore.getKuraimiSettings()
     : { accountId: process.env.KURAIMI_POS_NUMBER || "" };
@@ -1568,11 +1571,14 @@ function buildPaymentMethodsHub(appStore) {
     : { starsPerUsd: 50 };
   const cryptoConfigured = Boolean(process.env.CRYPTOMUS_MERCHANT_ID || process.env.CRYPTO_PAY_TOKEN);
   const macroToken = Boolean(getEffectiveTokenSafe(appStore));
+  const bankState = kuraimiBankCfg.enabled === false ? "🔴 معطّل" : "✅";
+  const bankRegionLabel = kuraimiBankCfg.region === "south" ? "جنوبي" : "شمالي";
 
   const lines = [
     "💳 <b>إدارة طرق الدفع (TopSIM)</b>",
     LINE,
     `• <b>محفظة جيب:</b> ${accOk ? `<code>${escapeHtml(settings.accountId)}</code> ✅` : "🔴 <i>غير مضبوط</i>"}`,
+    `• <b>حساب بنك الكريمي (${bankRegionLabel}):</b> ${kuraimiBankCfg.accountId ? `<code>${escapeHtml(kuraimiBankCfg.accountId)}</code> ${bankState} (<code>$1=${kuraimiBankCfg.yerPerUsd}</code>)` : "🔴 <i>غير مضبوط (اضغط للتعيين)</i>"}`,
     `• <b>نقطة مشتريات الكريمي:</b> ${kuraimiCfg.accountId ? `<code>${escapeHtml(kuraimiCfg.accountId)}</code> ✅` : "🔴 <i>غير مضبوط (اضغط للتعيين)</i>"}`,
     `• <b>آيدي باينانس (Binance ID):</b> ${binanceCfg.accountId ? `<code>${escapeHtml(binanceCfg.accountId)}</code> ✅` : "🔴 <i>غير مضبوط (اضغط للتعيين)</i>"}`,
     `• <b>نجوم تيليجرام:</b> 🟢 مفعلة (<code>${starsCfg.starsPerUsd} ⭐ = $1</code>)`,
@@ -1588,11 +1594,175 @@ function buildPaymentMethodsHub(appStore) {
       inline_keyboard: [
         [{ text: "🤖 ربط واختبار MacroDroid (الدفع التلقائي)", callback_data: "admin:macrodroid_hub", style: "success" }],
         [{ text: "📲 إدارة دفع جيب (Jaib)", callback_data: "admin:jeeb_hub", style: "primary" }],
+        [{ text: `🏦 إدارة حساب بنك الكريمي (${bankRegionLabel})`, callback_data: "admin:kuraimi_bank_manage", style: "primary" }],
         [{ text: "💳 إدارة نقطة مشتريات الكريمي", callback_data: "admin:kuraimi_manage" }],
         [{ text: "🪙 إدارة ايدي باينانس (Binance ID)", callback_data: "admin:binance_manage" }],
         [{ text: "⭐ إدارة نجوم تيليجرام", callback_data: "admin:stars_manage" }],
         [{ text: "💎 الشحن عبر العملات الرقمية", callback_data: "admin:crypto_manage" }],
         [{ text: "🔙 العودة للوحة المالك", callback_data: "admin:panel" }],
+      ],
+    },
+  };
+}
+
+function buildKuraimiBankIncomingLogMenu(appStore) {
+  const list = typeof appStore.getReceivedGatewayPayments === "function"
+    ? [...appStore.getReceivedGatewayPayments("kuraimi_bank")].slice(-6).reverse()
+    : [];
+  const waitingClaims = typeof appStore.getPendingGatewayClaims === "function"
+    ? appStore.getPendingGatewayClaims("kuraimi_bank").slice(-5).reverse()
+    : [];
+  const allAttempts = typeof appStore.getWebhookAttempts === "function"
+    ? appStore.getWebhookAttempts(10)
+    : [];
+  const bankAttempts = allAttempts.filter((a) => String(a.path || "").toLowerCase().includes("kuraimi-bank"));
+  const attempts = (bankAttempts.length ? bankAttempts : allAttempts.filter((a) => String(a.path || "").toLowerCase().includes("kuraimi"))).slice(0, 6);
+
+  const lines = [
+    "📥 <b>سجل إشعارات حساب بنك الكريمي (شمالي)</b>",
+    LINE,
+  ];
+
+  if (!list.length) {
+    lines.push("• لا توجد إشعارات إيداع لحساب بنك الكريمي مسجلة حتى الآن.");
+  } else {
+    lines.push("<b>1️⃣ آخر الإشعارات المستلمة:</b>");
+    list.forEach((rec, idx) => {
+      const refLabel = rec.txId || rec.senderPhoneNormalized || "";
+      const senderTxt = rec.senderName ? `المودِع: <b>${escapeHtml(rec.senderName)}</b>` : "";
+      const metaParts = [senderTxt, refLabel ? `مرجع: <code>${escapeHtml(refLabel)}</code>` : ""].filter(Boolean).join(" | ");
+      const st = rec.claimed ? `✅ شُحنت للعميل <code>${rec.claimedByUserId || ""}</code>` : "🟡 جاهزة للمطابقة";
+      lines.push(`${idx + 1}. <b>${escapeHtml(rec.amountLocal)} ${escapeHtml(rec.currency)}</b>${metaParts ? ` (${metaParts})` : ""}\n    ${st}`);
+    });
+  }
+
+  lines.push("", "<b>2️⃣ طلبات عملاء منتظرة:</b>");
+  if (!waitingClaims.length) {
+    lines.push("<i>لا توجد طلبات معلقة حالياً.</i>");
+  } else {
+    waitingClaims.forEach((c, idx) => {
+      const lbl = c.gatewaySenderName || c.gatewayTxId || c.gatewaySenderPhone || "-";
+      lines.push(`${idx + 1}. عميل <code>${c.userId}</code> | <b>${escapeHtml(c.gatewayAmountLocal)} YER</b> | المودِع/المرجع: <code>${escapeHtml(lbl)}</code>`);
+    });
+  }
+
+  lines.push("", LINE, "📡 <b>آخر محاولات اتصال القارئ بالسيرفر:</b>");
+  if (!attempts.length) {
+    lines.push("<i>لا توجد أي طلبات HTTP واصلة إلى /webhook/kuraimi-bank حتى الآن.</i>");
+  } else {
+    attempts.forEach((a, idx) => {
+      const atTime = String(a.at || "").replace("T", " ").slice(11, 19);
+      const icon = a.status === 200 ? "🟢" : "🔴";
+      const prevTxt = a.preview ? `\n    <code>${escapeHtml(String(a.preview).slice(0, 95))}</code>` : "";
+      lines.push(
+        `${idx + 1}. ${icon} <code>${escapeHtml(a.path || "/webhook/kuraimi-bank")}</code> • HTTP <code>${a.status}</code> • <code>${escapeHtml(a.outcome)}</code>${a.detail ? ` (${escapeHtml(a.detail)})` : ""} • <code>${escapeHtml(atTime)}</code>${prevTxt}`
+      );
+    });
+  }
+
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "📥 استيراد/تسجيل رسالة بنك الكريمي الآن", callback_data: "admin:kuraimi_bank_import_sms", style: "success" }],
+        [{ text: "🔄 تحديث السجل", callback_data: "admin:kuraimi_bank_incoming" }],
+        [{ text: "🔙 العودة لإدارة حساب بنك الكريمي", callback_data: "admin:kuraimi_bank_manage" }],
+      ],
+    },
+  };
+}
+
+function buildKuraimiBankMacroDroidGuide(appStore = null) {
+  const baseUrl = resolveWebhookBaseUrl();
+  const bankUrl = baseUrl ? `${baseUrl}/webhook/kuraimi-bank` : "https://your-bot.onrender.com/webhook/kuraimi-bank";
+  const token = getEffectiveTokenSafe(appStore);
+  const directBankUrl = token ? `${bankUrl}?token=${encodeURIComponent(token)}` : `${bankUrl}?token=YOUR_TOKEN`;
+
+  const text = [
+    "🏦 <b>إعدادات ماكرو حساب بنك الكريمي (شمالي) في MacroDroid</b>",
+    LINE,
+    "1️⃣ <b>المشغّل (Trigger):</b>",
+    "• اختر <code>SMS Received</code> ← <b>Any Number / الكل</b>",
+    "• في خانة <b>Text Content</b> اختر <b>Contains</b> واكتب: <code>أودع/</code>",
+    "  <i>(أو اكتب <code>لحسابك مبلغ</code> — ويمكنك أيضاً إضافة Notification Received لتطبيق الكريمي جوال)</i>",
+    "",
+    "2️⃣ <b>الإجراء (Action → HTTP Request):</b>",
+    "• <b>Method:</b> <code>POST</code>",
+    "• <b>URL (انسخه كما هو بالكامل):</b>",
+    `<code>${escapeHtml(directBankUrl)}</code>`,
+    "• <b>Content Type:</b> <code>application/json</code>",
+    "• <b>Headers:</b> اتركه فارغاً (الرمز موجود داخل الرابط أعلاه)",
+    "",
+    "3️⃣ <b>محتوى الطلب (Request Body - JSON):</b>",
+    "<code>{\n  \"method\": \"kuraimi_bank\",\n  \"sender\": \"{sms_number}\",\n  \"text\": \"{sms_body} {notification}\"\n}</code>",
+    "",
+    "💡 <i>النظام مبرمج على صيغة رسائل حسابك الفعلية:</i>",
+    "<code>أودع/ياسين محمد احمد علي اليمني لحسابك مبلغ 33000 رصيدك 33022.6 YER</code>",
+    "<i>ويطابق المبلغ + اسم المودِع تلقائياً بسعر الشمالي (<code>$1 = 540 ر.ي</code>) ويمنع التكرار.</i>",
+  ].join("\n");
+
+  return {
+    text,
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "🔑 عرض الرمز الحالي", callback_data: "admin:jeeb_show_token" }],
+        [{ text: "📋 سجل إشعارات بنك الكريمي", callback_data: "admin:kuraimi_bank_incoming" }],
+        [{ text: "🔙 العودة لإدارة حساب بنك الكريمي", callback_data: "admin:kuraimi_bank_manage" }],
+      ],
+    },
+  };
+}
+
+function buildKuraimiBankManageMenu(appStore) {
+  const cfg = typeof appStore?.getKuraimiBankSettings === "function"
+    ? appStore.getKuraimiBankSettings()
+    : { enabled: true, accountId: "3068499525", accountName: "ياسين محمد احمد اليمني", region: "north", yerPerUsd: 540, southYerPerUsd: 1650, minYer: 50 };
+  const baseUrl = resolveWebhookBaseUrl();
+  const token = getEffectiveTokenSafe(appStore);
+  const webhookBase = baseUrl ? `${baseUrl}/webhook/kuraimi-bank` : "https://your-bot.onrender.com/webhook/kuraimi-bank";
+  const webhookUrl = token ? `${webhookBase}?token=${encodeURIComponent(token)}` : `${webhookBase}?token=YOUR_TOKEN`;
+  const incomingCount = typeof appStore?.getReceivedGatewayPayments === "function"
+    ? appStore.getReceivedGatewayPayments("kuraimi_bank").length
+    : 0;
+  const isNorth = cfg.region !== "south";
+  const lines = [
+    `🏦 <b>إدارة حساب بنك الكريمي (${isNorth ? "شمالي فقط" : "جنوبي"})</b>`,
+    LINE,
+    `• <b>الحالة:</b> ${cfg.enabled !== false ? "🟢 مفعّل للعملاء" : "🔴 معطّل مؤقتاً"}`,
+    `• <b>رقم الحساب:</b> ${cfg.accountId ? `<code>${escapeHtml(cfg.accountId)}</code> ✅` : "🔴 <i>غير مضبوط!</i>"}`,
+    `• <b>اسم المستلم:</b> ${cfg.accountName ? escapeHtml(cfg.accountName) : "<i>غير محدد (اختياري)</i>"}`,
+    `• <b>نوع العملة:</b> <b>${isNorth ? "ريال شمالي (العملة القديمة / صنعاء)" : "ريال جنوبي (عدن)"}</b>`,
+    `• <b>سعر الصرف النشط (${isNorth ? "شمالي" : "جنوبي"}):</b> <code>$1.00 = ${cfg.yerPerUsd} ر.ي</code>`,
+    `• <b>سعر الريال الجنوبي (مرجع وتنبيه):</b> <code>$1.00 = ${cfg.southYerPerUsd || 1650} ر.ي</code>`,
+    `• <b>الحد الأدنى:</b> <code>${cfg.minYer} ر.ي</code>`,
+    `• <b>إشعارات بنك الكريمي المستلمة:</b> <code>${incomingCount}</code>`,
+    `• <b>رابط MacroDroid الجاهز:</b>\n<code>${escapeHtml(webhookUrl)}</code>`,
+    LINE,
+  ];
+  return {
+    text: lines.join("\n"),
+    keyboard: {
+      inline_keyboard: [
+        [
+          { text: "📲 إعداد ماكرو بنك الكريمي (جاهز للنسخ)", callback_data: "admin:kuraimi_bank_guide", style: "primary" },
+        ],
+        [
+          { text: cfg.enabled !== false ? "🔴 تعطيل مؤقت" : "🟢 تفعيل للعملاء", callback_data: "admin:kuraimi_bank_toggle" },
+          { text: "📥 استيراد رسالة يدوياً", callback_data: "admin:kuraimi_bank_import_sms" },
+        ],
+        [
+          { text: "✏️ تعديل رقم الحساب", callback_data: "admin:kuraimi_bank_set_account" },
+          { text: "👤 اسم المستلم", callback_data: "admin:kuraimi_bank_set_name" },
+        ],
+        [
+          { text: "💱 سعر الشمالي (ر.ي/$)", callback_data: "admin:kuraimi_bank_set_rate" },
+          { text: "📌 سعر الجنوبي (مرجع)", callback_data: "admin:kuraimi_bank_set_south_rate" },
+        ],
+        [
+          { text: "📉 الحد الأدنى (ر.ي)", callback_data: "admin:kuraimi_bank_set_min" },
+          { text: "📋 سجل الإشعارات", callback_data: "admin:kuraimi_bank_incoming" },
+        ],
+        [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
       ],
     },
   };
@@ -1772,6 +1942,9 @@ module.exports = {
   buildJeebIncomingLogMenu,
   buildKuraimiIncomingLogMenu,
   buildKuraimiMacroDroidGuide,
+  buildKuraimiBankIncomingLogMenu,
+  buildKuraimiBankMacroDroidGuide,
+  buildKuraimiBankManageMenu,
   buildMacroDroidGuideText,
   buildJeebMacroDroidOnlyGuide,
   buildMacroDroidHub,

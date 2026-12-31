@@ -18,6 +18,9 @@ const {
   KURAIMI_POS_NAME,
   KURAIMI_BANK_ACCOUNT,
   KURAIMI_BANK_NAME,
+  KURAIMI_BANK_REGION,
+  KURAIMI_BANK_YER_PER_USD,
+  YER_SOUTH_PER_USD,
   BINANCE_PAY_ID,
   BINANCE_ACCOUNT_NAME,
   SUPPORT_URL,
@@ -95,20 +98,23 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
   }
   if (key === "kuraimi_bank" || key === "kuraimi") {
     const runtime = appStore && typeof appStore.getKuraimiBankSettings === "function" ? appStore.getKuraimiBankSettings() : {};
-    const jeebRuntime = appStore && typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings() : {};
     const rawBankAcc = String(runtime.accountId || KURAIMI_BANK_ACCOUNT || base?.account_id || "3068499525").trim();
     const bankAcc = !isDummy(rawBankAcc) ? rawBankAcc : "";
     const bankName = String(runtime.accountName ?? KURAIMI_BANK_NAME ?? base?.account_name ?? "ياسين محمد احمد اليمني").trim();
-    const yerPerUsd = Math.max(1, Number(runtime.yerPerUsd || process.env.KURAIMI_BANK_YER_PER_USD || jeebRuntime.yerPerUsd || JEEB_YER_PER_USD || YER_PER_USD || 550));
-    const minLocal = Math.max(1, Number(runtime.minYer || process.env.KURAIMI_BANK_MIN_YER || jeebRuntime.minYer || JEEB_MIN_YER || 50));
+    const region = String(runtime.region || KURAIMI_BANK_REGION || base?.region || "north").trim().toLowerCase() === "south" ? "south" : "north";
+    const yerPerUsd = Math.max(1, Number(runtime.yerPerUsd || KURAIMI_BANK_YER_PER_USD || base?.yer_per_usd || 540));
+    const southYerPerUsd = Math.max(1, Number(runtime.southYerPerUsd || YER_SOUTH_PER_USD || base?.south_yer_per_usd || 1650));
+    const minLocal = Math.max(1, Number(runtime.minYer || process.env.KURAIMI_BANK_MIN_YER || base?.min_local || 50));
     return {
       enabled: runtime.enabled !== undefined ? Boolean(runtime.enabled) : true,
-      title_ar: "حساب بنك الكريمي",
-      title_en: "Kuraimi Bank Account",
+      title_ar: region === "south" ? "حساب بنك الكريمي (جنوبي)" : "حساب بنك الكريمي (شمالي)",
+      title_en: region === "south" ? "Kuraimi Bank (South YER)" : "Kuraimi Bank (North YER)",
       account_id: bankAcc,
       account_name: bankName,
+      region,
       local_currency: "YER",
       yer_per_usd: yerPerUsd,
+      south_yer_per_usd: southYerPerUsd,
       min_local: minLocal,
       local_per_rub: Number((yerPerUsd / RUB_PER_USD).toFixed(4)),
       verification_channel: "sms",
@@ -781,7 +787,9 @@ async function sendKuraimiBankMenu(bot, chatId, options = {}) {
   const cfg = getGatewayMethodConfig("kuraimi_bank", options.appStore || null);
   const accNumber = String(cfg?.account_id || "").trim();
   const accName = String(cfg?.account_name || "").trim();
-  const yerPerUsd = Math.max(1, Number(cfg?.yer_per_usd || YER_PER_USD || 550));
+  const region = cfg?.region === "south" ? "south" : "north";
+  const yerPerUsd = Math.max(1, Number(cfg?.yer_per_usd || KURAIMI_BANK_YER_PER_USD || 540));
+  const southYerPerUsd = Math.max(1, Number(cfg?.south_yer_per_usd || YER_SOUTH_PER_USD || 1650));
   const minYer = Math.max(1, Number(cfg?.min_local || JEEB_MIN_YER || 50));
 
   if (cfg?.enabled === false) {
@@ -817,26 +825,36 @@ async function sendKuraimiBankMenu(bot, chatId, options = {}) {
 
   const lines = isAr
     ? [
-        "🏦 <b>الشحن عبر حساب بنك الكريمي (حاسب)</b>",
+        `🏦 <b>الشحن عبر حساب بنك الكريمي (${region === "south" ? "جنوبي" : "شمالي فقط"})</b>`,
         "━━━━━━━━━━━━━━━━━━━",
         `🔢 <b>رقم الحساب:</b> <code>${escapeHtml(accNumber)}</code>`,
         ...(accName ? [`👤 <b>اسم صاحب الحساب:</b> ${escapeHtml(accName)}`] : []),
-        `💱 <b>سعر الصرف:</b> كل <code>$1.00</code> = <code>${yerPerUsd} ر.ي</code>`,
+        `🌍 <b>نوع الحساب:</b> <b>${region === "south" ? "ريال جنوبي (عدن)" : "ريال شمالي (العملة القديمة / صنعاء)"}</b>`,
+        `💱 <b>سعر الصرف (${region === "south" ? "جنوبي" : "شمالي"}):</b> كل <code>$1.00</code> = <code>${yerPerUsd} ر.ي</code>`,
+        `📌 <b>سعر الريال الجنوبي للمرجع:</b> <code>$1.00 = ${southYerPerUsd} ر.ي</code>`,
         `📉 <b>الحد الأدنى للإيداع:</b> <code>${minYer} ر.ي</code>`,
         "━━━━━━━━━━━━━━━━━━━",
+        ...(region === "north"
+          ? ["⚠️ <b>تنبيه مهم:</b> هذا الحساب <b>شمالي فقط</b> — لا تحوّل من حساب جنوبي حتى لا يحدث فرق في العملة."]
+          : []),
         "1️⃣ حوّل المبلغ المطلوب من تطبيق <b>الكريمي جوال</b> إلى رقم الحساب أعلاه (اضغط عليه للنسخ).",
-        "2️⃣ بعد التحويل اضغط <b>«التطبيق المصغر»</b> أو <b>«🔍 تحقق من الدفع»</b> وأدخل <b>المبلغ + رقم المرجع</b> (الموجود في رسالة/إيصال التحويل) للشحن الفوري.",
+        "2️⃣ بعد التحويل اضغط <b>«التطبيق المصغر»</b> أو <b>«🔍 تحقق من الدفع»</b> وأدخل <b>المبلغ + اسم المودِع</b> (كما يظهر في الكريمي) للشحن الفوري.",
       ]
     : [
-        "🏦 <b>Top Up via Kuraimi Bank Account</b>",
+        `🏦 <b>Top Up via Kuraimi Bank (${region === "south" ? "South YER" : "North YER Only"})</b>`,
         "━━━━━━━━━━━━━━━━━━━",
         `🔢 <b>Account Number:</b> <code>${escapeHtml(accNumber)}</code>`,
         ...(accName ? [`👤 <b>Account Name:</b> ${escapeHtml(accName)}`] : []),
+        `🌍 <b>Account Type:</b> <b>${region === "south" ? "South YER (Aden)" : "North YER (Old Currency / Sana'a)"}</b>`,
         `💱 <b>Exchange Rate:</b> <code>$1.00</code> = <code>${yerPerUsd} YER</code>`,
+        `📌 <b>South YER Reference Rate:</b> <code>$1.00 = ${southYerPerUsd} YER</code>`,
         `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
         "━━━━━━━━━━━━━━━━━━━",
+        ...(region === "north"
+          ? ["⚠️ <b>Important:</b> This is a <b>North YER account only</b>. Do not transfer from a South YER account."]
+          : []),
         "1️⃣ Transfer via <b>Kuraimi</b> to the account number above (tap to copy).",
-        "2️⃣ Open the <b>Mini App</b> or tap <b>🔍 Verify Payment</b> and enter <b>Amount + Reference Number</b> from your transfer SMS/receipt.",
+        "2️⃣ Open the <b>Mini App</b> or tap <b>🔍 Verify Payment</b> and enter <b>Amount + Depositor Name</b> (as shown in Kuraimi).",
       ];
 
   const webAppUrl = buildPublicUrl("/webapp/recharge", {
