@@ -255,7 +255,7 @@ function isLikelyMojibake(value) {
   return /[ØÙÚÛÜÝÞß]|ط|ظ|ðŸ|�/.test(text);
 }
 
-const USD_TO_RUB_RATE = Number(process.env.USD_TO_RUB_RATE || 30);
+const USD_TO_RUB_RATE = Math.max(1, Number(RUB_PER_USD || 85));
 
 async function handleCryptoWebhookEvent(event) {
   const invoiceId = Number(event?.invoice_id);
@@ -3949,8 +3949,23 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             }
           }
 
+          const clientIp = String(
+            String(req.headers?.["x-forwarded-for"] || "").split(",")[0].trim() ||
+              req.headers?.["x-real-ip"] ||
+              req.socket?.remoteAddress ||
+              "unknown"
+          ).slice(0, 64);
+          if (!checkRateLimit(`api_ip:${clientIp}`, 60, 10000)) {
+            sendApiJson(429, { ok: false, error: "rate_limited", message: "Too many requests from this IP. Please slow down." });
+            return;
+          }
+
           const auth = authenticateApiRequest(req, appStore, { body: bodyPayload, query: queryObj });
           if (!auth.ok) {
+            if (!checkRateLimit(`api_auth_fail:${clientIp}`, 15, 60000)) {
+              sendApiJson(429, { ok: false, error: "too_many_failed_auth", message: "Too many invalid API key attempts. Try again in a minute." });
+              return;
+            }
             sendApiJson(auth.status || 401, { ok: false, error: auth.error, message: auth.message });
             return;
           }

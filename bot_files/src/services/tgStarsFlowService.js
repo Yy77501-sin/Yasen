@@ -268,9 +268,22 @@ async function handleTgStarsCallback(bot, query, appStore) {
           return;
         }
 
-        // Deduct first inside user lock + mark idempotency key; auto-refund if provider fails
+        // Deduct first inside user lock + mark idempotency key + record intermediate "reserved" ledger entry
+        const pricing = getStarsPricing(appStore);
+        const amountUsd = Number((totalRub / pricing.rubPerUsd).toFixed(2));
         appStore.deductBalance(user.userId, totalRub);
         if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: user.userId, type: "tg_stars" });
+        const reservedTx = appStore.addTransaction({
+          type: "tg_stars_order",
+          serviceKey: "tg_stars",
+          userId: user.userId,
+          target: `@${username}`,
+          quantity,
+          amount: totalRub,
+          amountUsd,
+          idempotencyKey: idemKey,
+          status: "reserved",
+        });
 
         await safeTelegramCall("stars.processing", () =>
           bot.editMessageText(
@@ -290,8 +303,15 @@ async function handleTgStarsCallback(bot, query, appStore) {
         clearUserState(user.userId);
 
         if (!orderRes.ok) {
-          // Automatic full refund on failure
+          // Automatic full refund on failure + mark reserved tx as refunded
           appStore.addBalance(user.userId, totalRub);
+          if (reservedTx?.id && typeof appStore.updateTransactionById === "function") {
+            appStore.updateTransactionById(reservedTx.id, {
+              status: "refunded",
+              refundedAt: new Date().toISOString(),
+              refundReason: String(orderRes.message || "provider_failed").slice(0, 200),
+            });
+          }
           await safeTelegramCall("stars.failedRefunded", () =>
             bot.editMessageText(
               lang === "en"
@@ -318,27 +338,31 @@ async function handleTgStarsCallback(bot, query, appStore) {
           return;
         }
 
-        const pricing = getStarsPricing(appStore);
-        const amountUsd = Number((totalRub / pricing.rubPerUsd).toFixed(2));
         const supplierCostUsd = orderRes.costUsd > 0 ? orderRes.costUsd : Number((quantity * pricing.unitCostUsd).toFixed(4));
         const profitRub = Math.max(0, Number((totalRub - supplierCostUsd * pricing.rubPerUsd).toFixed(2)));
         appStore.incrementTransactions(user.userId);
         appStore.addProfit(profitRub);
 
-        const tx = appStore.addTransaction({
-          type: "tg_stars_order",
-          serviceKey: "tg_stars",
-          userId: user.userId,
-          target: `@${username}`,
-          quantity,
-          amount: totalRub,
-          amountUsd,
+        const completionFields = {
           profitRub,
           supplierCostUsd,
           providerOrderId: String(orderRes.orderId || ""),
-          idempotencyKey: idemKey,
+          completedAt: new Date().toISOString(),
           status: orderRes.status || "completed",
-        });
+        };
+        const tx = (reservedTx?.id && typeof appStore.updateTransactionById === "function")
+          ? appStore.updateTransactionById(reservedTx.id, completionFields)
+          : appStore.addTransaction({
+            type: "tg_stars_order",
+            serviceKey: "tg_stars",
+            userId: user.userId,
+            target: `@${username}`,
+            quantity,
+            amount: totalRub,
+            amountUsd,
+            idempotencyKey: idemKey,
+            ...completionFields,
+          });
 
         const dispId = formatBoostOrderDisplayId(tx?.id || orderRes.orderId);
         const after = appStore.findUserById(user.userId);

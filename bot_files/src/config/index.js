@@ -11,7 +11,8 @@ const BOT_TOKEN = process.env.BOT_TOKEN;
 const CRYPTO_PAY_TOKEN = process.env.CRYPTO_PAY_TOKEN || process.env.CRYPTO_BOT_TOKEN || "";
 const CRYPTOMUS_MERCHANT_ID = process.env.CRYPTOMUS_MERCHANT_ID || "";
 const CRYPTOMUS_API_KEY = process.env.CRYPTOMUS_API_KEY || "";
-const USD_TO_RUB_RATE = Number(process.env.USD_TO_RUB_RATE || 30);
+const RUB_PER_USD = Math.max(1, Number(process.env.RUB_PER_USD || 85));
+const USD_TO_RUB_RATE = RUB_PER_USD;
 function resolveInitialPublicBaseUrl() {
   const candidates = [
     process.env.PUBLIC_BASE_URL,

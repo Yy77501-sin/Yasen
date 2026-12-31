@@ -191,11 +191,11 @@ function buildPublicUrl(pathname, params = {}) {
 }
 
 function rubToUsd(amountRub) {
-  return Number((Number(amountRub || 0) / Number(USD_TO_RUB_RATE || 30)).toFixed(2));
+  return Number((Number(amountRub || 0) / Math.max(1, Number(RUB_PER_USD || USD_TO_RUB_RATE || 85))).toFixed(2));
 }
 
 function usdToRub(amountUsd) {
-  return Number((Number(amountUsd || 0) * Number(USD_TO_RUB_RATE || 30)).toFixed(2));
+  return Number((Number(amountUsd || 0) * Math.max(1, Number(RUB_PER_USD || USD_TO_RUB_RATE || 85))).toFixed(2));
 }
 
 function localToRub(methodKey, amountLocal, options = {}) {
@@ -418,7 +418,7 @@ function verifyCryptomusWebhookSignature(rawBody, signatureHeader, parsedBody = 
   const bodySig = String(bodyObj?.sign || "").trim();
   if (!bodySig) return false;
 
-  const { sign: _omitted, ...withoutSign } = bodyObj;
+  const { sign: _omitted, __signature: _omittedSig, ...withoutSign } = bodyObj;
   const compactJson = JSON.stringify(withoutSign);
   const expectedCompact = cryptomusSignFromBodyString(compactJson, CRYPTOMUS_API_KEY);
   if (safeHexOrStringEqual(expectedCompact, bodySig)) return true;

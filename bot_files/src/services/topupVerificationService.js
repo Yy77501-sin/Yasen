@@ -71,7 +71,7 @@ function validateTelegramWebAppInitData(initDataRaw, botToken = BOT_TOKEN) {
 
     const authDate = Number(params.get("auth_date") || 0);
     const nowSec = Math.floor(Date.now() / 1000);
-    if (!Number.isFinite(authDate) || authDate <= 0 || Math.abs(nowSec - authDate) > 86400) {
+    if (!Number.isFinite(authDate) || authDate <= 0 || authDate > nowSec + 300 || (nowSec - authDate) > 86400) {
       return { ok: false, reason: "expired_init_data" };
     }
 

@@ -412,8 +412,28 @@ async function processTopupOrder(bot, msg, appStore, payload) {
     return true;
   }
 
+  const cfg = appStore.getServiceSetting ? appStore.getServiceSetting("game_topup") : null;
+  const rubRate = Math.max(1, Number(cfg?.exchangeRateRubPerUsd || RUB_PER_USD || 85));
+
   appStore.deductBalance(user.userId, totalPrice);
   if (appStore.recordIdempotencyKey) appStore.recordIdempotencyKey(idemKey, { userId: user.userId, type: "game_topup" });
+
+  // Persist intermediate "reserved" ledger entry BEFORE calling external provider so funds are never lost on crash
+  const reservedTx = appStore.addTransaction({
+    type: "game_topup_order",
+    serviceKey: "game_topup",
+    userId: user.userId,
+    amount: totalPrice,
+    amountUsd: Number((totalPrice / rubRate).toFixed(2)),
+    gameKey: game.key,
+    gameNameAr: game.name_ar,
+    gameNameEn: game.name_en,
+    playerId: payload.playerId,
+    packageLabel: payload.packageLabel,
+    quantity: payload.quantity || null,
+    idempotencyKey: idemKey,
+    status: "reserved",
+  });
 
   const orderResult = await executeGameTopupOrder({
     game,
@@ -424,8 +444,15 @@ async function processTopupOrder(bot, msg, appStore, payload) {
   });
 
   if (!orderResult.success) {
-    // Auto-refund full amount immediately on provider failure
+    // Auto-refund full amount immediately on provider failure and mark reserved tx as refunded
     appStore.addBalance(user.userId, totalPrice);
+    if (reservedTx?.id && typeof appStore.updateTransactionById === "function") {
+      appStore.updateTransactionById(reservedTx.id, {
+        status: "refunded",
+        refundedAt: new Date().toISOString(),
+        refundReason: String(orderResult.error || "provider_failed").slice(0, 200),
+      });
+    }
     clearUserState(user.userId);
     await safeTelegramCall("gameTopup.orderFailed", () =>
       bot.sendMessage(
@@ -446,8 +473,6 @@ async function processTopupOrder(bot, msg, appStore, payload) {
     return true;
   }
 
-  const cfg = appStore.getServiceSetting ? appStore.getServiceSetting("game_topup") : null;
-  const rubRate = Math.max(1, Number(cfg?.exchangeRateRubPerUsd || process.env.RUB_PER_USD || 85));
   const marginPct = Math.max(0, Number(cfg?.profitMarginPercent ?? 25));
   const supplierCostUsd = Number(orderResult.costUsd || 0);
   const profitRub = supplierCostUsd > 0
@@ -456,26 +481,32 @@ async function processTopupOrder(bot, msg, appStore, payload) {
 
   appStore.incrementTransactions(user.userId);
   appStore.addProfit(profitRub);
-  const tx = appStore.addTransaction({
-    type: "game_topup_order",
-    serviceKey: "game_topup",
-    userId: user.userId,
-    amount: totalPrice,
-    amountUsd: Number((totalPrice / rubRate).toFixed(2)),
+  const completionFields = {
     profitRub,
     supplierCostUsd,
-    gameKey: game.key,
-    gameNameAr: game.name_ar,
-    gameNameEn: game.name_en,
-    playerId: payload.playerId,
-    packageLabel: payload.packageLabel,
-    quantity: payload.quantity || null,
     providerOrderId: orderResult.orderId,
     provider: orderResult.provider,
     providerStatus: orderResult.status,
-    idempotencyKey: idemKey,
+    completedAt: new Date().toISOString(),
     status: "completed",
-  });
+  };
+  const tx = (reservedTx?.id && typeof appStore.updateTransactionById === "function")
+    ? appStore.updateTransactionById(reservedTx.id, completionFields)
+    : appStore.addTransaction({
+      type: "game_topup_order",
+      serviceKey: "game_topup",
+      userId: user.userId,
+      amount: totalPrice,
+      amountUsd: Number((totalPrice / rubRate).toFixed(2)),
+      gameKey: game.key,
+      gameNameAr: game.name_ar,
+      gameNameEn: game.name_en,
+      playerId: payload.playerId,
+      packageLabel: payload.packageLabel,
+      quantity: payload.quantity || null,
+      idempotencyKey: idemKey,
+      ...completionFields,
+    });
 
   clearUserState(user.userId);
 

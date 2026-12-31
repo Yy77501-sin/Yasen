@@ -5,12 +5,28 @@
 
 const requestTimestamps = new Map(); // userId -> timestamp[]
 
-function checkRateLimit(userId, maxRequests = 15, windowMs = 10000) {
-  const id = Number(userId);
-  if (!Number.isFinite(id) || id <= 0) return true; // allow system/anonymous
+function checkRateLimit(keyOrUserId, maxRequests = 15, windowMs = 10000) {
+  let key;
+  if (typeof keyOrUserId === "string") {
+    const trimmed = keyOrUserId.trim();
+    if (!trimmed) return true;
+    key = trimmed;
+  } else {
+    const id = Number(keyOrUserId);
+    if (!Number.isFinite(id) || id <= 0) return true; // allow system/anonymous
+    key = String(id);
+  }
 
   const now = Date.now();
-  let timestamps = requestTimestamps.get(id) || [];
+  if (requestTimestamps.size > 10000) {
+    for (const [k, arr] of requestTimestamps.entries()) {
+      const fresh = arr.filter((t) => now - t < 60000);
+      if (fresh.length === 0) requestTimestamps.delete(k);
+      else requestTimestamps.set(k, fresh);
+    }
+  }
+
+  let timestamps = requestTimestamps.get(key) || [];
   timestamps = timestamps.filter((t) => now - t < windowMs);
 
   if (timestamps.length >= maxRequests) {
@@ -18,7 +34,7 @@ function checkRateLimit(userId, maxRequests = 15, windowMs = 10000) {
   }
 
   timestamps.push(now);
-  requestTimestamps.set(id, timestamps);
+  requestTimestamps.set(key, timestamps);
   return true;
 }
 
