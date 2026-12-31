@@ -483,6 +483,7 @@ function collectMacroDroidTextParts(payload = {}) {
     payload?.not_body,
     payload?.bigText,
     payload?.big_text,
+    payload?.not_big_text,
     payload?.notification,
     payload?.notification_text,
     payload?.notif,
@@ -792,18 +793,25 @@ function parseResilientWebhookBody(rawBody, contentType = "") {
           sender: extractField("sender") || extractField("sms_number"),
           app: extractField("app") || extractField("app_name") || extractField("not_app_name") || extractField("package_name"),
           title: extractField("title") || extractField("not_title"),
+          not_text: extractField("not_text") || extractField("not_body"),
+          big_text: extractField("big_text") || extractField("bigText") || extractField("not_big_text"),
+          notification_text: extractField("notification_text"),
+          sms_message: extractField("sms_message") || extractField("sms_text"),
           text:
             extractField("text") ||
             extractField("not_text") ||
+            extractField("big_text") ||
+            extractField("not_big_text") ||
             extractField("notification") ||
             extractField("notification_text") ||
+            extractField("sms_message") ||
             extractField("sms") ||
             extractField("sms_body") ||
             extractField("message") ||
             extractField("body") ||
             trimmed,
           notification: extractField("notification") || extractField("not_text"),
-          sms: extractField("sms") || extractField("sms_body"),
+          sms: extractField("sms") || extractField("sms_message") || extractField("sms_body"),
           amount: extractField("amount") || extractField("amount_local"),
           sender_phone: extractField("sender_phone") || extractField("phone"),
         };

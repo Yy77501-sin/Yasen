@@ -4324,16 +4324,23 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           } else if (requestUrl.pathname === "/webhook/kuraimi-bank" && !parsed.defaultMethod) {
             parsed.defaultMethod = "kuraimi_bank";
           }
-          const rawPreview = String(
-            parsed.text ||
-              parsed.not_text ||
-              parsed.notification ||
-              parsed.sms ||
-              parsed.sms_body ||
-              parsed.message ||
-              parsed.body ||
-              rawBodyForLog ||
-              ""
+          const rawPreviewParts = [
+            parsed.text,
+            parsed.not_text,
+            parsed.big_text,
+            parsed.not_big_text,
+            parsed.notification,
+            parsed.sms_message,
+            parsed.sms,
+            parsed.sms_body,
+            parsed.message,
+            parsed.body,
+          ]
+            .map((v) => String(v || "").trim())
+            .filter(Boolean);
+          const rawPreview = (rawPreviewParts.length
+            ? [...new Set(rawPreviewParts)].join(" | ")
+            : String(rawBodyForLog || "")
           ).slice(0, 180);
           const authDiag = typeof inspectWebhookAuthAttempt === "function"
             ? inspectWebhookAuthAttempt(req, parsed, appStore)
@@ -4427,21 +4434,32 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
 
-          const rawTextTrim = String(
-            parsed.text ||
-              parsed.not_text ||
-              parsed.notification ||
-              parsed.sms ||
-              parsed.sms_body ||
-              parsed.message ||
-              parsed.body ||
-              ""
-          ).trim();
+          const rawTextTrim = [
+            parsed.text,
+            parsed.not_text,
+            parsed.big_text,
+            parsed.not_big_text,
+            parsed.notification,
+            parsed.sms_message,
+            parsed.sms,
+            parsed.sms_body,
+            parsed.message,
+            parsed.body,
+          ]
+            .map((v) => String(v || "").trim())
+            .filter(Boolean)
+            .join(" ")
+            .trim();
+          const hasRealTitleOrAppText = /[^\s{}\-:_]/i.test(
+            String(parsed.title || parsed.not_title || "")
+              .replace(/\{[a-z0-9_]+\}/gi, "")
+              .trim()
+          );
           const isMacroDroidTest =
             parsed?.test === true ||
             req.query?.test === "1" ||
-            (/^(?:test|ping|اختبار|تجربة|\{[a-z0-9_]+\})(?:\s+(?:test|ping|اختبار|تجربة|\{[a-z0-9_]+\}))*$/i.test(rawTextTrim) &&
-              !/\d{2,}/.test(String(parsed.title || parsed.not_title || "")));
+            (!hasRealTitleOrAppText &&
+              /^(?:test|ping|اختبار|تجربة|\{[a-z0-9_]+\})(?:\s+(?:test|ping|اختبار|تجربة|\{[a-z0-9_]+\}))*$/i.test(rawTextTrim));
           if (isMacroDroidTest) {
             if (typeof appStore.recordWebhookAttempt === "function") {
               appStore.recordWebhookAttempt({
@@ -4510,11 +4528,19 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               }
             } catch (_) {}
           } else if (result.ignored && !result.duplicate) {
+            const needsMacroVarHint =
+              result.reason === "missing_amount" &&
+              (/\{sms_body\}|\{notification\}/i.test(rawPreview) || /إشعار عملية/.test(rawPreview));
             notifyWebhookOwner(
               [
                 "⚠️ <b>وصل إشعار للبوت لكن لم يُقرأ كدفع معتمد:</b>",
                 `• <b>السبب:</b> <code>${esc(result.reason || "ignored")}</code>`,
                 `• <b>النص الوارد:</b> <code>${esc(rawPreview || "(فارغ)")}</code>`,
+                ...(needsMacroVarHint
+                  ? [
+                      "💡 <b>الحل في MacroDroid:</b> استبدل <code>{sms_body}</code> بـ <code>{sms_message}</code> وأضف <code>{not_text}</code> و<code>{not_big_text}</code> داخل حقل النص في Request Body ليصل المبلغ كاملاً وليس العنوان فقط.",
+                    ]
+                  : []),
               ].join("\n")
             );
           }
