@@ -1526,6 +1526,22 @@ class AppStore {
     return target;
   }
 
+  getReceivedGatewayPaymentById(recordId) {
+    if (!recordId) return null;
+    const list = Array.isArray(this.config?.receivedGatewayPayments) ? this.config.receivedGatewayPayments : [];
+    return list.find((r) => String(r.id) === String(recordId)) || null;
+  }
+
+  setReceivedGatewayPaymentChannelMessage(recordId, chatId, messageId) {
+    if (!recordId || !chatId || !messageId) return null;
+    const target = this.getReceivedGatewayPaymentById(recordId);
+    if (!target) return null;
+    target.channelChatId = String(chatId);
+    target.channelMessageId = Number(messageId);
+    this.persistAll();
+    return target;
+  }
+
   cancelPendingGatewayRequestsForUser(userId, method = "") {
     const uid = Number(userId || 0);
     const m = String(method || "").trim().toLowerCase();

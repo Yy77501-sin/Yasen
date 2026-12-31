@@ -989,16 +989,39 @@ async function publishPaymentEvent(bot, event = {}) {
       );
     }
 
-    await safeTelegramCall("publishPaymentEvent", async () => {
+    const text = lines.join("\n");
+    const editChatId = event.editChatId ? String(event.editChatId).trim() : "";
+    const editMessageId = Number(event.editMessageId || 0);
+
+    const sentResult = await safeTelegramCall("publishPaymentEvent", async () => {
+      if (editChatId && editMessageId > 0) {
+        try {
+          const edited = await bot.editMessageText(text, {
+            chat_id: editChatId,
+            message_id: editMessageId,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+          });
+          return edited && typeof edited === "object"
+            ? edited
+            : { chat: { id: editChatId }, message_id: editMessageId };
+        } catch (editErr) {
+          const msg = String(editErr?.message || editErr || "").toLowerCase();
+          if (msg.includes("message is not modified")) {
+            return { chat: { id: editChatId }, message_id: editMessageId };
+          }
+          // Fall back to sending a new message only if the original was deleted or cannot be edited
+        }
+      }
       try {
-        return await bot.sendMessage(targetChatId, lines.join("\n"), {
+        return await bot.sendMessage(targetChatId, text, {
           parse_mode: "HTML",
           disable_web_page_preview: true,
           disable_notification: Boolean(event.silent),
         });
       } catch (err) {
         if (isChatNotFoundError(err) && String(targetChatId) !== "@TobSIM") {
-          return bot.sendMessage("@TobSIM", lines.join("\n"), {
+          return bot.sendMessage("@TobSIM", text, {
             parse_mode: "HTML",
             disable_web_page_preview: true,
             disable_notification: Boolean(event.silent),
@@ -1007,9 +1030,135 @@ async function publishPaymentEvent(bot, event = {}) {
         throw err;
       }
     });
-    return true;
+
+    const resolvedChatId = sentResult?.chat?.id || editChatId || targetChatId;
+    const resolvedMessageId = Number(sentResult?.message_id || editMessageId || 0);
+    return {
+      ok: true,
+      chatId: resolvedChatId,
+      messageId: resolvedMessageId,
+    };
   } catch (err) {
     warnChannelOnce("publish_payment_err", `Failed to publish payment event: ${err?.message || err}`);
+    return false;
+  }
+}
+
+/**
+ * Send ONE incoming deposit SMS notification directly to PAYMENTS_CHANNEL_ID (@TobSIM).
+ * When the customer verifies the payment, publishPaymentEvent edits this exact message in place.
+ */
+async function publishIncomingGatewayAlert(bot, info = {}) {
+  try {
+    const targetChatId = getTargetPaymentsChannel();
+    if (!bot || !targetChatId) return null;
+
+    const methodAr = String(info.methodAr || "محفظة جيب").trim();
+    const amountLocal = info.amountLocal ?? "0";
+    const currency = String(info.currency || "YER").trim();
+    const isKuraimi = Boolean(info.isKuraimi);
+    const isKuraimiBank = Boolean(info.isKuraimiBank);
+    const senderName = String(info.senderName || "").trim();
+    const refValue = String(info.refValue || "").trim();
+
+    const refLabel = isKuraimiBank
+      ? "👤 اسم المودِع"
+      : isKuraimi
+        ? "🔖 رقم المرجع / العملية"
+        : "📱 رقم المرسل / المرجع";
+    const refDisplay = isKuraimiBank
+      ? (senderName || refValue || "غير مذكور")
+      : (refValue || senderName || "غير مذكور");
+
+    const lines = [
+      `📥 <b>وصل إشعار ${escapeHtml(methodAr)} (جاهز للتحقق الفوري)</b>`,
+      `💵 <b>المبلغ المستخرج:</b> <code>${escapeHtml(String(amountLocal))} ${escapeHtml(currency)}</code>`,
+      `${refLabel}: <code>${escapeHtml(refDisplay)}</code>`,
+      ...(isKuraimiBank && senderName && refValue && senderName !== refValue
+        ? [`🔖 <b>رقم المرجع:</b> <code>${escapeHtml(refValue)}</code>`]
+        : []),
+      "✅ فور ضغط العميل «تحقق من الدفع» في التطبيق المصغر سيتم شحن حسابه فوراً.",
+    ];
+
+    const text = lines.join("\n");
+    const sent = await safeTelegramCall("publishIncomingGatewayAlert", async () => {
+      try {
+        return await bot.sendMessage(targetChatId, text, {
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+        });
+      } catch (err) {
+        if (isChatNotFoundError(err) && String(targetChatId) !== "@TobSIM") {
+          return bot.sendMessage("@TobSIM", text, {
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+          });
+        }
+        throw err;
+      }
+    });
+
+    if (!sent) return null;
+    return {
+      chatId: sent.chat?.id || targetChatId,
+      messageId: Number(sent.message_id || 0),
+    };
+  } catch (err) {
+    warnChannelOnce("publish_incoming_gateway_err", `Failed to publish incoming gateway alert: ${err?.message || err}`);
+    return null;
+  }
+}
+
+/**
+ * Alert PAYMENTS_CHANNEL_ID (@TobSIM) only when a customer fails verification more than 3 times.
+ */
+async function publishRepeatedFailedVerifyAlert(bot, info = {}) {
+  try {
+    const targetChatId = getTargetPaymentsChannel();
+    if (!bot || !targetChatId) return false;
+
+    const nowStr = formatArabicDateTime(new Date());
+    const userId = String(info.userId || "-").trim();
+    const userName = String(info.userName || "").trim();
+    const methodAr = String(info.methodAr || "بوابة دفع").trim();
+    const amountLocal = info.amountLocal ?? "0";
+    const currency = String(info.currency || "YER").trim();
+    const reference = String(info.reference || "—").trim();
+    const attempts = Number(info.attempts || 4);
+
+    const lines = [
+      "⚠️ <b>تنبيه | محاولات تحقق غير مطابقة متكررة</b>",
+      "━━━━━━━━━━━━━━━━━━━━",
+      `👤 <b>العميل:</b> <code>${escapeHtml(userId)}</code>${userName ? ` (${escapeHtml(userName)})` : ""}`,
+      `💳 <b>الوسيلة:</b> ${escapeHtml(methodAr)}`,
+      `💵 <b>المبلغ المُدخَل:</b> <code>${escapeHtml(String(amountLocal))} ${escapeHtml(currency)}</code>`,
+      `🔖 <b>المرجع / الرقم / الاسم:</b> <code>${escapeHtml(reference)}</code>`,
+      `🔁 <b>عدد المحاولات الفاشلة:</b> <code>${escapeHtml(String(attempts))}</code>`,
+      `🗓 <b>التاريخ والوقت:</b> ${escapeHtml(nowStr)}`,
+      "━━━━━━━━━━━━━━━━━━━━",
+      "📌 يُرجى مراجعة الطلب والتأكد من وصول الحوالة أو تواصل العميل.",
+    ];
+
+    const text = lines.join("\n");
+    await safeTelegramCall("publishRepeatedFailedVerifyAlert", async () => {
+      try {
+        return await bot.sendMessage(targetChatId, text, {
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+        });
+      } catch (err) {
+        if (isChatNotFoundError(err) && String(targetChatId) !== "@TobSIM") {
+          return bot.sendMessage("@TobSIM", text, {
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+          });
+        }
+        throw err;
+      }
+    });
+    return true;
+  } catch (err) {
+    warnChannelOnce("publish_failed_verify_err", `Failed to publish repeated failed verify alert: ${err?.message || err}`);
     return false;
   }
 }
@@ -1034,4 +1183,6 @@ module.exports = {
   publishSocialBoostOrderSuccess,
   publishDigitalOrderSuccess,
   publishPaymentEvent,
+  publishIncomingGatewayAlert,
+  publishRepeatedFailedVerifyAlert,
 };

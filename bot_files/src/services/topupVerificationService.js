@@ -21,9 +21,24 @@ const {
 const { localToRub, notifyTopupChannel, getGatewayMethodConfig } = require("./topupService");
 
 const USER_GATEWAY_ATTEMPTS = new Map();
+const USER_UNMATCHED_VERIFY_ATTEMPTS = new Map();
 const MAX_ATTEMPTS_PER_WINDOW = 4;
 const ATTEMPT_WINDOW_MS = 20 * 60 * 1000;
 const AUTO_MATCH_WINDOW_MS = Math.max(5, Number(process.env.JEEB_MATCH_WINDOW_MINUTES || 120)) * 60 * 1000;
+
+function recordUnmatchedVerifyAttempt(userId) {
+  const key = String(userId || "");
+  if (!key || key === "0") return 0;
+  const now = Date.now();
+  const prev = (USER_UNMATCHED_VERIFY_ATTEMPTS.get(key) || []).filter((ts) => now - ts <= ATTEMPT_WINDOW_MS);
+  prev.push(now);
+  USER_UNMATCHED_VERIFY_ATTEMPTS.set(key, prev);
+  return prev.length;
+}
+
+function clearUnmatchedVerifyAttempts(userId) {
+  USER_UNMATCHED_VERIFY_ATTEMPTS.delete(String(userId || ""));
+}
 
 function recordUserGatewayAttempt(userId) {
   const key = String(userId || "");
@@ -1171,30 +1186,20 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
     bot.sendMessage(userId, lang === "ar" ? userMsgAr : userMsgEn, { parse_mode: "HTML" })
   );
 
-  if (ADMIN_ID && Number(ADMIN_ID) !== userId) {
-    await safeTelegramCall("finalizeGatewayTopup.notifyOwnerAudit", () =>
-      bot.sendMessage(
-        ADMIN_ID,
-        [
-          "✅ <b>تم شحن عميل تلقائياً (دفع فوري)</b>",
-          `👤 العميل: <code>${userId}</code> (${escapeHtml(targetUser.firstName || targetUser.username || "-")})`,
-          `💳 الوسيلة: ${escapeHtml(methodTitle)} (${escapeHtml(source)})`,
-          `📱 ${refLabelAr}: <code>${escapeHtml(pendingTx.gatewayTxId)}</code>`,
-          `💵 المبلغ المستلم: <code>${verifiedAmountLocal} ${escapeHtml(currency)}</code> (<b>$${usdAdded.toFixed(2)}</b>)`,
-        ].join("\n"),
-        { parse_mode: "HTML", disable_notification: true }
-      )
-    );
-  }
+  clearUnmatchedVerifyAttempts(userId);
 
-  await notifyTopupChannel(bot, userId, amountRub, lang, methodTitle);
   try {
     const { publishPaymentEvent } = require("./channelService");
+    const matchedRec = overrides.webhookRecordId && typeof appStore.getReceivedGatewayPaymentById === "function"
+      ? appStore.getReceivedGatewayPaymentById(overrides.webhookRecordId)
+      : null;
+    const uname = targetUser.username ? `@${String(targetUser.username).replace(/^@/, "")}` : "";
+    const displayName = uname || targetUser.firstName || "";
     await publishPaymentEvent(bot, {
       kind: "auto_topup",
       txId: pendingTx.id || `${method}_${userId}_${Date.now()}`,
       userId,
-      userName: targetUser.firstName || targetUser.username || "",
+      userName: displayName,
       method: methodTitle,
       amountUsd: usdAdded,
       amountRub,
@@ -1202,6 +1207,8 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
       localCurrency: currency,
       reference: pendingTx.gatewayTxId || "-",
       source,
+      editChatId: matchedRec?.channelChatId || "",
+      editMessageId: matchedRec?.channelMessageId || 0,
     });
   } catch (_) {}
   const summaryMessage = lang === "ar"
@@ -1697,50 +1704,33 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
       }
     }
 
-    if (!reusedExistingPending && savedPendingTx && ADMIN_ID && Number(ADMIN_ID) !== Number(userId) && bot) {
+  }
+
+  // Only alert PAYMENTS_CHANNEL_ID if this user failed verification MORE than 3 times (4th attempt+) — never spam bot DM!
+  const unmatchedCount = recordUnmatchedVerifyAttempt(userId);
+  if (unmatchedCount === 4 && bot) {
+    try {
+      const { publishRepeatedFailedVerifyAlert } = require("./channelService");
       const claimUser = appStore.findUserById(userId) || {};
-      const isBank = normMethod === "kuraimi_bank";
+      const uname = claimUser.username ? `@${String(claimUser.username).replace(/^@/, "")}` : "";
+      const displayName = uname || claimUser.firstName || "";
       const methodAr = normMethod === "kuraimi_pos"
-        ? "نقطة كريمي"
-        : isBank
+        ? "نقطة مشتريات كريمي"
+        : normMethod === "kuraimi_bank"
           ? "حساب بنك الكريمي (شمالي)"
-          : "محفظة جيب";
-      const refLbl = isBank ? "اسم المودِع / المرجع" : isKuraimi ? "رقم المرجع المدخل" : "رقم المرسل / البديل المدخل";
-      const logCb = isBank ? "admin:kuraimi_bank_incoming" : isKuraimi ? "admin:kuraimi_incoming" : "admin:jeeb_incoming";
-      const logTxt = isBank ? "📋 سجل إشعارات بنك الكريمي" : isKuraimi ? "📋 سجل إشعارات كريمي" : "📋 سجل إشعارات جيب";
-      const importBtn = isBank
-        ? [[{ text: "📥 استيراد/تسجيل رسالة بنك الكريمي", callback_data: "admin:kuraimi_bank_import_sms" }]]
-        : isKuraimi
-          ? [[{ text: "📥 استيراد/تسجيل رسالة كريمي", callback_data: "admin:kuraimi_import_sms" }]]
-          : [[{ text: "📥 استيراد/تسجيل رسالة جيب", callback_data: "admin:jeeb_import_sms" }]];
-      safeTelegramCall("submitGatewayTopupRequest.notifyUnmatched", () =>
-        bot.sendMessage(
-          ADMIN_ID,
-          [
-            `⏳ <b>طلب شحن ${escapeHtml(methodAr)} بانتظار وصول الإشعار</b>`,
-            `👤 <b>العميل:</b> <code>${Number(userId)}</code> (${escapeHtml(claimUser.firstName || claimUser.username || "-")})`,
-            `💵 <b>المبلغ:</b> <code>${escapeHtml(parsedAmount)} YER</code>`,
-            `📱 <b>${refLbl}:</b> <code>${escapeHtml(isBankNameInput ? cleanTx : normTx)}</code>`,
-            "",
-            "💡 سيُشحن تلقائياً فور وصول إشعار MacroDroid — أو يمكنك الاعتماد الفوري يدوياً من الأزرار أدناه:",
-          ].join("\n"),
-          {
-            parse_mode: "HTML",
-            disable_notification: true,
-            reply_markup: {
-              inline_keyboard: [
-                [
-                  { text: "✅ اعتماد وشحن الآن", callback_data: `admin:gw_approve:${savedPendingTx.id}` },
-                  { text: "❌ رفض", callback_data: `admin:gw_reject:${savedPendingTx.id}` },
-                ],
-                ...importBtn,
-                [{ text: logTxt, callback_data: logCb }],
-              ],
-            },
-          }
-        )
-      ).catch(() => {});
-    }
+          : normMethod === "binance"
+            ? "Binance Pay"
+            : "محفظة جيب (Jaib)";
+      await publishRepeatedFailedVerifyAlert(bot, {
+        userId,
+        userName: displayName,
+        methodAr,
+        amountLocal: parsedAmount,
+        currency: defaultCurrency,
+        reference: isBankNameInput ? cleanTx : (normTx || cleanTx),
+        attempts: unmatchedCount,
+      });
+    } catch (_) {}
   }
 
   if (!reusedExistingPending) {

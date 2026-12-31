@@ -4483,38 +4483,32 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             });
           }
 
-          if (result.storedUnclaimed && !result.matched && ADMIN_ID) {
+          if (result.storedUnclaimed && !result.matched) {
             const methodAr = result.method === "kuraimi_pos"
               ? "نقطة مشتريات كريمي"
               : result.method === "kuraimi_bank"
-                ? "حساب بنك الكريمي"
+                ? "حساب بنك الكريمي (شمالي)"
                 : result.method === "binance"
                   ? "باينانس باي"
                   : "محفظة جيب";
             const isKuraimiRes = result.method === "kuraimi_pos" || result.method === "kuraimi_bank";
             const isKuraimiBankRes = result.method === "kuraimi_bank";
             const refValue = isKuraimiRes ? (result.txId || result.senderPhone) : (result.senderPhone || result.txId);
-            const hasIdentifier = Boolean(refValue || (isKuraimiBankRes && result.senderName));
-            safeTelegramCall("http.webhook.unclaimedNotice", () =>
-              bot.sendMessage(
-                ADMIN_ID,
-                [
-                  `📥 <b>وصل إشعار ${esc(methodAr)} (جاهز للتحقق الفوري)</b>`,
-                  `💵 <b>المبلغ المستخرج:</b> <code>${esc(result.amountLocal)} ${esc(result.currency || "YER")}</code>`,
-                  ...(result.senderName ? [`👤 <b>المودِع:</b> <b>${esc(result.senderName)}</b>`] : []),
-                  ...(refValue
-                    ? [`📱 <b>${isKuraimiRes ? "رقم المرجع" : "رقم المرسل / المرجع"}:</b> <code>${esc(refValue)}</code>`]
-                    : isKuraimiBankRes && result.senderName
-                      ? []
-                      : [`📱 <b>${isKuraimiRes ? "رقم المرجع" : "رقم المرسل / المرجع"}:</b> ⚠️ <i>لم يُعثر على رقم المرجع / المرسل في نص الإشعار!</i>`]),
-                  "",
-                  hasIdentifier
-                    ? "✅ فور ضغط العميل «تحقق من الدفع» في التطبيق المصغر سيتم شحن حسابه فوراً."
-                    : "⚠️ تأكد أن تطبيق القارئ يرسل كامل نص الإشعار بما فيه اسم المودِع أو رقم المرجع.",
-                ].join("\n"),
-                { parse_mode: "HTML", disable_notification: true }
-              )
-            ).catch(() => {});
+            try {
+              const { publishIncomingGatewayAlert } = require("./services/channelService");
+              const sent = await publishIncomingGatewayAlert(bot, {
+                methodAr,
+                isKuraimi: isKuraimiRes,
+                isKuraimiBank: isKuraimiBankRes,
+                amountLocal: result.amountLocal,
+                currency: result.currency || "YER",
+                senderName: result.senderName || "",
+                refValue: refValue || "",
+              });
+              if (sent && sent.messageId && result.webhookRecordId && typeof appStore.setReceivedGatewayPaymentChannelMessage === "function") {
+                appStore.setReceivedGatewayPaymentChannelMessage(result.webhookRecordId, sent.chatId, sent.messageId);
+              }
+            } catch (_) {}
           } else if (result.ignored && !result.duplicate) {
             notifyWebhookOwner(
               [
