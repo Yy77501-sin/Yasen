@@ -1028,7 +1028,7 @@ function buildJeebAdminHub(appStore) {
   const baseUrl = resolveWebhookBaseUrl();
   const effectiveToken = getEffectiveTokenSafe(appStore);
   const jeebBaseUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
-  const webhookUrl = effectiveToken ? `${jeebBaseUrl}?token=${effectiveToken}` : jeebBaseUrl;
+  const webhookUrl = effectiveToken ? `${jeebBaseUrl}?token=${encodeURIComponent(effectiveToken)}` : jeebBaseUrl;
   const envTokenSet = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
   const tokenSet = Boolean(effectiveToken);
 
@@ -1179,9 +1179,10 @@ function buildMacroDroidGuideText(appStore = null) {
   const jeebUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
   const kuraimiUrl = baseUrl ? `${baseUrl}/webhook/kuraimi` : "https://your-bot.onrender.com/webhook/kuraimi";
   const token = getEffectiveTokenSafe(appStore);
-  const directSmsUrl = token ? `${smsUrl}?token=${token}` : `${smsUrl}?token=YOUR_TOKEN`;
-  const directJeebUrl = token ? `${jeebUrl}?token=${token}` : `${jeebUrl}?token=YOUR_TOKEN`;
-  const directKuraimiUrl = token ? `${kuraimiUrl}?token=${token}` : `${kuraimiUrl}?token=YOUR_TOKEN`;
+  const encodedTok = token ? encodeURIComponent(token) : "YOUR_TOKEN";
+  const directSmsUrl = `${smsUrl}?token=${encodedTok}`;
+  const directJeebUrl = `${jeebUrl}?token=${encodedTok}`;
+  const directKuraimiUrl = `${kuraimiUrl}?token=${encodedTok}`;
 
   const text = [
     "📘 <b>دليل ربط تطبيق MacroDroid بالبوت (الدفع التلقائي)</b>",
@@ -1220,7 +1221,7 @@ function buildJeebMacroDroidOnlyGuide(appStore = null) {
   const baseUrl = resolveWebhookBaseUrl();
   const jeebUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
   const token = getEffectiveTokenSafe(appStore);
-  const directJeebUrl = token ? `${jeebUrl}?token=${token}` : `${jeebUrl}?token=YOUR_TOKEN`;
+  const directJeebUrl = token ? `${jeebUrl}?token=${encodeURIComponent(token)}` : `${jeebUrl}?token=YOUR_TOKEN`;
 
   const text = [
     "📲 <b>إعدادات وقيم الربط لمحفظة جيب (Jaib) فقط في MacroDroid</b>",
@@ -1259,7 +1260,7 @@ function buildMacroDroidHub(appStore) {
   const smsUrl = baseUrl ? `${baseUrl}/webhook/sms` : "https://your-bot.onrender.com/webhook/sms";
   const token = getEffectiveTokenSafe(appStore);
   const envTokenSet = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
-  const directSmsUrl = token ? `${smsUrl}?token=${token}` : `${smsUrl}?token=YOUR_TOKEN`;
+  const directSmsUrl = token ? `${smsUrl}?token=${encodeURIComponent(token)}` : `${smsUrl}?token=YOUR_TOKEN`;
   const attempts = typeof appStore?.getWebhookAttempts === "function" ? appStore.getWebhookAttempts(5) : [];
   const jeebCount = typeof appStore?.getReceivedGatewayPayments === "function" ? appStore.getReceivedGatewayPayments("jeeb").length : 0;
   const kuraimiCount = typeof appStore?.getReceivedGatewayPayments === "function" ? appStore.getReceivedGatewayPayments("kuraimi_pos").length : 0;

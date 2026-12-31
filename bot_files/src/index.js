@@ -4346,7 +4346,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               .trim()
               .replace(/\/+$/, "");
             const readyUrlFor401 = effectiveConfiguredToken
-              ? `${liveBase}${requestUrl.pathname === "/webhook/kuraimi" ? "/webhook/kuraimi" : "/webhook/jeeb"}?token=${effectiveConfiguredToken}`
+              ? `${liveBase}${requestUrl.pathname === "/webhook/kuraimi" ? "/webhook/kuraimi" : "/webhook/jeeb"}?token=${encodeURIComponent(effectiveConfiguredToken)}`
               : "";
             notifyWebhookOwner(
               hasTokenConfigured
@@ -4390,7 +4390,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           const isMacroDroidTest =
             parsed?.test === true ||
             req.query?.test === "1" ||
-            /^(?:test|ping|اختبار|تجربة|\{notification\}|\{sms_body\}|\{notification\}\s+\{sms_body\})$/i.test(rawTextTrim);
+            (/^(?:test|ping|اختبار|تجربة|(?:\{[a-z0-9_]+\}\s*)+)$/i.test(rawTextTrim) &&
+              !/\d{2,}/.test(String(parsed.title || parsed.not_title || "")));
           if (isMacroDroidTest) {
             if (typeof appStore.recordWebhookAttempt === "function") {
               appStore.recordWebhookAttempt({

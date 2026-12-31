@@ -1141,14 +1141,14 @@
           const res = await submitGateway(state.selectedMethod, n, tx);
           if (!res?.ok || !res?.matched) {
             if (res?.pendingSaved && tg?.initData) {
-              const waitMsg = isAr
-                ? '⏳ تم تسجيل بيانات العملية — جاري الانتظار والمطابقة التلقائية مع إشعار المحفظة (حتى 45 ثانية)...'
-                : '⏳ Claim saved — syncing automatically with incoming wallet alert (up to 45s)...';
-              showPayFeedback(waitMsg, 'pending');
-              toast(isAr ? '⏳ جاري انتظار إشعار التحويل...' : '⏳ Waiting for payment alert...', true);
+              const matchingMsg = isAr
+                ? '⏳ جاري مطابقة طلبك...'
+                : '⏳ Matching your payment...';
+              showPayFeedback(matchingMsg, 'pending');
+              toast(matchingMsg, true);
               let credited = false;
-              for (let attempt = 0; attempt < 15; attempt++) {
-                await new Promise((r) => setTimeout(r, 3000));
+              for (let attempt = 0; attempt < 3; attempt++) {
+                await new Promise((r) => setTimeout(r, 1000));
                 try {
                   const pr = await fetch('/webapp/gateway-status', {
                     method: 'POST',
@@ -1164,19 +1164,21 @@
                     toast(okMsg, true);
                     if (tg?.showAlert) tg.showAlert(okMsg);
                     sp.disabled = false; sp.textContent = t.payConfirm;
-                    if (tg?.close) setTimeout(() => tg.close(), 1400);
+                    if (tg?.close) setTimeout(() => tg.close(), 1200);
                     break;
                   }
                 } catch (_) {}
               }
               if (!credited) {
-                const stillMsg = res?.message || waitMsg;
+                const stillMsg = isAr
+                  ? '⏳ جاري مطابقة طلبك — تم حفظ الطلب وسيُشحن حسابك تلقائياً فور وصول إشعار التحويل.'
+                  : '⏳ Matching your payment — your claim is saved and will credit automatically once the wallet alert arrives.';
                 showPayFeedback(stillMsg, 'pending');
                 sp.disabled = false; sp.textContent = t.payConfirm;
               }
               return;
             }
-            const errMsg = res?.message || (isAr ? 'لا توجد عملية مطابقة للشحن الخاص بك.' : 'No matching payment found.');
+            const errMsg = res?.message || (isAr ? 'جاري مطابقة طلبك...' : 'Matching your payment...');
             showPayFeedback(errMsg, res?.pendingSaved ? 'pending' : 'err');
             toast(errMsg, false);
             if (tg?.showAlert) tg.showAlert(errMsg);

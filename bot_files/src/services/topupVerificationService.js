@@ -215,7 +215,7 @@ function isNonIncomingPaymentMessage(rawText) {
   }
 
   const hasIncoming =
-    /\bاضيف\b|\bأضيف\b|حول\s*لك|حوّل\s*لك|تم\s*(?:استلام|إيداع|ايداع|تحصيل|اضافة|إضافة|قيد|توريد|تغذية|شحن)|تم\s*(?:تحويل|ارسال|إرسال).*?(?:إليك|اليك|لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|إلى\s*محفظتك|الى\s*محفظتك|لمحفظتك|في\s*محفظتك)|تحويل\s*(?:مشترك|وارد|لحسابك|إلى\s*حسابك|الى\s*حسابك|إلى\s*محفظتك|الى\s*محفظتك)|حوالة\s*(?:واردة|مشترك|مستلمة)|إشعار\s*(?:ايداع|إيداع|تغذية|استلام)|اشعار\s*(?:ايداع|تغذية|استلام)|(?:ايداع|إيداع)\s*نقدي|قيد\s*مبلغ|وصل(?:ت|ك|تك)?\s*(?:حوالة|دفعة|مبلغ)|استلام\s*(?:حوالة|مبلغ|دفعة)|استلمت\s*(?:مبلغ|حوالة|دفعة)?|أضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|لمحفظتك)|اضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|لمحفظتك)|رصيد\s*مضاف|received|credited|deposit|incoming/.test(text);
+    /\bاضيف\b|\bأضيف\b|حول\s*لك|حوّل\s*لك|قام\s+\S.*?\s*بتحويل|حوالة\s*مالية|إشعار\s*تحويل|اشعار\s*تحويل|تم\s*الدفع\s*(?:لك|إليك|اليك|لحسابك|إلى\s*حسابك|الى\s*حسابك|لمحفظتك|إلى\s*محفظتك)|تم\s*(?:استلام|إيداع|ايداع|تحصيل|اضافة|إضافة|قيد|توريد|تغذية|شحن)|تم\s*(?:تحويل|ارسال|إرسال).*?(?:إليك|اليك|لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|إلى\s*محفظتك|الى\s*محفظتك|لمحفظتك|في\s*محفظتك)|تحويل\s*(?:مشترك|وارد|لحسابك|إلى\s*حسابك|الى\s*حسابك|إلى\s*محفظتك|الى\s*محفظتك)|حوالة\s*(?:واردة|مشترك|مستلمة)|إشعار\s*(?:ايداع|إيداع|تغذية|استلام)|اشعار\s*(?:ايداع|تغذية|استلام)|(?:ايداع|إيداع)\s*نقدي|قيد\s*مبلغ|وصل(?:ت|ك|تك)?\s*(?:حوالة|دفعة|مبلغ)|استلام\s*(?:حوالة|مبلغ|دفعة)|استلمت\s*(?:مبلغ|حوالة|دفعة)?|أضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|لمحفظتك)|اضيف\s*(?:لحسابك|إلى\s*حسابك|الى\s*حسابك|لحسابكم|لمحفظتك)|رصيد\s*مضاف|received|credited|deposit|incoming/.test(text);
   const hasOutgoing =
     /تم\s*(?:خصم|ارسال|إرسال|الدفع\s*ل|سحب|شراء)|حوالة\s*صادرة|سحب\s*نقدي|دفع\s*فاتورة|تسديد\s*فاتورة|مبلغ\s*مخصوم|deducted|debited|sent\s*to|paid\s*to|withdrawn/.test(text);
 
@@ -455,6 +455,14 @@ function detectMethodFromSms(payload) {
     hay.includes("يلا جيب")
   ) {
     return "jeeb";
+  }
+  const jeebAccHint = String(payload?.jeebAccountId || "").trim().toLowerCase();
+  if (jeebAccHint && jeebAccHint.length >= 4 && hay.includes(jeebAccHint)) {
+    return "jeeb";
+  }
+  const kuraimiAccHint = String(payload?.kuraimiAccountId || "").trim().toLowerCase();
+  if (kuraimiAccHint && kuraimiAccHint.length >= 4 && hay.includes(kuraimiAccHint)) {
+    return "kuraimi_pos";
   }
   if (
     (hay.includes("binance") || hay.includes("باينانس") || hay.includes("com.binance")) &&
@@ -1056,7 +1064,9 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
 
 async function processSmsWebhook(bot, appStore, payload) {
   const ignoredAccounts = getIgnoredReceiverAccounts(appStore, payload?.ignoredAccounts);
-  const parsed = parseGatewaySmsPayload({ ...payload, ignoredAccounts });
+  const jeebAccountId = appStore && typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings()?.accountId : "";
+  const kuraimiAccountId = appStore && typeof appStore.getKuraimiSettings === "function" ? appStore.getKuraimiSettings()?.accountId : "";
+  const parsed = parseGatewaySmsPayload({ ...payload, ignoredAccounts, jeebAccountId, kuraimiAccountId });
   if (parsed.ignored || !parsed.method) {
     return {
       ok: true,
@@ -1501,8 +1511,8 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
     reusedPending: reusedExistingPending,
     error: "no_matching_payment",
     message: pendingSaved
-      ? "لا توجد عملية مطابقة للشحن الخاص بك حتى الآن.\n⏳ تم تسجيل بيانات العملية مؤقتاً — فور وصول إشعار التحويل من المحفظة سيُشحن حسابك تلقائياً، أو انتظر دقيقة وأعد المحاولة."
-      : "لا توجد عملية مطابقة للشحن الخاص بك.",
+      ? "⏳ جاري مطابقة طلبك — تم تسجيل بيانات العملية وسيُشحن حسابك تلقائياً فور وصول إشعار التحويل."
+      : "جاري مطابقة طلبك...",
   };
 }
 
@@ -1899,12 +1909,12 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
           }
           if (data?.pendingSaved) {
             const waitMsg = lang === "ar"
-              ? "⏳ تم تسجيل طلبك — جاري الانتظار والمطابقة الفورية فور وصول إشعار التحويل (حتى 45 ثانية)..."
-              : "⏳ Claim saved — syncing automatically with incoming wallet notification (up to 45s)...";
+              ? "⏳ جاري مطابقة طلبك..."
+              : "⏳ Matching your payment...";
             showStatus(waitMsg, true);
             let credited = false;
-            for (let attempt = 0; attempt < 15; attempt++) {
-              await new Promise((r) => setTimeout(r, 3000));
+            for (let attempt = 0; attempt < 3; attempt++) {
+              await new Promise((r) => setTimeout(r, 1000));
               try {
                 const pollResp = await fetch("/webapp/gateway-status", {
                   method: "POST",
@@ -1923,8 +1933,10 @@ function renderGatewayWebAppPage(req, res, appStore = null) {
               } catch (_) {}
             }
             if (!credited) {
-              const stillPendingMsg = data?.message || waitMsg;
-              showStatus(stillPendingMsg, false);
+              const stillPendingMsg = lang === "ar"
+                ? "⏳ جاري مطابقة طلبك — تم حفظ الطلب وسيُشحن حسابك تلقائياً فور وصول إشعار التحويل."
+                : "⏳ Matching your payment — your claim is saved and will credit automatically once the wallet alert arrives.";
+              showStatus(stillPendingMsg, true);
             }
             return;
           }
