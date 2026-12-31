@@ -2594,8 +2594,12 @@ async function handleTextMessage(bot, msg, appStore) {
     }
 
     const kuraimiState = getUserState(msg.from.id);
-    if (kuraimiState && kuraimiState.name === "AWAITING_KURAIMI_POS_PAYMENT") {
+    if (
+      kuraimiState &&
+      (kuraimiState.name === "AWAITING_KURAIMI_POS_PAYMENT" || kuraimiState.name === "AWAITING_KURAIMI_BANK_PAYMENT")
+    ) {
       const lang = getUserLang(user);
+      const targetMethod = kuraimiState.name === "AWAITING_KURAIMI_BANK_PAYMENT" ? "kuraimi_bank" : "kuraimi_pos";
       const rawInput = String(msg.text || "")
         .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
         .trim();
@@ -2612,29 +2616,29 @@ async function handleTextMessage(bot, msg, appStore) {
       const isPhoneOrRef = (tok) => {
         if (tok.includes(".")) return false;
         if (/^(?:00?967|967|0)?7[01378]\d{7}$/.test(tok)) return true;
-        return tok.length >= 8;
+        return tok.length >= 6;
       };
       const amountToken =
         numericTokens.find((tok) => !isPhoneOrRef(tok) && Number(tok) > 0 && Number(tok) <= 1000000) ||
         numericTokens.find((tok) => Number(tok) > 0 && Number(tok) <= 1000000) ||
         null;
       const amountLocal = amountToken ? Number(amountToken) : 0;
-      const refText = (amountToken ? rawInput.replace(amountToken, "") : rawInput).replace(/\s+/g, " ").trim() || rawInput;
-      if (!Number.isFinite(amountLocal) || amountLocal <= 0 || rawInput.length < 2) {
+      const refText = (amountToken ? rawInput.replace(amountToken, "") : rawInput).replace(/\s+/g, " ").trim();
+      if (!Number.isFinite(amountLocal) || amountLocal <= 0 || !refText || refText.length < 4) {
         await safeTelegramCall("kuraimi.invalid", () =>
           bot.sendMessage(
             msg.chat.id,
             lang === "ar"
-              ? "❌ أرسل <b>المبلغ باليمني + هنا رقم حسابك أو الرقم البديل</b>."
-              : "❌ Send <b>Amount (YER) + your account or alternative number here</b>.",
+              ? "❌ أرسل <b>المبلغ باليمني + رقم المرجع</b> في رسالة واحدة.\n• مثال: <code>1000 69934250</code>"
+              : "❌ Send <b>Amount (YER) + Reference Number</b> in one message.\n• Example: <code>1000 69934250</code>",
             { parse_mode: "HTML" }
           )
         );
         return;
       }
 
-      const cfg = getGatewayMethodConfig("kuraimi_pos", appStore);
-      const minYer = Number(cfg?.min_local || 200);
+      const cfg = getGatewayMethodConfig(targetMethod, appStore);
+      const minYer = Number(cfg?.min_local || 50);
       if (amountLocal < minYer) {
         await safeTelegramCall("kuraimi.minYer", () =>
           bot.sendMessage(
@@ -2648,17 +2652,34 @@ async function handleTextMessage(bot, msg, appStore) {
 
       const res = await submitGatewayTopupRequest(bot, appStore, {
         userId: msg.from.id,
-        method: "kuraimi_pos",
+        method: targetMethod,
         txId: refText,
         amountLocal,
-        source: "chat_kuraimi_pos",
+        source: `chat_${targetMethod}`,
       });
 
       if (!res.ok || !res.matched) {
-        const errText = res.error === "rate_limited"
-          ? (lang === "ar" ? "⏳ تم تجاوز الحد المسموح لمحاولات التحقق. يرجى المحاولة بعد 20 دقيقة." : "⏳ Rate limited.")
-          : (lang === "ar" ? `❌ ${escapeHtml(res.message || "لا توجد عملية مطابقة للشحن الخاص بك.")}` : "❌ No matching payment found.");
-        if (res.error === "rate_limited") clearUserState(msg.from.id);
+        let errText = lang === "ar"
+          ? `❌ ${escapeHtml(res.message || "لم تتم المطابقة")}`
+          : "❌ No matching payment found.";
+        if (res.error === "rate_limited") {
+          clearUserState(msg.from.id);
+          errText = lang === "ar"
+            ? "⏳ تم تجاوز الحد المسموح لمحاولات التحقق. يرجى المحاولة بعد 20 دقيقة."
+            : "⏳ Too many failed attempts. Please try again in 20 minutes.";
+        } else if (res.error === "already_paid") {
+          errText = lang === "ar"
+            ? "⚠️ رقم المرجع هذا تم استخدامه وشحنه مسبقاً."
+            : "⚠️ This reference number has already been claimed.";
+        } else if (res.error === "amount_mismatch") {
+          errText = lang === "ar"
+            ? `⚠️ رقم المرجع مسجل بمبلغ مختلف (${escapeHtml(res.receivedAmount)} ${escapeHtml(res.currency || "YER")}). تأكد من المبلغ.`
+            : `⚠️ Reference amount mismatch (${escapeHtml(res.receivedAmount)} ${escapeHtml(res.currency || "YER")}).`;
+        } else if (res.error === "invalid_input") {
+          errText = lang === "ar"
+            ? "❌ تأكد من كتابة المبلغ ورقم المرجع بشكل صحيح (مثال: <code>1000 69934250</code>)."
+            : "❌ Invalid amount or reference number (e.g. <code>1000 69934250</code>).";
+        }
         await safeTelegramCall("kuraimi.noMatch", () => bot.sendMessage(msg.chat.id, errText, { parse_mode: "HTML" }));
         return;
       }

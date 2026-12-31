@@ -646,7 +646,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
           const method = normalizeMethod(payload?.method);
-          const isJeeb = method === "jeeb" || method === "kuraimi_pos";
+          const isJeeb = method === "jeeb" || method === "kuraimi_pos" || method === "kuraimi_bank";
+          const isKuraimi = method === "kuraimi_pos" || method === "kuraimi_bank";
           const txId = String(payload?.sender_phone || payload?.phone || payload?.tx_id || payload?.txId || "").trim();
           const rawAmt = String(payload?.amount_local || payload?.amount || 0)
             .replace(/\u066b/g, ".")
@@ -662,9 +663,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               ok: false,
               matched: false,
               error: "invalid_input",
-              message: isJeeb
-                ? "أدخل المبلغ ورقم حسابك أو الرقم البديل بشكل صحيح."
-                : "أدخل المبلغ ورقم العملية بشكل صحيح.",
+              message: isKuraimi
+                ? "أدخل المبلغ ورقم المرجع الموجود في رسالة التحويل بشكل صحيح."
+                : isJeeb
+                  ? "أدخل المبلغ ورقم حسابك أو الرقم البديل بشكل صحيح."
+                  : "أدخل المبلغ ورقم العملية بشكل صحيح.",
             }));
             return;
           }
@@ -4299,7 +4302,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         (req.method === "POST" || req.method === "GET" || req.method === "PUT") &&
         (requestUrl.pathname === "/webhook/sms" ||
           requestUrl.pathname === "/webhook/jeeb" ||
-          requestUrl.pathname === "/webhook/kuraimi")
+          requestUrl.pathname === "/webhook/kuraimi" ||
+          requestUrl.pathname === "/webhook/kuraimi-bank")
       ) {
         const esc = (v) => String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
         const handleSmsPayload = async (parsed, rawBodyForLog = "") => {
@@ -4311,6 +4315,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             parsed.defaultMethod = "jeeb";
           } else if (requestUrl.pathname === "/webhook/kuraimi" && !parsed.defaultMethod) {
             parsed.defaultMethod = "kuraimi_pos";
+          } else if (requestUrl.pathname === "/webhook/kuraimi-bank" && !parsed.defaultMethod) {
+            parsed.defaultMethod = "kuraimi_bank";
           }
           const rawPreview = String(
             parsed.text ||
@@ -4377,8 +4383,14 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             )
               .trim()
               .replace(/\/+$/, "");
+            const targetHookPath =
+              requestUrl.pathname === "/webhook/kuraimi-bank"
+                ? "/webhook/kuraimi-bank"
+                : requestUrl.pathname === "/webhook/kuraimi"
+                  ? "/webhook/kuraimi"
+                  : "/webhook/jeeb";
             const readyUrlFor401 = effectiveConfiguredToken
-              ? `${liveBase}${requestUrl.pathname === "/webhook/kuraimi" ? "/webhook/kuraimi" : "/webhook/jeeb"}?token=${encodeURIComponent(effectiveConfiguredToken)}`
+              ? `${liveBase}${targetHookPath}?token=${encodeURIComponent(effectiveConfiguredToken)}`
               : "";
             notifyWebhookOwner(
               hasTokenConfigured
@@ -4464,18 +4476,27 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           }
 
           if (result.storedUnclaimed && !result.matched && ADMIN_ID) {
-            const methodAr = result.method === "kuraimi_pos" ? "نقطة مشتريات كريمي" : result.method === "binance" ? "باينانس باي" : "محفظة جيب";
+            const methodAr = result.method === "kuraimi_pos"
+              ? "نقطة مشتريات كريمي"
+              : result.method === "kuraimi_bank"
+                ? "حساب بنك الكريمي"
+                : result.method === "binance"
+                  ? "باينانس باي"
+                  : "محفظة جيب";
+            const isKuraimiRes = result.method === "kuraimi_pos" || result.method === "kuraimi_bank";
+            const refValue = isKuraimiRes ? (result.txId || result.senderPhone) : (result.senderPhone || result.txId);
             safeTelegramCall("http.webhook.unclaimedNotice", () =>
               bot.sendMessage(
                 ADMIN_ID,
                 [
                   `📥 <b>وصل إشعار ${esc(methodAr)} (جاهز للتحقق الفوري)</b>`,
                   `💵 <b>المبلغ المستخرج:</b> <code>${esc(result.amountLocal)} ${esc(result.currency || "YER")}</code>`,
-                  `📱 <b>رقم المرسل / المرجع:</b> ${result.senderPhone || result.txId ? `<code>${esc(result.senderPhone || result.txId)}</code>` : "⚠️ <i>لم يُعثر على رقم المرسل في نص الإشعار!</i>"}`,
+                  ...(result.senderName ? [`👤 <b>المرسل:</b> ${esc(result.senderName)}`] : []),
+                  `📱 <b>${isKuraimiRes ? "رقم المرجع" : "رقم المرسل / المرجع"}:</b> ${refValue ? `<code>${esc(refValue)}</code>` : "⚠️ <i>لم يُعثر على رقم المرجع / المرسل في نص الإشعار!</i>"}`,
                   "",
-                  result.senderPhone || result.txId
+                  refValue
                     ? "✅ فور ضغط العميل «تحقق من الدفع» في التطبيق المصغر سيتم شحن حسابه فوراً."
-                    : "⚠️ تأكد أن تطبيق القارئ يرسل كامل نص الإشعار بما فيه رقم المرسل أو الرقم البديل.",
+                    : "⚠️ تأكد أن تطبيق القارئ يرسل كامل نص الإشعار بما فيه رقم المرجع أو المرسل.",
                 ].join("\n"),
                 { parse_mode: "HTML", disable_notification: true }
               )

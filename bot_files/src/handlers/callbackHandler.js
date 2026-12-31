@@ -52,6 +52,7 @@ const {
   sendCryptomusUsdPrompt,
   sendJeebTopupMenu,
   sendKuraimiPosMenu,
+  sendKuraimiBankMenu,
   sendGatewayWebAppLauncher,
   sendPlaceholderTopupMethod,
   createStarsInvoice,
@@ -158,6 +159,7 @@ const {
   buildJeebAdminHub,
   buildJeebIncomingLogMenu,
   buildKuraimiIncomingLogMenu,
+  buildKuraimiMacroDroidGuide,
   buildMacroDroidGuideText,
   buildJeebMacroDroidOnlyGuide,
   buildMacroDroidHub,
@@ -298,6 +300,21 @@ async function handleAdminCallbacks(bot, query, appStore) {
             chat_id: chatId,
             message_id: messageId,
             parse_mode: "HTML",
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:kuraimi_guide": {
+        clearUserState(query.from.id);
+        const menu = buildKuraimiMacroDroidGuide(appStore);
+        await safeTelegramCall("admin.kuraimiGuide", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
             reply_markup: menu.keyboard,
           })
         );
@@ -4368,43 +4385,59 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           return true;
         }
 
-        if (query.data === "topup:kuraimi_pos:submit") {
+        if (query.data === "topup:auto:kuraimi_bank") {
+          clearUserState(user.userId);
+          await sendKuraimiBankMenu(bot, chatId, {
+            messageId,
+            lang: getUserLang(user),
+            userId: user.userId,
+            appStore,
+          });
+          return true;
+        }
+
+        if (query.data === "topup:kuraimi_pos:submit" || query.data === "topup:kuraimi_bank:submit") {
           const lang = getUserLang(user);
-          const posNumber = String(process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim();
-          if (!posNumber) {
+          const isBank = query.data === "topup:kuraimi_bank:submit";
+          const targetMethod = isBank ? "kuraimi_bank" : "kuraimi_pos";
+          const cfg = getGatewayMethodConfig(targetMethod, appStore);
+          const posNumber = String(cfg?.account_id || "").trim();
+          if (!posNumber || cfg?.enabled === false) {
             await safeTelegramCall("topup.kuraimi.unconfigured", () =>
               bot.answerCallbackQuery(query.id, {
-                text: lang === "ar" ? "نقطة مشتريات كريمي غير مضبوطة حالياً." : "Kuraimi POS is not configured yet.",
+                text: lang === "ar"
+                  ? (isBank ? "حساب بنك الكريمي غير متاح حالياً." : "نقطة مشتريات كريمي غير متاحة حالياً.")
+                  : (isBank ? "Kuraimi Bank is not available right now." : "Kuraimi POS is not available right now."),
                 show_alert: true,
               })
             );
             return true;
           }
-          setUserState(user.userId, "AWAITING_KURAIMI_POS_PAYMENT");
+          setUserState(user.userId, isBank ? "AWAITING_KURAIMI_BANK_PAYMENT" : "AWAITING_KURAIMI_POS_PAYMENT");
           await safeTelegramCall("topup.kuraimi.prompt", () =>
             bot.sendMessage(
               chatId,
               lang === "ar"
                 ? [
-                    "🏪 <b>تأكيد السداد عبر نقطة مشتريات كريمي</b>",
+                    isBank ? "🏦 <b>تأكيد السداد عبر حساب بنك الكريمي</b>" : "🏪 <b>تأكيد السداد عبر نقطة مشتريات كريمي</b>",
                     "━━━━━━━━━━━━━━━━━━━",
-                    "أرسل الآن <b>المبلغ بالريال اليمني + رقم المرجع أو اسمك/جوالك</b> في رسالة واحدة:",
-                    "• مثال: <code>1070</code> + هنا رقم حسابك أو الرقم البديل",
+                    "أرسل الآن <b>المبلغ بالريال اليمني + رقم المرجع</b> (الموجود في رسالة/إيصال التحويل) في رسالة واحدة:",
+                    "• مثال: <code>1000 69934250</code>",
                     "",
                     "💡 أرسل <code>Cancel</code> للإلغاء.",
                   ].join("\n")
                 : [
-                    "🏪 <b>Confirm Kuraimi POS Payment</b>",
+                    isBank ? "🏦 <b>Confirm Kuraimi Bank Payment</b>" : "🏪 <b>Confirm Kuraimi POS Payment</b>",
                     "━━━━━━━━━━━━━━━━━━━",
-                    "Send the <b>Amount (YER) + Reference / Phone</b> in one message:",
-                    "• Example: <code>1070</code> + your account or alternative number here",
+                    "Send the <b>Amount (YER) + Reference Number</b> (from your transfer SMS/receipt) in one message:",
+                    "• Example: <code>1000 69934250</code>",
                     "",
                     "💡 Send <code>Cancel</code> to cancel.",
                   ].join("\n"),
               {
                 parse_mode: "HTML",
                 reply_markup: {
-                  inline_keyboard: [[{ text: lang === "ar" ? "↩️ رجوع لنقطة كريمي" : "↩️ Back", callback_data: "topup:auto:kuraimi_pos" }]],
+                  inline_keyboard: [[{ text: lang === "ar" ? "↩️ رجوع" : "↩️ Back", callback_data: `topup:auto:${targetMethod}` }]],
                 },
               }
             )

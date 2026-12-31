@@ -1296,6 +1296,7 @@ class AppStore {
     const targetCurr = options.currency ? String(options.currency).trim().toUpperCase() : "";
     const maxAgeMs = Math.max(60 * 1000, Number(options.maxAgeMs || 30 * 60 * 1000));
     const requireMissingSender = Boolean(options.requireMissingSender);
+    const requireMissingTxId = Boolean(options.requireMissingTxId);
     const nowMs = Date.now();
     const list = this.getReceivedGatewayPayments(m);
     const matches = [];
@@ -1305,6 +1306,7 @@ class AppStore {
       if (!rec || rec.claimed) continue;
       if (targetCurr && String(rec.currency || "").toUpperCase() !== targetCurr) continue;
       if (requireMissingSender && (String(rec.senderPhoneNormalized || "").trim() || String(rec.senderMask || "").trim())) continue;
+      if (requireMissingTxId && rec.hasTxId && String(rec.normalizedTxId || "").trim()) continue;
 
       const recAmt = Number(rec.amountLocal || 0);
       if (!Number.isFinite(recAmt) || Math.abs(recAmt - targetAmt) > 0.01) continue;
@@ -1375,6 +1377,7 @@ class AppStore {
       senderPhone,
       senderPhoneNormalized,
       senderMask,
+      senderName: String(entry.senderName || "").trim().slice(0, 80),
       amountLocal,
       currency,
       sender: String(entry.sender || "").slice(0, 120),

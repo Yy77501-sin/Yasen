@@ -1329,9 +1329,10 @@ function buildKuraimiIncomingLogMenu(appStore) {
   } else {
     lines.push("<b>1️⃣ آخر الإشعارات المستلمة:</b>");
     list.forEach((rec, idx) => {
-      const refLabel = rec.senderPhoneNormalized || rec.txId || "-";
+      const refLabel = rec.txId || rec.senderPhoneNormalized || "-";
+      const senderTxt = rec.senderName ? ` | من: ${escapeHtml(rec.senderName)}` : "";
       const st = rec.claimed ? `✅ شُحنت للعميل <code>${rec.claimedByUserId || ""}</code>` : "🟡 جاهزة للمطابقة";
-      lines.push(`${idx + 1}. <b>${escapeHtml(rec.amountLocal)} ${escapeHtml(rec.currency)}</b> (<code>${escapeHtml(refLabel)}</code>)\n    ${st}`);
+      lines.push(`${idx + 1}. <b>${escapeHtml(rec.amountLocal)} ${escapeHtml(rec.currency)}</b> (مرجع: <code>${escapeHtml(refLabel)}</code>${senderTxt})\n    ${st}`);
     });
   }
 
@@ -1340,7 +1341,7 @@ function buildKuraimiIncomingLogMenu(appStore) {
     lines.push("<i>لا توجد طلبات معلقة حالياً.</i>");
   } else {
     waitingClaims.forEach((c, idx) => {
-      lines.push(`${idx + 1}. عميل <code>${c.userId}</code> | <b>${escapeHtml(c.gatewayAmountLocal)} YER</b> | مرجع: <code>${escapeHtml(c.gatewaySenderPhone || c.gatewayTxId || "-")}</code>`);
+      lines.push(`${idx + 1}. عميل <code>${c.userId}</code> | <b>${escapeHtml(c.gatewayAmountLocal)} YER</b> | مرجع: <code>${escapeHtml(c.gatewayTxId || c.gatewaySenderPhone || "-")}</code>`);
     });
   }
 
@@ -1349,6 +1350,47 @@ function buildKuraimiIncomingLogMenu(appStore) {
     keyboard: {
       inline_keyboard: [
         [{ text: "🔄 تحديث السجل", callback_data: "admin:kuraimi_incoming" }],
+        [{ text: "🔙 العودة لإدارة الكريمي", callback_data: "admin:kuraimi_manage" }],
+      ],
+    },
+  };
+}
+
+function buildKuraimiMacroDroidGuide(appStore = null) {
+  const baseUrl = resolveWebhookBaseUrl();
+  const kuraimiUrl = baseUrl ? `${baseUrl}/webhook/kuraimi` : "https://your-bot.onrender.com/webhook/kuraimi";
+  const token = getEffectiveTokenSafe(appStore);
+  const directKuraimiUrl = token ? `${kuraimiUrl}?token=${encodeURIComponent(token)}` : `${kuraimiUrl}?token=YOUR_TOKEN`;
+
+  const text = [
+    "📲 <b>إعدادات ماكرو جديد لنقطة مشتريات الكريمي (MacroDroid)</b>",
+    LINE,
+    "1️⃣ <b>المشغّل (Trigger):</b>",
+    "• اختر <code>SMS Received</code> ← <b>Any Number / الكل</b>",
+    "• في خانة <b>Text Content</b> اختر <b>Contains</b> واكتب: <code>تم إيداع مبلغ</code>",
+    "  <i>(أو أضف أيضاً Notification Received لتطبيق الكريمي إذا كانت تصلك إشعارات التطبيق)</i>",
+    "",
+    "2️⃣ <b>الإجراء (Action → HTTP Request):</b>",
+    "• <b>Method:</b> <code>POST</code>",
+    "• <b>URL (انسخه كما هو بالكامل):</b>",
+    `<code>${escapeHtml(directKuraimiUrl)}</code>`,
+    "• <b>Content Type:</b> <code>application/json</code>",
+    "• <b>Headers:</b> اتركه فارغاً (الرمز موجود داخل الرابط أعلاه)",
+    "",
+    "3️⃣ <b>محتوى الطلب (Request Body - JSON):</b>",
+    "<code>{\n  \"method\": \"kuraimi_pos\",\n  \"sender\": \"{sms_number}\",\n  \"text\": \"{sms_body} {notification}\"\n}</code>",
+    "",
+    "💡 <i>النظام يدعم تلقائياً نص رسائل الكريمي مثل:</i>",
+    "<code>تم إيداع مبلغ 1000.0 YERمن: ياسين محمدالمرجع: 69934250</code>",
+    "<i>ويحمي كل رقم مرجع من إعادة الاستخدام أو الشحن المزدوج.</i>",
+  ].join("\n");
+
+  return {
+    text,
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "🔑 عرض الرمز الحالي", callback_data: "admin:jeeb_show_token" }],
+        [{ text: "📋 سجل إشعارات الكريمي", callback_data: "admin:kuraimi_incoming" }],
         [{ text: "🔙 العودة لإدارة الكريمي", callback_data: "admin:kuraimi_manage" }],
       ],
     },
@@ -1539,9 +1581,11 @@ function buildPaymentMethodsHub(appStore) {
 function buildKuraimiManageMenu(appStore) {
   const cfg = typeof appStore?.getKuraimiSettings === "function"
     ? appStore.getKuraimiSettings()
-    : { accountId: "", accountName: "", yerPerUsd: 535, minYer: 200 };
+    : { accountId: "", accountName: "", yerPerUsd: 550, minYer: 50 };
   const baseUrl = resolveWebhookBaseUrl();
-  const webhookUrl = baseUrl ? `${baseUrl}/webhook/kuraimi` : "https://your-bot.onrender.com/webhook/kuraimi";
+  const token = getEffectiveTokenSafe(appStore);
+  const webhookBase = baseUrl ? `${baseUrl}/webhook/kuraimi` : "https://your-bot.onrender.com/webhook/kuraimi";
+  const webhookUrl = token ? `${webhookBase}?token=${encodeURIComponent(token)}` : `${webhookBase}?token=YOUR_TOKEN`;
   const incomingCount = typeof appStore?.getReceivedGatewayPayments === "function"
     ? appStore.getReceivedGatewayPayments("kuraimi_pos").length
     : 0;
@@ -1553,13 +1597,16 @@ function buildKuraimiManageMenu(appStore) {
     `• <b>سعر الصرف:</b> <code>$1.00 = ${cfg.yerPerUsd} ر.ي</code>`,
     `• <b>الحد الأدنى:</b> <code>${cfg.minYer} ر.ي</code>`,
     `• <b>إشعارات الكريمي المستلمة:</b> <code>${incomingCount}</code>`,
-    `• <b>رابط MacroDroid الخاص بالكريمي:</b>\n<code>${escapeHtml(webhookUrl)}</code>`,
+    `• <b>رابط MacroDroid الجاهز الخاص بالكريمي:</b>\n<code>${escapeHtml(webhookUrl)}</code>`,
     LINE,
   ];
   return {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
+        [
+          { text: "📲 إعداد ماكرو الكريمي (جاهز للنسخ)", callback_data: "admin:kuraimi_guide", style: "primary" },
+        ],
         [
           { text: "✏️ تعديل رقم نقطة الكريمي", callback_data: "admin:kuraimi_set_account" },
           { text: "👤 اسم المستلم", callback_data: "admin:kuraimi_set_name" },
@@ -1704,6 +1751,7 @@ module.exports = {
   buildJeebAdminHub,
   buildJeebIncomingLogMenu,
   buildKuraimiIncomingLogMenu,
+  buildKuraimiMacroDroidGuide,
   buildMacroDroidGuideText,
   buildJeebMacroDroidOnlyGuide,
   buildMacroDroidHub,

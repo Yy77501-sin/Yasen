@@ -640,6 +640,7 @@
       const methodMeta = {
         jeeb: { icon: "📲", badgeAr: "تلقائي", badgeEn: "Auto", badgeCls: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30" },
         kuraimi_pos: { icon: "🏪", badgeAr: "تلقائي", badgeEn: "Auto", badgeCls: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30" },
+        kuraimi_bank: { icon: "🏦", badgeAr: "تلقائي", badgeEn: "Auto", badgeCls: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30" },
         binance: { icon: "💸", badgeAr: "فوري ID", badgeEn: "Auto ID", badgeCls: "bg-amber-500/15 text-amber-300 border-amber-400/30" },
         stars: { icon: "⭐", badgeAr: "فوري", badgeEn: "Instant", badgeCls: "bg-sky-500/15 text-sky-300 border-sky-400/30" },
         crypto: { icon: "🪙", badgeAr: "آمن", badgeEn: "Secure", badgeCls: "bg-indigo-500/15 text-indigo-300 border-indigo-400/30" },
@@ -666,8 +667,10 @@
         const sub = x.key === 'binance'
           ? (isAr ? 'تحويل عبر Binance Pay ID' : 'Transfer via Binance Pay ID')
           : x.key === 'kuraimi_pos'
-            ? (isAr ? 'نقطة مشتريات / حساب بنك الكريمي' : 'Kuraimi Bank POS / Account')
-            : (isAr ? 'تحويل مباشر بالريال اليمني' : 'Direct YER wallet transfer');
+            ? (isAr ? 'نقطة مشتريات الكريمي (حاسب)' : 'Kuraimi POS')
+            : x.key === 'kuraimi_bank'
+              ? (isAr ? 'تحويل إلى حساب بنك الكريمي' : 'Kuraimi Bank Account')
+              : (isAr ? 'تحويل مباشر بالريال اليمني' : 'Direct YER wallet transfer');
         return renderMethodRow(x.key, isAr ? x.title_ar : x.title_en, sub, Boolean(x.account_id));
       }).join('');
 
@@ -736,18 +739,23 @@
         </div>`;
       } else {
         const m = BOOT.methods.find(x => x.key === state.selectedMethod) || BOOT.methods[0];
-        const isLocalYer = m?.key === 'jeeb' || m?.key === 'kuraimi_pos';
+        const isKuraimi = m?.key === 'kuraimi_pos' || m?.key === 'kuraimi_bank';
+        const isLocalYer = m?.key === 'jeeb' || isKuraimi;
         const hasAccount = Boolean(m?.account_id);
         const rate = m?.key === 'binance'
           ? (isAr ? 'كل $1.00 = $1.00 (تحقق فوري عبر البريد)' : '$1.00 = $1.00 (Instant email verify)')
-          : (isAr ? `كل $1.00 = ${m?.yer_per_usd || 535} ريال يمني` : `$1.00 = ${m?.yer_per_usd || 535} YER`);
+          : (isAr ? `كل $1.00 = ${m?.yer_per_usd || 550} ريال يمني` : `$1.00 = ${m?.yer_per_usd || 550} YER`);
         const accNameRow = m?.account_name ? `<div class="text-xs text-vxmuted mt-1.5">${isAr ? 'اسم المستلم:' : 'Recipient:'} <span class="text-[#eaf2ff] font-extrabold">${esc(m.account_name)}</span></div>` : '';
-        const refLabel = isLocalYer
-          ? (isAr ? 'رقم جوالك المرسل أو الرقم البديل' : 'Your Sender Phone / Alternative Number')
-          : (isAr ? 'رقم العملية (Order ID / TxID)' : 'Order ID / Transaction ID');
-        const refPlaceholder = isLocalYer
-          ? (isAr ? 'مثال: 771234567 أو الرقم البديل' : 'e.g. 771234567 or alternative number')
-          : (isAr ? 'مثال: 29481029384' : 'e.g. 29481029384');
+        const refLabel = isKuraimi
+          ? (isAr ? 'رقم المرجع (من رسالة/إيصال التحويل)' : 'Reference Number (from receipt)')
+          : isLocalYer
+            ? (isAr ? 'رقم جوالك المرسل أو الرقم البديل' : 'Your Sender Phone / Alternative Number')
+            : (isAr ? 'رقم العملية (Order ID / TxID)' : 'Order ID / Transaction ID');
+        const refPlaceholder = isKuraimi
+          ? (isAr ? 'مثال: 69934250' : 'e.g. 69934250')
+          : isLocalYer
+            ? (isAr ? 'مثال: 771234567 أو الرقم البديل' : 'e.g. 771234567 or alternative number')
+            : (isAr ? 'مثال: 29481029384' : 'e.g. 29481029384');
 
         detailCard = hasAccount ? `<div class="glass rounded-2xl p-4 border border-blue-400/25 space-y-3">
           <div id="payFeedback" class="hidden rounded-xl px-3 py-2.5 text-sm font-extrabold text-center leading-relaxed whitespace-pre-line"></div>

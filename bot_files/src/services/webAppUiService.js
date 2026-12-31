@@ -69,20 +69,20 @@ function renderVaultXWebAppPage(req, res, appStore) {
   const user = null; // لا تُضمَّن بيانات أي مستخدم في الصفحة؛ تُجلب بعد التحقق من initData
 
   const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
-  const paymentMethods = ["jeeb", "kuraimi_pos", "binance"].map((key) => {
+  const paymentMethods = ["jeeb", "kuraimi_pos", "kuraimi_bank", "binance"].map((key) => {
     const cfg = getGatewayMethodConfig(key, appStore) || {};
     const acc = String(cfg.account_id || "").trim();
     const cleanAcc = isDummy(acc) ? "" : acc;
     return {
       key,
       configured: Boolean(cleanAcc),
-      title_ar: cfg.title_ar || (key === "jeeb" ? "محفظة جيب" : key === "kuraimi_pos" ? "نقطة مشتريات كريمي" : "باينانس باي (ID)"),
-      title_en: cfg.title_en || (key === "jeeb" ? "Jaib Wallet" : key === "kuraimi_pos" ? "Kuraimi POS" : "Binance Pay (ID)"),
+      title_ar: cfg.title_ar || (key === "jeeb" ? "محفظة جيب" : key === "kuraimi_pos" ? "نقطة مشتريات كريمي" : key === "kuraimi_bank" ? "حساب بنك الكريمي" : "باينانس باي (ID)"),
+      title_en: cfg.title_en || (key === "jeeb" ? "Jaib Wallet" : key === "kuraimi_pos" ? "Kuraimi POS" : key === "kuraimi_bank" ? "Kuraimi Bank" : "Binance Pay (ID)"),
       account_id: cleanAcc,
       account_name: String(cfg.account_name || "").trim(),
       local_currency: cfg.local_currency || (key === "binance" ? "USD" : "YER"),
-      yer_per_usd: Number(cfg.yer_per_usd || 535),
-      min_local: Number(cfg.min_local || (key === "binance" ? 1 : 200)),
+      yer_per_usd: Number(cfg.yer_per_usd || 550),
+      min_local: Number(cfg.min_local || (key === "binance" ? 1 : 50)),
       rub_per_unit: Number(cfg.rub_per_unit || RUB_PER_USD),
       local_per_rub: Number(cfg.local_per_rub || 0),
     };
