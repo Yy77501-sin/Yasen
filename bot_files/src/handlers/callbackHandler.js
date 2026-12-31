@@ -159,6 +159,7 @@ const {
   buildJeebIncomingLogMenu,
   buildKuraimiIncomingLogMenu,
   buildMacroDroidGuideText,
+  buildJeebMacroDroidOnlyGuide,
   buildMacroDroidHub,
   buildSmmRenderGuideMenu,
   buildManualSmmListMenu,
@@ -917,6 +918,20 @@ async function handleAdminCallbacks(bot, query, appStore) {
       case "admin:jeeb_guide": {
         const menu = buildMacroDroidGuideText(appStore);
         await safeTelegramCall("admin.jeebGuide", () =>
+          bot.editMessageText(menu.text, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            reply_markup: menu.keyboard,
+          })
+        );
+        return true;
+      }
+
+      case "admin:jeeb_guide_jaib": {
+        const menu = buildJeebMacroDroidOnlyGuide(appStore);
+        await safeTelegramCall("admin.jeebGuideJaib", () =>
           bot.editMessageText(menu.text, {
             chat_id: chatId,
             message_id: messageId,

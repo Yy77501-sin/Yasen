@@ -1021,8 +1021,12 @@ function getEffectiveTokenSafe(appStore) {
 function buildJeebAdminHub(appStore) {
   const settings = appStore.getJeebSettings();
   const baseUrl = resolveWebhookBaseUrl();
-  const webhookUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
-  const effectiveToken = getEffectiveTokenSafe(appStore);
+  let effectiveToken = getEffectiveTokenSafe(appStore);
+  if (!effectiveToken && appStore && typeof appStore.generateJeebWebhookToken === "function") {
+    effectiveToken = appStore.generateJeebWebhookToken();
+  }
+  const jeebBaseUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
+  const webhookUrl = effectiveToken ? `${jeebBaseUrl}?token=${effectiveToken}` : jeebBaseUrl;
   const envTokenSet = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
   const tokenSet = Boolean(effectiveToken);
 
@@ -1051,9 +1055,9 @@ function buildJeebAdminHub(appStore) {
     `• <b>رمز أمان القارئ:</b> ${
       tokenSet
         ? `🟢 مضبوط (${envTokenSet ? "Render Env" : "تلقائي"}) <code>${escapeHtml(maskKey(effectiveToken))}</code>`
-        : "🔴 غير مضبوط! اضغط <b>«🔑 توليد رمز الأمان»</b> أدناه."
+        : "🔴 غير مضبوط!"
     }`,
-    `• <b>رابط الاستقبال (Webhook):</b>\n<code>${escapeHtml(webhookUrl)}</code>`,
+    `• <b>رابط الاستقبال الجاهز لـ MacroDroid (مع الرمز):</b>\n<code>${escapeHtml(webhookUrl)}</code>`,
     ...(lastAttempt
       ? [
           `• <b>آخر اتصال من قارئ الإشعارات:</b> HTTP <code>${lastAttempt.status}</code> (${escapeHtml(lastAttempt.outcome)})`,
@@ -1084,10 +1088,10 @@ function buildJeebAdminHub(appStore) {
           { text: "🧪 اختبار قراءة رسالة", callback_data: "admin:jeeb_test_parse" },
         ],
         [
-          { text: "🔑 توليد/عرض رمز الأمان", callback_data: "admin:jeeb_gen_token" },
-          { text: "📘 دليل ربط التطبيق القارئ", callback_data: "admin:jeeb_guide" },
+          { text: "🔑 عرض/تجديد رمز الأمان", callback_data: "admin:jeeb_gen_token" },
+          { text: "📲 رابط وقيم جيب (Jaib)", callback_data: "admin:jeeb_guide_jaib", style: "primary" },
         ],
-        [{ text: "🔙 العودة للوحة المالك", callback_data: "admin:panel" }],
+        [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
       ],
     },
   };
@@ -1207,6 +1211,47 @@ function buildMacroDroidGuideText(appStore = null) {
       inline_keyboard: [
         [{ text: "🤖 مركز اتصال MacroDroid والاختبار", callback_data: "admin:macrodroid_hub", style: "primary" }],
         [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
+      ],
+    },
+  };
+}
+
+function buildJeebMacroDroidOnlyGuide(appStore = null) {
+  const baseUrl = resolveWebhookBaseUrl();
+  const jeebUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
+  let token = getEffectiveTokenSafe(appStore);
+  if (!token && appStore && typeof appStore.generateJeebWebhookToken === "function") {
+    token = appStore.generateJeebWebhookToken();
+  }
+  const directJeebUrl = token ? `${jeebUrl}?token=${token}` : `${jeebUrl}?token=YOUR_TOKEN`;
+
+  const text = [
+    "📲 <b>إعدادات وقيم الربط لمحفظة جيب (Jaib) فقط في MacroDroid</b>",
+    LINE,
+    "1️⃣ <b>الرابط الجاهز (ضعه في خانة URL كما هو تماماً):</b>",
+    `<code>${escapeHtml(directJeebUrl)}</code>`,
+    "",
+    "2️⃣ <b>بيانات الطلب (HTTP Request Action):</b>",
+    "• <b>Method:</b> <code>POST</code>",
+    "• <b>Content Type:</b> <code>application/json</code>",
+    `• <b>Header (اختياري لأنه مضاف بالرابط):</b>\n  الاسم: <code>X-Webhook-Token</code>\n  القيمة: <code>${escapeHtml(token || "YOUR_TOKEN")}</code>`,
+    "",
+    "3️⃣ <b>محتوى الرسالة (Request Body):</b>",
+    "<code>{\n  \"method\": \"jeeb\",\n  \"app\": \"Jaib\",\n  \"sender\": \"{sms_number}\",\n  \"title\": \"{not_title}\",\n  \"text\": \"{notification} {sms_body}\"\n}</code>",
+    "",
+    "4️⃣ <b>المشغّلات (Triggers) داخل MacroDroid:</b>",
+    "• <code>Notification Received</code> ← اختر تطبيق <b>Jaib</b>",
+    "• <code>SMS Received</code> ← إذا وصلك إشعار من مرسل اسمه <b>Jaib</b>",
+    "",
+    "💡 <i>ملاحظة 401: إذا ظهرت رسالة 401 فهذا يعني أن الرابط لم يحتوِ على <code>?token=...</code> المطابق أعلاه — انسخ الرابط أعلاه بالكامل وألصقه في URL وسيتصل فوراً.</i>",
+  ].join("\n");
+
+  return {
+    text,
+    keyboard: {
+      inline_keyboard: [
+        [{ text: "🔑 عرض/تجديد رمز الأمان", callback_data: "admin:jeeb_gen_token" }],
+        [{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }],
       ],
     },
   };
@@ -1664,6 +1709,7 @@ module.exports = {
   buildJeebIncomingLogMenu,
   buildKuraimiIncomingLogMenu,
   buildMacroDroidGuideText,
+  buildJeebMacroDroidOnlyGuide,
   buildMacroDroidHub,
   buildSmmRenderGuideMenu,
   buildManualSmmListMenu,

@@ -515,13 +515,17 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
 
   let lastWebhookWarnAt = 0;
   const countriesCache = new Map();
-  const notifyWebhookOwner = (text) => {
+  const notifyWebhookOwner = (text, extraOpts = {}) => {
     if (!ADMIN_ID) return;
     const now = Date.now();
     if (now - lastWebhookWarnAt < 30 * 1000) return;
     lastWebhookWarnAt = now;
     safeTelegramCall("http.webhook.ownerAlert", () =>
-      bot.sendMessage(ADMIN_ID, text, { parse_mode: "HTML", disable_notification: true })
+      bot.sendMessage(ADMIN_ID, text, {
+        parse_mode: "HTML",
+        disable_notification: true,
+        ...extraOpts,
+      })
     ).catch(() => {});
   };
 
@@ -4234,22 +4238,91 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const hasTokenConfigured = Boolean(effectiveConfiguredToken);
             const errCode = hasTokenConfigured ? "unauthorized" : "sms_webhook_token_not_configured";
             const status = hasTokenConfigured ? 401 : 503;
+            const sentTokenProvided = Boolean(
+              req?.headers?.["x-webhook-token"] ||
+                req?.headers?.["x-sms-token"] ||
+                req?.headers?.["x-token"] ||
+                req?.headers?.["token"] ||
+                req?.headers?.["x-api-key"] ||
+                req?.headers?.authorization ||
+                req?.query?.token ||
+                req?.query?.webhook_token ||
+                parsed?.token ||
+                parsed?.webhook_token
+            );
             if (typeof appStore.recordWebhookAttempt === "function") {
-              appStore.recordWebhookAttempt({ path: requestUrl.pathname, status, outcome: errCode, preview: rawPreview });
+              appStore.recordWebhookAttempt({
+                path: requestUrl.pathname,
+                status,
+                outcome: sentTokenProvided ? errCode : `${errCode}_missing`,
+                preview: rawPreview,
+              });
             }
             notifyWebhookOwner(
               hasTokenConfigured
                 ? [
                     "⚠️ <b>محاولة اتصال فاشلة من تطبيق قارئ الإشعارات (401 رمز أمان خاطئ)</b>",
-                    "تأكد أن Header <code>X-Webhook-Token</code> أو معامل الرابط <code>?token=...</code> يطابق رمز الأمان في لوحة جيب.",
+                    sentTokenProvided
+                      ? "• الرمز المرسل من MacroDroid لا يطابق الرمز المحفوظ في البوت."
+                      : "• MacroDroid اتصل بالرابط <b>بدون إرسال الرمز (?token=...)</b> أو Header <code>X-Webhook-Token</code>.",
+                    "• اضغط الزر أدناه لعرض الرابط الصحيح الجاهز مع الرمز وانسخه كما هو داخل MacroDroid:",
                   ].join("\n")
                 : [
                     "🔴 <b>وصل إشعار من قارئ الرسائل لكن مفتاح الأمان غير مضبوط!</b>",
-                    "افتح <b>إدارة جيب</b> واضغط <b>«🔑 توليد رمز الأمان»</b> أو أضف <code>SMS_WEBHOOK_TOKEN</code> في Render.",
-                  ].join("\n")
+                    "افتح <b>إدارة جيب</b> واضغط <b>«🔑 عرض/تجديد رمز الأمان»</b> أو أضف <code>SMS_WEBHOOK_TOKEN</code> في Render.",
+                  ].join("\n"),
+              {
+                reply_markup: {
+                  inline_keyboard: [[{ text: "📲 عرض رابط وقيم جيب (Jaib) الجاهزة", callback_data: "admin:jeeb_guide_jaib" }]],
+                },
+              }
             );
             res.writeHead(status, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ ok: false, error: errCode }));
+            return;
+          }
+
+          const rawTextTrim = String(
+            parsed.text ||
+              parsed.not_text ||
+              parsed.notification ||
+              parsed.sms ||
+              parsed.sms_body ||
+              parsed.message ||
+              parsed.body ||
+              ""
+          ).trim();
+          const isMacroDroidTest =
+            parsed?.test === true ||
+            req.query?.test === "1" ||
+            /^(?:test|ping|اختبار|تجربة|\{notification\}|\{sms_body\}|\{notification\}\s+\{sms_body\})$/i.test(rawTextTrim);
+          if (isMacroDroidTest) {
+            if (typeof appStore.recordWebhookAttempt === "function") {
+              appStore.recordWebhookAttempt({
+                path: requestUrl.pathname,
+                status: 200,
+                outcome: "macrodroid_test_ok",
+                detail: "connected",
+                preview: rawPreview || "MacroDroid Test Ping",
+              });
+            }
+            if (ADMIN_ID) {
+              safeTelegramCall("http.webhook.testPingOk", () =>
+                bot.sendMessage(
+                  ADMIN_ID,
+                  [
+                    "✅ <b>تم نجاح الاتصال من MacroDroid بالبوت!</b>",
+                    `• <b>المسار:</b> <code>${esc(requestUrl.pathname)}</code>`,
+                    "• <b>رمز الأمان:</b> 🟢 صحيح ومقبول (HTTP 200)",
+                    "",
+                    "🚀 الربط جاهز الآن لاستقبال إشعارات <b>Jaib</b> تلقائياً عند وصول أي حوالة حقيقية.",
+                  ].join("\n"),
+                  { parse_mode: "HTML", disable_notification: true }
+                )
+              ).catch(() => {});
+            }
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true, testPing: true, authorized: true }));
             return;
           }
 

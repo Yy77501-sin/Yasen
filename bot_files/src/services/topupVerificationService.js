@@ -473,16 +473,25 @@ function parseGatewaySmsPayload(payload = {}) {
   };
 }
 
+function cleanTokenCandidate(raw) {
+  return String(raw || "").trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+}
+
 function extractRequestToken(req, payload = {}) {
   const authHeader = String(req?.headers?.authorization || req?.headers?.Authorization || "").trim();
-  const bearerToken = /^bearer\s+(.+)$/i.test(authHeader)
-    ? authHeader.replace(/^bearer\s+/i, "").trim()
-    : "";
-  const headerToken = String(
-    req?.headers?.["x-webhook-token"] || req?.headers?.["x-sms-token"] || ""
-  ).trim();
-  const queryToken = String(req?.query?.token || "").trim();
-  const bodyToken = String(payload?.token || "").trim();
+  const bearerToken = /^(?:bearer|token)\s+(.+)$/i.test(authHeader)
+    ? cleanTokenCandidate(authHeader.replace(/^(?:bearer|token)\s+/i, ""))
+    : cleanTokenCandidate(authHeader);
+  const headerToken = cleanTokenCandidate(
+    req?.headers?.["x-webhook-token"] ||
+      req?.headers?.["x-sms-token"] ||
+      req?.headers?.["x-token"] ||
+      req?.headers?.["token"] ||
+      req?.headers?.["x-api-key"] ||
+      ""
+  );
+  const queryToken = cleanTokenCandidate(req?.query?.token || req?.query?.webhook_token || "");
+  const bodyToken = cleanTokenCandidate(payload?.token || payload?.webhook_token || "");
   return [bearerToken, headerToken, queryToken, bodyToken].filter(Boolean);
 }
 
