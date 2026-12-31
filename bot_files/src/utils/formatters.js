@@ -13,7 +13,7 @@ function formatRuble(amount) {
 
 const RUB_PER_USD = Math.max(1, Number(process.env.RUB_PER_USD || 85));
 const SAR_PER_USD = Math.max(0.01, Number(process.env.SAR_PER_USD || 3.75));
-const YER_PER_USD = Math.max(1, Number(process.env.YER_PER_USD || 535));
+const YER_PER_USD = Math.max(1, Number(process.env.YER_PER_USD || 550));
 const EGP_PER_USD = Math.max(0.01, Number(process.env.EGP_PER_USD || 50));
 
 const SUPPORTED_CURRENCIES = {

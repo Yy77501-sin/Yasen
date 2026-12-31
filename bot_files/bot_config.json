@@ -2,10 +2,12 @@
   "menus": {},
   "topup": {
     "binance": {
-      "title_ar": "بينانس باي",
-      "title_en": "Binance Pay",
-      "account_id": "1229484753",
+      "title_ar": "باينانس باي (Binance Pay)",
+      "title_en": "Binance Pay (ID)",
+      "account_id": "979688758",
+      "account_name": "Yassin AL yemeni",
       "local_currency": "USD",
+      "min_local": 1,
       "rub_per_unit": 85,
       "verification_channel": "email"
     },
@@ -13,11 +15,34 @@
       "title_ar": "محفظة جيب",
       "title_en": "Jaib Wallet",
       "account_id": "",
-      "account_name": "",
+      "alt_account_id": "3093092",
+      "account_name": "ياسين علي اليمني",
       "local_currency": "YER",
-      "yer_per_usd": 535,
-      "min_local": 200,
-      "local_per_rub": 6.2941,
+      "yer_per_usd": 550,
+      "min_local": 50,
+      "local_per_rub": 6.4706,
+      "verification_channel": "sms"
+    },
+    "kuraimi_pos": {
+      "title_ar": "نقطة مشتريات كريمي",
+      "title_en": "Kuraimi POS",
+      "account_id": "2220170",
+      "account_name": "متجر لونكس",
+      "local_currency": "YER",
+      "yer_per_usd": 550,
+      "min_local": 50,
+      "local_per_rub": 6.4706,
+      "verification_channel": "sms"
+    },
+    "kuraimi_bank": {
+      "title_ar": "حساب بنك الكريمي",
+      "title_en": "Kuraimi Bank Account",
+      "account_id": "3068499525",
+      "account_name": "ياسين محمد احمد اليمني",
+      "local_currency": "YER",
+      "yer_per_usd": 550,
+      "min_local": 50,
+      "local_per_rub": 6.4706,
       "verification_channel": "sms"
     },
     "vodafone": {

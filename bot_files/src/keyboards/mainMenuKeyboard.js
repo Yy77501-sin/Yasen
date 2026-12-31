@@ -420,7 +420,7 @@ function getAdminPanelKeyboard(lang = "ar", options = {}) {
         { text: isAr ? "💳 شحن رصيدي (المالك)" : "💳 Topup Owner", callback_data: "admin:add_my_balance" },
       ],
       [
-        { text: isAr ? "💳 إدارة طرق الدفع (جيب وآخرون)" : "💳 Payment Methods Management", callback_data: "admin:payment_methods", style: "primary" },
+        { text: isAr ? "💳 ادارة طرق الدفع" : "💳 Manage Payment Methods", callback_data: "admin:payment_methods", style: "primary" },
         { text: isAr ? "✨ الرموز المتحركة والأيقونات" : "✨ Animated Icons", callback_data: "admin:custom_emojis", style: "primary" },
       ],
       [

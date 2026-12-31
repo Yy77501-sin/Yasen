@@ -3,7 +3,6 @@ const fs = require("fs");
 const path = require("path");
 const axios = require("axios");
 const {
-  ACTIVATIONS_CHANNEL_ID,
   CRYPTO_PAY_TOKEN,
   CRYPTOMUS_MERCHANT_ID,
   CRYPTOMUS_API_KEY,
@@ -11,9 +10,16 @@ const {
   PUBLIC_BASE_URL,
   getRuntimePublicBaseUrl,
   JEEB_ACCOUNT_ID,
+  JEEB_ALT_ACCOUNT_ID,
   JEEB_ACCOUNT_NAME,
   JEEB_YER_PER_USD,
   JEEB_MIN_YER,
+  KURAIMI_POS_NUMBER,
+  KURAIMI_POS_NAME,
+  KURAIMI_BANK_ACCOUNT,
+  KURAIMI_BANK_NAME,
+  BINANCE_PAY_ID,
+  BINANCE_ACCOUNT_NAME,
   SUPPORT_URL,
 } = require("../config");
 const {
@@ -64,16 +70,18 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
   const cfg = loadBotTopupConfig();
   const key = String(methodKey || "").toLowerCase();
   const base = cfg[key] || null;
-  if (key === "kuraimi_pos" || key === "kuraimi") {
-    const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
+  const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
+
+  if (key === "kuraimi_pos") {
     const runtime = appStore && typeof appStore.getKuraimiSettings === "function" ? appStore.getKuraimiSettings() : {};
     const jeebRuntime = appStore && typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings() : {};
-    const rawPosNumber = String(runtime.accountId || process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim();
+    const rawPosNumber = String(runtime.accountId || KURAIMI_POS_NUMBER || base?.account_id || "2220170").trim();
     const posNumber = !isDummy(rawPosNumber) ? rawPosNumber : "";
-    const posName = String(runtime.accountName || process.env.KURAIMI_POS_NAME || process.env.KURAIMI_ACCOUNT_NAME || "").trim();
-    const yerPerUsd = Math.max(1, Number(runtime.yerPerUsd || process.env.KURAIMI_YER_PER_USD || jeebRuntime.yerPerUsd || JEEB_YER_PER_USD || YER_PER_USD || 535));
-    const minLocal = Math.max(1, Number(runtime.minYer || process.env.KURAIMI_MIN_YER || jeebRuntime.minYer || JEEB_MIN_YER || 200));
+    const posName = String(runtime.accountName ?? KURAIMI_POS_NAME ?? base?.account_name ?? "متجر لونكس").trim();
+    const yerPerUsd = Math.max(1, Number(runtime.yerPerUsd || process.env.KURAIMI_YER_PER_USD || jeebRuntime.yerPerUsd || JEEB_YER_PER_USD || YER_PER_USD || 550));
+    const minLocal = Math.max(1, Number(runtime.minYer || process.env.KURAIMI_MIN_YER || jeebRuntime.minYer || JEEB_MIN_YER || 50));
     return {
+      enabled: runtime.enabled !== undefined ? Boolean(runtime.enabled) : true,
       title_ar: "نقطة مشتريات كريمي",
       title_en: "Kuraimi POS",
       account_id: posNumber,
@@ -85,20 +93,40 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
       verification_channel: "sms",
     };
   }
+  if (key === "kuraimi_bank" || key === "kuraimi") {
+    const runtime = appStore && typeof appStore.getKuraimiBankSettings === "function" ? appStore.getKuraimiBankSettings() : {};
+    const jeebRuntime = appStore && typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings() : {};
+    const rawBankAcc = String(runtime.accountId || KURAIMI_BANK_ACCOUNT || base?.account_id || "3068499525").trim();
+    const bankAcc = !isDummy(rawBankAcc) ? rawBankAcc : "";
+    const bankName = String(runtime.accountName ?? KURAIMI_BANK_NAME ?? base?.account_name ?? "ياسين محمد احمد اليمني").trim();
+    const yerPerUsd = Math.max(1, Number(runtime.yerPerUsd || process.env.KURAIMI_BANK_YER_PER_USD || jeebRuntime.yerPerUsd || JEEB_YER_PER_USD || YER_PER_USD || 550));
+    const minLocal = Math.max(1, Number(runtime.minYer || process.env.KURAIMI_BANK_MIN_YER || jeebRuntime.minYer || JEEB_MIN_YER || 50));
+    return {
+      enabled: runtime.enabled !== undefined ? Boolean(runtime.enabled) : true,
+      title_ar: "حساب بنك الكريمي",
+      title_en: "Kuraimi Bank Account",
+      account_id: bankAcc,
+      account_name: bankName,
+      local_currency: "YER",
+      yer_per_usd: yerPerUsd,
+      min_local: minLocal,
+      local_per_rub: Number((yerPerUsd / RUB_PER_USD).toFixed(4)),
+      verification_channel: "sms",
+    };
+  }
   if (key === "binance") {
     const runtime = appStore && typeof appStore.getBinanceSettings === "function" ? appStore.getBinanceSettings() : {};
-    const envPayId = String(process.env.BINANCE_PAY_ID || process.env.BINANCE_ACCOUNT_ID || "").trim();
-    const envName = String(process.env.BINANCE_ACCOUNT_NAME || "").trim();
-    const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
+    const envPayId = String(BINANCE_PAY_ID || "").trim();
     const runtimeAcc = String(runtime.accountId || "").trim();
     const fileAcc = String(base?.account_id || "").trim();
-    const effectiveAcc = !isDummy(runtimeAcc) ? runtimeAcc : (!isDummy(envPayId) ? envPayId : (!isDummy(fileAcc) ? fileAcc : ""));
+    const effectiveAcc = !isDummy(runtimeAcc) ? runtimeAcc : (!isDummy(envPayId) ? envPayId : (!isDummy(fileAcc) ? fileAcc : "979688758"));
     return {
       ...(base || {}),
+      enabled: runtime.enabled !== undefined ? Boolean(runtime.enabled) : true,
       title_ar: base?.title_ar || "باينانس باي (Binance Pay)",
       title_en: base?.title_en || "Binance Pay (ID)",
       account_id: effectiveAcc,
-      account_name: String(runtime.accountName || envName || base?.account_name || "").trim(),
+      account_name: String(runtime.accountName ?? BINANCE_ACCOUNT_NAME ?? base?.account_name ?? "Yassin AL yemeni").trim(),
       local_currency: "USD",
       min_local: Math.max(0.5, Number(runtime.minUsd || process.env.BINANCE_MIN_USD || base?.min_local || 1)),
       rub_per_unit: Number(RUB_PER_USD || base?.rub_per_unit || 85),
@@ -111,18 +139,28 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
 
   const runtime = appStore && typeof appStore.getJeebSettings === "function" ? appStore.getJeebSettings() : {};
   const fileAcc = String(base?.account_id || "").trim();
-  const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
-  const effectiveAcc = String(!isDummy(runtime.accountId) ? runtime.accountId : (!isDummy(JEEB_ACCOUNT_ID) ? JEEB_ACCOUNT_ID : (!isDummy(fileAcc) ? fileAcc : ""))).trim();
-  const yerPerUsd = Math.max(1, Number(runtime.yerPerUsd || JEEB_YER_PER_USD || base?.yer_per_usd || YER_PER_USD || 535));
-  const minLocal = Math.max(1, Number(runtime.minYer || JEEB_MIN_YER || base?.min_local || 200));
+  const rawAcc = runtime.accountId !== undefined
+    ? String(runtime.accountId || "").trim()
+    : (JEEB_ACCOUNT_ID || fileAcc);
+  const effectivePrimaryAcc = !isDummy(rawAcc) ? rawAcc : "";
+  const altAccRaw = runtime.altAccountId !== undefined
+    ? String(runtime.altAccountId || "").trim()
+    : String(JEEB_ALT_ACCOUNT_ID || base?.alt_account_id || "3093092").trim();
+  const effectiveAltAcc = !isDummy(altAccRaw) ? altAccRaw : "";
+  const effectiveDisplayAcc = effectivePrimaryAcc || effectiveAltAcc;
+  const yerPerUsd = Math.max(1, Number(runtime.yerPerUsd || JEEB_YER_PER_USD || base?.yer_per_usd || YER_PER_USD || 550));
+  const minLocal = Math.max(1, Number(runtime.minYer || JEEB_MIN_YER || base?.min_local || 50));
   const localPerRub = Number((yerPerUsd / RUB_PER_USD).toFixed(4));
 
   return {
     ...(base || {}),
+    enabled: runtime.enabled !== undefined ? Boolean(runtime.enabled) : true,
     title_ar: base?.title_ar || "محفظة جيب",
     title_en: base?.title_en || "Jaib Wallet",
-    account_id: effectiveAcc,
-    account_name: String(runtime.accountName || JEEB_ACCOUNT_NAME || base?.account_name || "").trim(),
+    account_id: effectiveDisplayAcc,
+    primary_account_id: effectivePrimaryAcc,
+    alt_account_id: effectiveAltAcc,
+    account_name: String(runtime.accountName ?? JEEB_ACCOUNT_NAME ?? base?.account_name ?? "ياسين علي اليمني").trim(),
     local_currency: "YER",
     yer_per_usd: yerPerUsd,
     min_local: minLocal,
@@ -165,9 +203,9 @@ function localToRub(methodKey, amountLocal, options = {}) {
     return Number((amount * rubPerUsd).toFixed(2));
   }
 
-  if (method === "jeeb" || method === "kuraimi_pos") {
+  if (method === "jeeb" || method === "kuraimi_pos" || method === "kuraimi_bank") {
     const srcCurr = String(options.currency || "YER").trim().toUpperCase();
-    const yerPerUsd = Math.max(1, Number(cfg.yer_per_usd || YER_PER_USD || 535));
+    const yerPerUsd = Math.max(1, Number(cfg.yer_per_usd || YER_PER_USD || 550));
     let usdAmount = 0;
     if (srcCurr === "USD") {
       usdAmount = amount;
@@ -419,7 +457,7 @@ async function sendTopupHome(bot, chatId, options = {}) {
       "⬇️ Please choose a payment method to deposit ⬇️",
     ].join("\n");
 
-  const kb = getTopupHomeKeyboard(lang);
+  const kb = getTopupHomeKeyboard(lang, options.appStore || null);
   const webAppUrl = buildPublicUrl("/webapp/app", {
     lang,
     screen: "payment",
@@ -605,10 +643,25 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
   const isAr = lang === "ar";
   const userId = Number(options.userId || 0);
   const cfg = getGatewayMethodConfig("jeeb", options.appStore || null);
-  const accountId = String(cfg?.account_id || "").trim();
+  const primaryAccount = String(cfg?.primary_account_id || "").trim();
+  const altAccount = String(cfg?.alt_account_id || "").trim();
+  const accountId = String(cfg?.account_id || primaryAccount || altAccount || "").trim();
   const accountName = String(cfg?.account_name || "").trim();
-  const yerPerUsd = Math.max(1, Number(cfg?.yer_per_usd || YER_PER_USD || 535));
-  const minYer = Math.max(1, Number(cfg?.min_local || JEEB_MIN_YER || 200));
+  const yerPerUsd = Math.max(1, Number(cfg?.yer_per_usd || YER_PER_USD || 550));
+  const minYer = Math.max(1, Number(cfg?.min_local || JEEB_MIN_YER || 50));
+
+  if (cfg?.enabled === false) {
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      isAr
+        ? "🔴 <b>محفظة جيب متوقفة مؤقتاً للصيانة</b>\n\nيرجى اختيار وسيلة دفع أخرى من القائمة."
+        : "🔴 <b>Jaib Wallet is temporarily paused</b>\n\nPlease choose another payment method.",
+      { inline_keyboard: [[{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]] },
+      options.messageId,
+      "sendJeebTopupMenu.disabled"
+    );
+  }
 
   if (!accountId || accountId === "123456789" || accountId === "777000111" || accountId === "000000000") {
     const unconfText = isAr
@@ -638,18 +691,22 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
     ? [
         "📲 <b>شحن الرصيد عبر محفظة جيب (تلقائي 24/7)</b>",
         "━━━━━━━━━━━━━━━━━━━",
-        `🏦 <b>حساب / رقم محفظة جيب:</b> <code>${escapeHtml(accountId)}</code>`,
+        ...(primaryAccount ? [`🏦 <b>رقم الحساب:</b> <code>${escapeHtml(primaryAccount)}</code>`] : []),
+        ...(altAccount ? [`🔢 <b>الرقم البديل:</b> <code>${escapeHtml(altAccount)}</code>`] : []),
+        ...(!primaryAccount && !altAccount ? [`🏦 <b>حساب محفظة جيب:</b> <code>${escapeHtml(accountId)}</code>`] : []),
         ...(accountName ? [`👤 <b>اسم المستلم:</b> ${escapeHtml(accountName)}`] : []),
         `💱 <b>سعر الصرف:</b> كل <code>$1.00</code> = <code>${yerPerUsd} ر.ي</code>`,
         `📉 <b>الحد الأدنى للإيداع:</b> <code>${minYer} ر.ي</code>`,
         "━━━━━━━━━━━━━━━━━━━",
-        "1️⃣ حوّل المبلغ المطلوب من تطبيق <b>جيب (Jaib)</b> إلى الرقم/الحساب أعلاه (اضغط على الرقم للنسخ).",
+        "1️⃣ حوّل المبلغ المطلوب من تطبيق <b>جيب (Jaib)</b> إلى الرقم البديل أو الحساب أعلاه (اضغط على الرقم للنسخ).",
         "2️⃣ بعد إتمام التحويل، افتح <b>«التطبيق المصغر»</b> أو اضغط <b>«🔍 تحقق من الدفع داخل البوت»</b> وأدخل <b>المبلغ + رقم جوالك المرسل أو الرقم البديل</b> ليتم شحن رصيدك فوراً وتلقائياً.",
       ]
     : [
         "📲 <b>Top Up via Jaib Wallet (Auto 24/7)</b>",
         "━━━━━━━━━━━━━━━━━━━",
-        `🏦 <b>Jaib Account / Number:</b> <code>${escapeHtml(accountId)}</code>`,
+        ...(primaryAccount ? [`🏦 <b>Account Number:</b> <code>${escapeHtml(primaryAccount)}</code>`] : []),
+        ...(altAccount ? [`🔢 <b>Alternative Number:</b> <code>${escapeHtml(altAccount)}</code>`] : []),
+        ...(!primaryAccount && !altAccount ? [`🏦 <b>Jaib Account:</b> <code>${escapeHtml(accountId)}</code>`] : []),
         ...(accountName ? [`👤 <b>Recipient:</b> ${escapeHtml(accountName)}`] : []),
         `💱 <b>Exchange Rate:</b> <code>$1.00</code> = <code>${yerPerUsd} YER</code>`,
         `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
@@ -676,7 +733,7 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
     method: "jeeb",
     lang,
     user_id: userId,
-    v: String(process.env.WEBAPP_VERSION || "2026-04-29-1"),
+    v: String(process.env.WEBAPP_VERSION || "2026-04-30-1"),
   });
   if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
     inline_keyboard.push([
@@ -717,14 +774,126 @@ async function sendJeebTopupMenu(bot, chatId, options = {}) {
   );
 }
 
+async function sendKuraimiBankMenu(bot, chatId, options = {}) {
+  const lang = options.lang || "ar";
+  const isAr = lang === "ar";
+  const userId = Number(options.userId || 0);
+  const cfg = getGatewayMethodConfig("kuraimi_bank", options.appStore || null);
+  const accNumber = String(cfg?.account_id || "").trim();
+  const accName = String(cfg?.account_name || "").trim();
+  const yerPerUsd = Math.max(1, Number(cfg?.yer_per_usd || YER_PER_USD || 550));
+  const minYer = Math.max(1, Number(cfg?.min_local || JEEB_MIN_YER || 50));
+
+  if (cfg?.enabled === false) {
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      isAr
+        ? "🔴 <b>حساب بنك الكريمي متوقف مؤقتاً للصيانة</b>\n\nيرجى اختيار وسيلة دفع أخرى من القائمة."
+        : "🔴 <b>Kuraimi Bank is temporarily paused</b>\n\nPlease choose another payment method.",
+      { inline_keyboard: [[{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]] },
+      options.messageId,
+      "sendKuraimiBankMenu.disabled"
+    );
+  }
+
+  if (!accNumber) {
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      isAr
+        ? "⚠️ لم يتم ضبط رقم حساب بنك الكريمي بعد. يرجى اختيار وسيلة أخرى أو التواصل مع الدعم."
+        : "⚠️ Kuraimi Bank account is not configured yet.",
+      {
+        inline_keyboard: [
+          [{ text: isAr ? "💬 تواصل مع الدعم" : "💬 Contact Support", url: SUPPORT_URL }],
+          [{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }],
+        ],
+      },
+      options.messageId,
+      "sendKuraimiBankMenu.unconfigured"
+    );
+  }
+
+  const lines = isAr
+    ? [
+        "🏦 <b>الشحن عبر حساب بنك الكريمي (حاسب)</b>",
+        "━━━━━━━━━━━━━━━━━━━",
+        `🔢 <b>رقم الحساب:</b> <code>${escapeHtml(accNumber)}</code>`,
+        ...(accName ? [`👤 <b>اسم صاحب الحساب:</b> ${escapeHtml(accName)}`] : []),
+        `💱 <b>سعر الصرف:</b> كل <code>$1.00</code> = <code>${yerPerUsd} ر.ي</code>`,
+        `📉 <b>الحد الأدنى للإيداع:</b> <code>${minYer} ر.ي</code>`,
+        "━━━━━━━━━━━━━━━━━━━",
+        "1️⃣ حوّل المبلغ المطلوب من تطبيق <b>الكريمي جوال</b> إلى رقم الحساب أعلاه (اضغط عليه للنسخ).",
+        "2️⃣ بعد التحويل اضغط <b>«التطبيق المصغر»</b> أو <b>«🔍 تحقق من الدفع»</b> وأدخل <b>المبلغ + رقم حسابك/جوالك أو المرجع</b> للشحن الفوري.",
+      ]
+    : [
+        "🏦 <b>Top Up via Kuraimi Bank Account</b>",
+        "━━━━━━━━━━━━━━━━━━━",
+        `🔢 <b>Account Number:</b> <code>${escapeHtml(accNumber)}</code>`,
+        ...(accName ? [`👤 <b>Account Name:</b> ${escapeHtml(accName)}`] : []),
+        `💱 <b>Exchange Rate:</b> <code>$1.00</code> = <code>${yerPerUsd} YER</code>`,
+        `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
+        "━━━━━━━━━━━━━━━━━━━",
+        "1️⃣ Transfer via <b>Kuraimi</b> to the account number above (tap to copy).",
+        "2️⃣ Open the <b>Mini App</b> or tap <b>🔍 Verify Payment</b> and enter <b>Amount + your account/phone or reference</b>.",
+      ];
+
+  const webAppUrl = buildPublicUrl("/webapp/recharge", {
+    method: "kuraimi_bank",
+    lang,
+    user_id: userId,
+    v: String(process.env.WEBAPP_VERSION || "2026-04-30-1"),
+  });
+  const rows = [];
+  if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
+    rows.push([
+      {
+        text: isAr ? "🌐 تحقق من الدفع عبر التطبيق المصغر" : "🌐 Verify Payment in Mini App",
+        web_app: { url: webAppUrl },
+        style: "primary",
+      },
+    ]);
+  }
+  rows.push([
+    {
+      text: isAr ? "🔍 تحقق من الدفع داخل البوت" : "🔍 Verify Payment in Bot",
+      callback_data: "topup:kuraimi_bank:submit",
+    },
+  ]);
+  rows.push([{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]);
+
+  return sendOrEditMessage(
+    bot,
+    chatId,
+    lines.join("\n"),
+    { inline_keyboard: rows },
+    options.messageId,
+    "sendKuraimiBankMenu"
+  );
+}
+
 async function sendKuraimiPosMenu(bot, chatId, options = {}) {
   const lang = options.lang || "ar";
   const isAr = lang === "ar";
   const cfg = getGatewayMethodConfig("kuraimi_pos", options.appStore || null);
   const posNumber = String(cfg?.account_id || "").trim();
   const posName = String(cfg?.account_name || "").trim();
-  const yerPerUsd = Math.max(1, Number(cfg?.yer_per_usd || YER_PER_USD || 535));
-  const minYer = Math.max(1, Number(cfg?.min_local || JEEB_MIN_YER || 200));
+  const yerPerUsd = Math.max(1, Number(cfg?.yer_per_usd || YER_PER_USD || 550));
+  const minYer = Math.max(1, Number(cfg?.min_local || JEEB_MIN_YER || 50));
+
+  if (cfg?.enabled === false) {
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      isAr
+        ? "🔴 <b>نقطة مشتريات كريمي متوقفة مؤقتاً للصيانة</b>\n\nيرجى اختيار وسيلة دفع أخرى من القائمة."
+        : "🔴 <b>Kuraimi POS is temporarily paused</b>\n\nPlease choose another payment method.",
+      { inline_keyboard: [[{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]] },
+      options.messageId,
+      "sendKuraimiPosMenu.disabled"
+    );
+  }
 
   if (!posNumber) {
     const text = isAr
@@ -760,19 +929,19 @@ async function sendKuraimiPosMenu(bot, chatId, options = {}) {
     ? [
         "🏪 <b>الشحن عبر نقطة مشتريات كريمي (حاسب)</b>",
         "━━━━━━━━━━━━━━━━━━━",
-        `🔢 <b>رقم نقطة المشتريات (حاسب):</b> <code>${escapeHtml(posNumber)}</code>`,
-        ...(posName ? [`👤 <b>اسم النقطة / المستلم:</b> ${escapeHtml(posName)}`] : []),
+        `🔢 <b>رقم نقطة المشتريات:</b> <code>${escapeHtml(posNumber)}</code>`,
+        ...(posName ? [`🏷 <b>اسم النقطة:</b> ${escapeHtml(posName)}`] : []),
         `💱 <b>سعر الصرف:</b> كل <code>$1.00</code> = <code>${yerPerUsd} ر.ي</code>`,
         `📉 <b>الحد الأدنى:</b> <code>${minYer} ر.ي</code>`,
         "━━━━━━━━━━━━━━━━━━━",
-        "1️⃣ ادفع المبلغ المطلوب عبر <b>نقطة مشتريات / حساب كريمي (حاسب)</b> للرقم أعلاه (اضغط عليه للنسخ).",
-        "2️⃣ بعد السداد افتح <b>«التطبيق المصغر»</b> بالأسفل وأدخل <b>المبلغ + رقم حسابك/هاتفك أو المرجع</b> ليتم شحن رصيدك فوراً وتلقائياً.",
+        "1️⃣ ادفع المبلغ المطلوب عبر <b>نقطة مشتريات كريمي</b> للرقم أعلاه (اضغط عليه للنسخ).",
+        "2️⃣ بعد السداد افتح <b>«التطبيق المصغر»</b> بالأسفل أو اضغط <b>«🔍 تحقق من الدفع»</b> وأدخل <b>المبلغ + رقم حسابك/هاتفك أو المرجع</b> ليتم شحن رصيدك فوراً وتلقائياً.",
       ]
     : [
         "🏪 <b>Top Up via Kuraimi POS</b>",
         "━━━━━━━━━━━━━━━━━━━",
         `🔢 <b>Kuraimi POS Number:</b> <code>${escapeHtml(posNumber)}</code>`,
-        ...(posName ? [`👤 <b>Recipient:</b> ${escapeHtml(posName)}`] : []),
+        ...(posName ? [`🏷 <b>Store Name:</b> ${escapeHtml(posName)}`] : []),
         `💱 <b>Exchange Rate:</b> <code>$1.00</code> = <code>${yerPerUsd} YER</code>`,
         `📉 <b>Minimum Deposit:</b> <code>${minYer} YER</code>`,
         "━━━━━━━━━━━━━━━━━━━",
@@ -784,7 +953,7 @@ async function sendKuraimiPosMenu(bot, chatId, options = {}) {
     method: "kuraimi_pos",
     lang,
     user_id: Number(options.userId || 0),
-    v: String(process.env.WEBAPP_VERSION || "2026-04-29-1"),
+    v: String(process.env.WEBAPP_VERSION || "2026-04-30-1"),
   });
   const rows = [];
   if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
@@ -798,7 +967,7 @@ async function sendKuraimiPosMenu(bot, chatId, options = {}) {
   }
   rows.push([
     {
-      text: isAr ? "🔍 تحقق من الدفع" : "🔍 Verify Payment",
+      text: isAr ? "🔍 تحقق من الدفع داخل البوت" : "🔍 Verify Payment",
       callback_data: "topup:kuraimi_pos:submit",
     },
   ]);
@@ -821,6 +990,9 @@ async function sendGatewayWebAppLauncher(bot, chatId, methodKey, options = {}) {
   if (method === "jeeb") {
     return sendJeebTopupMenu(bot, chatId, options);
   }
+  if (method === "kuraimi_bank") {
+    return sendKuraimiBankMenu(bot, chatId, options);
+  }
   if (method === "kuraimi_pos") {
     return sendKuraimiPosMenu(bot, chatId, options);
   }
@@ -828,31 +1000,50 @@ async function sendGatewayWebAppLauncher(bot, chatId, methodKey, options = {}) {
   if (!methodCfg) {
     return sendPlaceholderTopupMethod(bot, chatId, method, options);
   }
+  if (methodCfg.enabled === false) {
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      lang === "ar"
+        ? "🔴 <b>هذه الوسيلة متوقفة مؤقتاً للصيانة</b>\n\nيرجى اختيار وسيلة دفع أخرى من القائمة."
+        : "🔴 <b>This payment method is temporarily paused</b>\n\nPlease choose another method.",
+      { inline_keyboard: [[{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]] },
+      options.messageId,
+      `sendGatewayWebAppLauncher.disabled.${method}`
+    );
+  }
 
   const webAppUrl = buildPublicUrl("/webapp/app", {
     method,
     lang,
     user_id: userId,
     screen: "payment",
-    v: String(process.env.WEBAPP_VERSION || "2026-04-28-2"),
+    v: String(process.env.WEBAPP_VERSION || "2026-04-30-1"),
   });
 
   const methodLabel = lang === "ar"
     ? (methodCfg.title_ar || methodCfg.title_en || method)
     : (methodCfg.title_en || methodCfg.title_ar || method);
   const accId = String(methodCfg.account_id || "").trim();
+  const accName = String(methodCfg.account_name || "").trim();
 
   const text = lang === "ar"
     ? [
-      `💳 <b>${escapeHtml(methodLabel)}</b>`,
+      `💸 <b>${escapeHtml(methodLabel)}</b>`,
       "━━━━━━━━━━━━━━━━━━━",
       ...(accId && accId !== "123456789" ? [`🆔 <b>معرّف باينانس (Pay ID):</b> <code>${escapeHtml(accId)}</code>`] : []),
+      ...(accName ? [`👤 <b>الاسم في باينانس:</b> <b>${escapeHtml(accName)}</b>`] : []),
+      `📉 <b>الحد الأدنى للإيداع:</b> <code>$${Number(methodCfg.min_local || 1).toFixed(2)}</code>`,
+      "━━━━━━━━━━━━━━━━━━━",
       "✨ حوّل المبلغ المطلوب بالـ USDT/USD ثم اضغط الزر أدناه لإدخال المبلغ ورقم العملية.",
     ].join("\n")
     : [
-      `💳 <b>${escapeHtml(methodLabel)}</b>`,
+      `💸 <b>${escapeHtml(methodLabel)}</b>`,
       "━━━━━━━━━━━━━━━━━━━",
       ...(accId && accId !== "123456789" ? [`🆔 <b>Binance Pay ID:</b> <code>${escapeHtml(accId)}</code>`] : []),
+      ...(accName ? [`👤 <b>Binance Name:</b> <b>${escapeHtml(accName)}</b>`] : []),
+      `📉 <b>Minimum Deposit:</b> <code>$${Number(methodCfg.min_local || 1).toFixed(2)}</code>`,
+      "━━━━━━━━━━━━━━━━━━━",
       "✨ Transfer the amount in USDT/USD then tap below to enter the amount and Transaction ID.",
     ].join("\n");
 
@@ -1070,7 +1261,8 @@ async function createCryptoInvoiceForUsd(appStore, userId, amountUsd, asset = "U
 }
 
 async function notifyTopupChannel(bot, userId, amountRub, lang = "ar", method = "Telegram Stars") {
-  const targetChannel = require("./channelService").getTargetActivationsChannel();
+  const targetChannel = require("./channelService").getTargetPaymentsChannel();
+  if (!targetChannel) return false;
   const usdVal = (Number(amountRub || 0) / Math.max(1, RUB_PER_USD)).toFixed(2);
   return safeTelegramCall("notifyTopupChannel", () =>
     bot.sendMessage(
@@ -1101,6 +1293,7 @@ module.exports = {
   sendCryptomusUsdPrompt,
   sendCryptomusInvoiceCard,
   sendJeebTopupMenu,
+  sendKuraimiBankMenu,
   sendKuraimiPosMenu,
   sendGatewayWebAppLauncher,
   sendCryptoInvoiceCheckout,

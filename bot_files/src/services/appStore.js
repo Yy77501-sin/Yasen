@@ -96,24 +96,39 @@ class AppStore {
       maintenanceMessage: "Bot stopped update",
       customEmojis: buildDefaultCustomEmojisConfig(),
       jeebSettings: {
+        enabled: true,
         accountId: String(process.env.JEEB_ACCOUNT_ID || "").trim(),
-        accountName: String(process.env.JEEB_ACCOUNT_NAME || "").trim(),
-        yerPerUsd: Math.max(1, Number(process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 535)),
-        minYer: Math.max(1, Number(process.env.JEEB_MIN_YER || 200)),
+        altAccountId: String(process.env.JEEB_ALT_ACCOUNT_ID || "3093092").trim(),
+        accountName: String(process.env.JEEB_ACCOUNT_NAME || "ياسين علي اليمني").trim(),
+        yerPerUsd: Math.max(1, Number(process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 550)),
+        minYer: Math.max(1, Number(process.env.JEEB_MIN_YER || 50)),
       },
       kuraimiSettings: {
-        accountId: String(process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim(),
-        accountName: String(process.env.KURAIMI_POS_NAME || process.env.KURAIMI_ACCOUNT_NAME || "").trim(),
-        yerPerUsd: Math.max(1, Number(process.env.KURAIMI_YER_PER_USD || process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 535)),
-        minYer: Math.max(1, Number(process.env.KURAIMI_MIN_YER || process.env.JEEB_MIN_YER || 200)),
+        enabled: true,
+        accountId: String(process.env.KURAIMI_POS_NUMBER || "2220170").trim(),
+        accountName: String(process.env.KURAIMI_POS_NAME || "متجر لونكس").trim(),
+        yerPerUsd: Math.max(1, Number(process.env.KURAIMI_YER_PER_USD || process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 550)),
+        minYer: Math.max(1, Number(process.env.KURAIMI_MIN_YER || process.env.JEEB_MIN_YER || 50)),
+      },
+      kuraimiBankSettings: {
+        enabled: true,
+        accountId: String(process.env.KURAIMI_BANK_ACCOUNT || process.env.KURAIMI_ACCOUNT_ID || "3068499525").trim(),
+        accountName: String(process.env.KURAIMI_BANK_NAME || process.env.KURAIMI_ACCOUNT_NAME || "ياسين محمد احمد اليمني").trim(),
+        yerPerUsd: Math.max(1, Number(process.env.KURAIMI_BANK_YER_PER_USD || process.env.YER_PER_USD || 550)),
+        minYer: Math.max(1, Number(process.env.KURAIMI_BANK_MIN_YER || 50)),
       },
       binanceSettings: {
-        accountId: String(process.env.BINANCE_PAY_ID || process.env.BINANCE_ACCOUNT_ID || "").trim(),
-        accountName: String(process.env.BINANCE_ACCOUNT_NAME || "").trim(),
+        enabled: true,
+        accountId: String(process.env.BINANCE_PAY_ID || process.env.BINANCE_ACCOUNT_ID || "979688758").trim(),
+        accountName: String(process.env.BINANCE_ACCOUNT_NAME || "Yassin AL yemeni").trim(),
         minUsd: Math.max(0.5, Number(process.env.BINANCE_MIN_USD || 1)),
       },
       starsSettings: {
+        enabled: true,
         starsPerUsd: Math.max(10, Math.round(Number(process.env.STARS_PER_USD || 50))),
+      },
+      cryptoSettings: {
+        enabled: true,
       },
       smsProviders: {},
       smmProviders: [
@@ -358,33 +373,73 @@ class AppStore {
       webhookAttempts: Array.isArray(loaded.webhookAttempts)
         ? loaded.webhookAttempts.slice(-25)
         : [],
-      jeebSettings: {
-        ...defaults.jeebSettings,
-        ...(loaded.jeebSettings || {}),
-        accountId: String(loaded.jeebSettings?.accountId || defaults.jeebSettings.accountId || "").trim(),
-        accountName: String(loaded.jeebSettings?.accountName || defaults.jeebSettings.accountName || "").trim(),
-        yerPerUsd: Math.max(1, Number(loaded.jeebSettings?.yerPerUsd || defaults.jeebSettings.yerPerUsd || 535)),
-        minYer: Math.max(1, Number(loaded.jeebSettings?.minYer || defaults.jeebSettings.minYer || 200)),
-      },
-      kuraimiSettings: {
-        ...defaults.kuraimiSettings,
-        ...(loaded.kuraimiSettings || {}),
-        accountId: String(loaded.kuraimiSettings?.accountId || defaults.kuraimiSettings.accountId || "").trim(),
-        accountName: String(loaded.kuraimiSettings?.accountName || defaults.kuraimiSettings.accountName || "").trim(),
-        yerPerUsd: Math.max(1, Number(loaded.kuraimiSettings?.yerPerUsd || defaults.kuraimiSettings.yerPerUsd || 535)),
-        minYer: Math.max(1, Number(loaded.kuraimiSettings?.minYer || defaults.kuraimiSettings.minYer || 200)),
-      },
-      binanceSettings: {
-        ...defaults.binanceSettings,
-        ...(loaded.binanceSettings || {}),
-        accountId: String(loaded.binanceSettings?.accountId || defaults.binanceSettings.accountId || "").trim(),
-        accountName: String(loaded.binanceSettings?.accountName || defaults.binanceSettings.accountName || "").trim(),
-        minUsd: Math.max(0.5, Number(loaded.binanceSettings?.minUsd || defaults.binanceSettings.minUsd || 1)),
-      },
+      paymentDefaultsV2Applied: true,
+      jeebSettings: !loaded.paymentDefaultsV2Applied
+        ? {
+            ...defaults.jeebSettings,
+            enabled: loaded.jeebSettings?.enabled !== undefined ? Boolean(loaded.jeebSettings.enabled) : true,
+            accountId:
+              loaded.jeebSettings?.accountId && loaded.jeebSettings.accountId !== "3093092"
+                ? String(loaded.jeebSettings.accountId).trim()
+                : defaults.jeebSettings.accountId,
+            altAccountId: String(loaded.jeebSettings?.altAccountId || defaults.jeebSettings.altAccountId || "3093092").trim(),
+            accountName: defaults.jeebSettings.accountName,
+            yerPerUsd: defaults.jeebSettings.yerPerUsd,
+            minYer: defaults.jeebSettings.minYer,
+            ...(loaded.jeebSettings?.webhookToken ? { webhookToken: String(loaded.jeebSettings.webhookToken).trim() } : {}),
+          }
+        : {
+            ...defaults.jeebSettings,
+            ...(loaded.jeebSettings || {}),
+            enabled: loaded.jeebSettings?.enabled !== undefined ? Boolean(loaded.jeebSettings.enabled) : true,
+            accountId: String(loaded.jeebSettings?.accountId ?? defaults.jeebSettings.accountId ?? "").trim(),
+            altAccountId: String(loaded.jeebSettings?.altAccountId ?? defaults.jeebSettings.altAccountId ?? "3093092").trim(),
+            accountName: String(loaded.jeebSettings?.accountName ?? defaults.jeebSettings.accountName ?? "ياسين علي اليمني").trim(),
+            yerPerUsd: Math.max(1, Number(loaded.jeebSettings?.yerPerUsd || defaults.jeebSettings.yerPerUsd || 550)),
+            minYer: Math.max(1, Number(loaded.jeebSettings?.minYer || defaults.jeebSettings.minYer || 50)),
+          },
+      kuraimiSettings: !loaded.paymentDefaultsV2Applied
+        ? { ...defaults.kuraimiSettings }
+        : {
+            ...defaults.kuraimiSettings,
+            ...(loaded.kuraimiSettings || {}),
+            enabled: loaded.kuraimiSettings?.enabled !== undefined ? Boolean(loaded.kuraimiSettings.enabled) : true,
+            accountId: String(loaded.kuraimiSettings?.accountId || defaults.kuraimiSettings.accountId || "2220170").trim(),
+            accountName: String(loaded.kuraimiSettings?.accountName || defaults.kuraimiSettings.accountName || "متجر لونكس").trim(),
+            yerPerUsd: Math.max(1, Number(loaded.kuraimiSettings?.yerPerUsd || defaults.kuraimiSettings.yerPerUsd || 550)),
+            minYer: Math.max(1, Number(loaded.kuraimiSettings?.minYer || defaults.kuraimiSettings.minYer || 50)),
+          },
+      kuraimiBankSettings: !loaded.paymentDefaultsV2Applied
+        ? { ...defaults.kuraimiBankSettings }
+        : {
+            ...defaults.kuraimiBankSettings,
+            ...(loaded.kuraimiBankSettings || {}),
+            enabled: loaded.kuraimiBankSettings?.enabled !== undefined ? Boolean(loaded.kuraimiBankSettings.enabled) : true,
+            accountId: String(loaded.kuraimiBankSettings?.accountId || defaults.kuraimiBankSettings.accountId || "3068499525").trim(),
+            accountName: String(loaded.kuraimiBankSettings?.accountName || defaults.kuraimiBankSettings.accountName || "ياسين محمد احمد اليمني").trim(),
+            yerPerUsd: Math.max(1, Number(loaded.kuraimiBankSettings?.yerPerUsd || defaults.kuraimiBankSettings.yerPerUsd || 550)),
+            minYer: Math.max(1, Number(loaded.kuraimiBankSettings?.minYer || defaults.kuraimiBankSettings.minYer || 50)),
+          },
+      binanceSettings: !loaded.paymentDefaultsV2Applied
+        ? { ...defaults.binanceSettings }
+        : {
+            ...defaults.binanceSettings,
+            ...(loaded.binanceSettings || {}),
+            enabled: loaded.binanceSettings?.enabled !== undefined ? Boolean(loaded.binanceSettings.enabled) : true,
+            accountId: String(loaded.binanceSettings?.accountId || defaults.binanceSettings.accountId || "979688758").trim(),
+            accountName: String(loaded.binanceSettings?.accountName || defaults.binanceSettings.accountName || "Yassin AL yemeni").trim(),
+            minUsd: Math.max(0.5, Number(loaded.binanceSettings?.minUsd || defaults.binanceSettings.minUsd || 1)),
+          },
       starsSettings: {
         ...defaults.starsSettings,
         ...(loaded.starsSettings || {}),
+        enabled: loaded.starsSettings?.enabled !== undefined ? Boolean(loaded.starsSettings.enabled) : true,
         starsPerUsd: Math.max(10, Math.round(Number(loaded.starsSettings?.starsPerUsd || defaults.starsSettings.starsPerUsd || 50))),
+      },
+      cryptoSettings: {
+        ...defaults.cryptoSettings,
+        ...(loaded.cryptoSettings || {}),
+        enabled: loaded.cryptoSettings?.enabled !== undefined ? Boolean(loaded.cryptoSettings.enabled) : true,
       },
       smsProviders: cleanSavedSms,
       tgReadyProviders: mergedTgProviders,
@@ -885,14 +940,20 @@ class AppStore {
   getJeebSettings() {
     const saved = this.config?.jeebSettings || {};
     const envAcc = String(process.env.JEEB_ACCOUNT_ID || "").trim();
-    const savedAcc = String(saved.accountId || "").trim();
+    const savedAcc = saved.accountId !== undefined ? String(saved.accountId || "").trim() : envAcc;
     const DUMMY_ACCS = new Set(["123456789", "777000111", "000000000"]);
-    const accountId = (savedAcc && !DUMMY_ACCS.has(savedAcc)) ? savedAcc : (!DUMMY_ACCS.has(envAcc) ? envAcc : "");
+    const accountId = (savedAcc && !DUMMY_ACCS.has(savedAcc)) ? savedAcc : "";
+    const altRaw = saved.altAccountId !== undefined
+      ? String(saved.altAccountId || "").trim()
+      : String(process.env.JEEB_ALT_ACCOUNT_ID || "3093092").trim();
+    const altAccountId = (altRaw && !DUMMY_ACCS.has(altRaw)) ? altRaw : "";
     return {
+      enabled: saved.enabled !== undefined ? Boolean(saved.enabled) : true,
       accountId,
-      accountName: String(saved.accountName || process.env.JEEB_ACCOUNT_NAME || "").trim(),
-      yerPerUsd: Math.max(1, Number(saved.yerPerUsd || process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 535)),
-      minYer: Math.max(1, Number(saved.minYer || process.env.JEEB_MIN_YER || 200)),
+      altAccountId,
+      accountName: String(saved.accountName ?? process.env.JEEB_ACCOUNT_NAME ?? "ياسين علي اليمني").trim(),
+      yerPerUsd: Math.max(1, Number(saved.yerPerUsd || process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 550)),
+      minYer: Math.max(1, Number(saved.minYer || process.env.JEEB_MIN_YER || 50)),
       hasRuntimeWebhookToken: Boolean(String(saved.webhookToken || "").trim()),
     };
   }
@@ -942,14 +1003,22 @@ class AppStore {
       : {};
     const current = this.getJeebSettings();
     const next = {
+      enabled: current.enabled,
       accountId: current.accountId,
+      altAccountId: current.altAccountId,
       accountName: current.accountName,
       yerPerUsd: current.yerPerUsd,
       minYer: current.minYer,
       ...(saved.webhookToken ? { webhookToken: String(saved.webhookToken).trim() } : {}),
     };
+    if (updates.enabled !== undefined) {
+      next.enabled = Boolean(updates.enabled);
+    }
     if (updates.accountId !== undefined) {
       next.accountId = String(updates.accountId || "").trim();
+    }
+    if (updates.altAccountId !== undefined) {
+      next.altAccountId = String(updates.altAccountId || "").trim();
     }
     if (updates.accountName !== undefined) {
       next.accountName = String(updates.accountName || "").trim();
@@ -960,7 +1029,7 @@ class AppStore {
     }
     if (updates.minYer !== undefined) {
       const min = Number(updates.minYer);
-      if (Number.isFinite(min) && min >= 1) next.minYer = min;
+      if (Number.isFinite(min) && min >= 1) next.minYer = Math.round(min);
     }
     if (updates.webhookToken !== undefined) {
       next.webhookToken = String(updates.webhookToken || "").trim();
@@ -972,27 +1041,29 @@ class AppStore {
 
   getKuraimiSettings() {
     const saved = this.config?.kuraimiSettings || {};
-    const jeeb = this.getJeebSettings();
-    const envAcc = String(process.env.KURAIMI_POS_NUMBER || process.env.KURAIMI_ACCOUNT_ID || "").trim();
+    const envAcc = String(process.env.KURAIMI_POS_NUMBER || "2220170").trim();
     const savedAcc = String(saved.accountId || "").trim();
     const DUMMY_ACCS = new Set(["123456789", "777000111", "000000000"]);
     const accountId = (savedAcc && !DUMMY_ACCS.has(savedAcc)) ? savedAcc : (!DUMMY_ACCS.has(envAcc) ? envAcc : "");
     return {
+      enabled: saved.enabled !== undefined ? Boolean(saved.enabled) : true,
       accountId,
-      accountName: String(saved.accountName || process.env.KURAIMI_POS_NAME || process.env.KURAIMI_ACCOUNT_NAME || "").trim(),
-      yerPerUsd: Math.max(1, Number(saved.yerPerUsd || process.env.KURAIMI_YER_PER_USD || jeeb.yerPerUsd || 535)),
-      minYer: Math.max(1, Number(saved.minYer || process.env.KURAIMI_MIN_YER || jeeb.minYer || 200)),
+      accountName: String(saved.accountName ?? process.env.KURAIMI_POS_NAME ?? "متجر لونكس").trim(),
+      yerPerUsd: Math.max(1, Number(saved.yerPerUsd || process.env.KURAIMI_YER_PER_USD || process.env.JEEB_YER_PER_USD || 550)),
+      minYer: Math.max(1, Number(saved.minYer || process.env.KURAIMI_MIN_YER || process.env.JEEB_MIN_YER || 50)),
     };
   }
 
   updateKuraimiSettings(updates = {}) {
     const current = this.getKuraimiSettings();
     const next = {
+      enabled: current.enabled,
       accountId: current.accountId,
       accountName: current.accountName,
       yerPerUsd: current.yerPerUsd,
       minYer: current.minYer,
     };
+    if (updates.enabled !== undefined) next.enabled = Boolean(updates.enabled);
     if (updates.accountId !== undefined) next.accountId = String(updates.accountId || "").trim();
     if (updates.accountName !== undefined) next.accountName = String(updates.accountName || "").trim();
     if (updates.yerPerUsd !== undefined) {
@@ -1008,15 +1079,56 @@ class AppStore {
     return this.getKuraimiSettings();
   }
 
-  getBinanceSettings() {
-    const saved = this.config?.binanceSettings || {};
-    const envAcc = String(process.env.BINANCE_PAY_ID || process.env.BINANCE_ACCOUNT_ID || "").trim();
+  getKuraimiBankSettings() {
+    const saved = this.config?.kuraimiBankSettings || {};
+    const envAcc = String(process.env.KURAIMI_BANK_ACCOUNT || process.env.KURAIMI_ACCOUNT_ID || "3068499525").trim();
     const savedAcc = String(saved.accountId || "").trim();
     const DUMMY_ACCS = new Set(["123456789", "777000111", "000000000"]);
     const accountId = (savedAcc && !DUMMY_ACCS.has(savedAcc)) ? savedAcc : (!DUMMY_ACCS.has(envAcc) ? envAcc : "");
     return {
+      enabled: saved.enabled !== undefined ? Boolean(saved.enabled) : true,
       accountId,
-      accountName: String(saved.accountName || process.env.BINANCE_ACCOUNT_NAME || "").trim(),
+      accountName: String(saved.accountName ?? process.env.KURAIMI_BANK_NAME ?? process.env.KURAIMI_ACCOUNT_NAME ?? "ياسين محمد احمد اليمني").trim(),
+      yerPerUsd: Math.max(1, Number(saved.yerPerUsd || process.env.KURAIMI_BANK_YER_PER_USD || process.env.YER_PER_USD || 550)),
+      minYer: Math.max(1, Number(saved.minYer || process.env.KURAIMI_BANK_MIN_YER || 50)),
+    };
+  }
+
+  updateKuraimiBankSettings(updates = {}) {
+    const current = this.getKuraimiBankSettings();
+    const next = {
+      enabled: current.enabled,
+      accountId: current.accountId,
+      accountName: current.accountName,
+      yerPerUsd: current.yerPerUsd,
+      minYer: current.minYer,
+    };
+    if (updates.enabled !== undefined) next.enabled = Boolean(updates.enabled);
+    if (updates.accountId !== undefined) next.accountId = String(updates.accountId || "").trim();
+    if (updates.accountName !== undefined) next.accountName = String(updates.accountName || "").trim();
+    if (updates.yerPerUsd !== undefined) {
+      const rate = Number(updates.yerPerUsd);
+      if (Number.isFinite(rate) && rate >= 1) next.yerPerUsd = rate;
+    }
+    if (updates.minYer !== undefined) {
+      const min = Number(updates.minYer);
+      if (Number.isFinite(min) && min >= 1) next.minYer = Math.round(min);
+    }
+    this.config.kuraimiBankSettings = next;
+    this.persistAll({ immediate: true });
+    return this.getKuraimiBankSettings();
+  }
+
+  getBinanceSettings() {
+    const saved = this.config?.binanceSettings || {};
+    const envAcc = String(process.env.BINANCE_PAY_ID || process.env.BINANCE_ACCOUNT_ID || "979688758").trim();
+    const savedAcc = String(saved.accountId || "").trim();
+    const DUMMY_ACCS = new Set(["123456789", "777000111", "000000000"]);
+    const accountId = (savedAcc && !DUMMY_ACCS.has(savedAcc)) ? savedAcc : (!DUMMY_ACCS.has(envAcc) ? envAcc : "");
+    return {
+      enabled: saved.enabled !== undefined ? Boolean(saved.enabled) : true,
+      accountId,
+      accountName: String(saved.accountName ?? process.env.BINANCE_ACCOUNT_NAME ?? "Yassin AL yemeni").trim(),
       minUsd: Math.max(0.5, Number(saved.minUsd || process.env.BINANCE_MIN_USD || 1)),
     };
   }
@@ -1024,10 +1136,12 @@ class AppStore {
   updateBinanceSettings(updates = {}) {
     const current = this.getBinanceSettings();
     const next = {
+      enabled: current.enabled,
       accountId: current.accountId,
       accountName: current.accountName,
       minUsd: current.minUsd,
     };
+    if (updates.enabled !== undefined) next.enabled = Boolean(updates.enabled);
     if (updates.accountId !== undefined) next.accountId = String(updates.accountId || "").trim();
     if (updates.accountName !== undefined) next.accountName = String(updates.accountName || "").trim();
     if (updates.minUsd !== undefined) {
@@ -1042,6 +1156,7 @@ class AppStore {
   getStarsSettings() {
     const saved = this.config?.starsSettings || {};
     return {
+      enabled: saved.enabled !== undefined ? Boolean(saved.enabled) : true,
       starsPerUsd: Math.max(10, Math.round(Number(saved.starsPerUsd || process.env.STARS_PER_USD || 50))),
     };
   }
@@ -1049,6 +1164,7 @@ class AppStore {
   updateStarsSettings(updates = {}) {
     const current = this.getStarsSettings();
     const next = { ...current };
+    if (updates.enabled !== undefined) next.enabled = Boolean(updates.enabled);
     if (updates.starsPerUsd !== undefined) {
       const val = Math.round(Number(updates.starsPerUsd));
       if (Number.isFinite(val) && val >= 10 && val <= 500) {
@@ -1058,6 +1174,22 @@ class AppStore {
     this.config.starsSettings = next;
     this.persistAll({ immediate: true });
     return this.getStarsSettings();
+  }
+
+  getCryptoSettings() {
+    const saved = this.config?.cryptoSettings || {};
+    return {
+      enabled: saved.enabled !== undefined ? Boolean(saved.enabled) : true,
+    };
+  }
+
+  updateCryptoSettings(updates = {}) {
+    const current = this.getCryptoSettings();
+    const next = { ...current };
+    if (updates.enabled !== undefined) next.enabled = Boolean(updates.enabled);
+    this.config.cryptoSettings = next;
+    this.persistAll({ immediate: true });
+    return this.getCryptoSettings();
   }
 
   getReceivedGatewayPayments(method = "") {
@@ -1082,7 +1214,7 @@ class AppStore {
     const m = String(method || "").trim().toLowerCase();
     const tx = String(normalizedTxId || "").trim().toLowerCase();
     if (!m || !tx) return null;
-    const isPhoneAmount = m === "jeeb" || m === "kuraimi_pos";
+    const isPhoneAmount = m === "jeeb" || m === "kuraimi_pos" || m === "kuraimi_bank";
     const list = this.getReceivedGatewayPayments(m);
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const rec = list[i];

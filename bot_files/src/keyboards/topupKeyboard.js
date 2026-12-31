@@ -1,17 +1,40 @@
 const { t } = require("../locales");
 
-function getTopupHomeKeyboard(lang = "ar") {
+function getTopupHomeKeyboard(lang = "ar", appStore = null) {
   const isAr = lang === "ar";
-  return {
-    inline_keyboard: [
-      [{ text: isAr ? "📲 محفظة جيب" : "📲 Jaib Wallet", callback_data: "topup:auto:jeeb" }],
-      [{ text: isAr ? "🏪 نقطة مشتريات كريمي" : "🏪 Kuraimi POS", callback_data: "topup:auto:kuraimi_pos" }],
-      [{ text: isAr ? "💸 Binance Pay (ID)" : "💸 Binance Pay (ID)", callback_data: "topup:auto:binance" }],
-      [{ text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "topup:auto:stars" }],
-      [{ text: isAr ? "🪙 الشحن عبر العملات الرقمية" : "🪙 Pay with Crypto", callback_data: "topup:auto:crypto" }],
-      [{ text: isAr ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:main" }],
-    ],
+  const isEnabled = (key) => {
+    if (!appStore) return true;
+    if (key === "jeeb" && typeof appStore.getJeebSettings === "function") return appStore.getJeebSettings()?.enabled !== false;
+    if (key === "kuraimi_bank" && typeof appStore.getKuraimiBankSettings === "function") return appStore.getKuraimiBankSettings()?.enabled !== false;
+    if (key === "kuraimi_pos" && typeof appStore.getKuraimiSettings === "function") return appStore.getKuraimiSettings()?.enabled !== false;
+    if (key === "binance" && typeof appStore.getBinanceSettings === "function") return appStore.getBinanceSettings()?.enabled !== false;
+    if (key === "stars" && typeof appStore.getStarsSettings === "function") return appStore.getStarsSettings()?.enabled !== false;
+    if (key === "crypto" && typeof appStore.getCryptoSettings === "function") return appStore.getCryptoSettings()?.enabled !== false;
+    return true;
   };
+
+  const inline_keyboard = [];
+  if (isEnabled("jeeb")) {
+    inline_keyboard.push([{ text: isAr ? "📲 محفظة جيب (تلقائي)" : "📲 Jaib Wallet (Auto)", callback_data: "topup:auto:jeeb" }]);
+  }
+  if (isEnabled("kuraimi_bank")) {
+    inline_keyboard.push([{ text: isAr ? "🏦 حساب بنك الكريمي" : "🏦 Kuraimi Bank Account", callback_data: "topup:auto:kuraimi_bank" }]);
+  }
+  if (isEnabled("kuraimi_pos")) {
+    inline_keyboard.push([{ text: isAr ? "🏪 نقطة مشتريات كريمي" : "🏪 Kuraimi POS", callback_data: "topup:auto:kuraimi_pos" }]);
+  }
+  if (isEnabled("binance")) {
+    inline_keyboard.push([{ text: isAr ? "💸 Binance Pay (ID)" : "💸 Binance Pay (ID)", callback_data: "topup:auto:binance" }]);
+  }
+  if (isEnabled("stars")) {
+    inline_keyboard.push([{ text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "topup:auto:stars" }]);
+  }
+  if (isEnabled("crypto")) {
+    inline_keyboard.push([{ text: isAr ? "🪙 الشحن عبر العملات الرقمية" : "🪙 Pay with Crypto", callback_data: "topup:auto:crypto" }]);
+  }
+  inline_keyboard.push([{ text: isAr ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:main" }]);
+
+  return { inline_keyboard };
 }
 
 function getSaudiTopupKeyboard(lang = "ar") {
@@ -38,8 +61,8 @@ function getYemenTopupKeyboard(lang = "ar") {
         { text: "📲 YOU", callback_data: "topup:placeholder:you" },
       ],
       [
-        { text: lang === "ar" ? "💰 كريمي" : "💰 Kuraimi", callback_data: "topup:placeholder:kurimi" },
-        { text: lang === "ar" ? "🏦 تحويل محلي" : "🏦 Local Transfer", callback_data: "topup:placeholder:yemen_local" },
+        { text: lang === "ar" ? "💰 كريمي" : "💰 Kuraimi", callback_data: "topup:auto:kuraimi_bank" },
+        { text: lang === "ar" ? "📲 جيب" : "📲 Jaib", callback_data: "topup:auto:jeeb" },
       ],
       [{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }],
     ],

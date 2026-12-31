@@ -9,6 +9,7 @@ const LINE = "━━━━━━━━━━━━━━━━━━━";
 
 const WALLET_DEFS = [
   { key: "jeeb", labelAr: "محفظة جيب", icon: "📲", currency: "YER" },
+  { key: "kuraimi_bank", labelAr: "حساب بنك الكريمي", icon: "🏦", currency: "YER" },
   { key: "kuraimi_pos", labelAr: "نقطة مشتريات كريمي", icon: "🏪", currency: "YER" },
   { key: "binance", labelAr: "باينانس باي (ID)", icon: "💸", currency: "USD" },
   { key: "stars", labelAr: "نجوم تيليجرام", icon: "⭐", currency: "XTR" },
@@ -43,13 +44,14 @@ function getYerPerUsd(appStore = null) {
   const jeebSettings = appStore && typeof appStore.getJeebSettings === "function"
     ? appStore.getJeebSettings()
     : {};
-  return Math.max(1, Number(jeebSettings.yerPerUsd || process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 535));
+  return Math.max(1, Number(jeebSettings.yerPerUsd || process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 550));
 }
 
 function normalizeWalletKey(raw) {
   const s = String(raw || "").toLowerCase().trim();
   if (!s) return "cash_other";
   if (s.includes("jeeb") || s.includes("jaib") || s.includes("جيب")) return "jeeb";
+  if (s.includes("kuraimi_bank") || s.includes("حساب بنك الكريمي") || s.includes("حساب الكريمي")) return "kuraimi_bank";
   if (s.includes("kuraimi") || s.includes("كريمي")) return "kuraimi_pos";
   if (s.includes("binance") || s.includes("باينانس")) return "binance";
   if (s.includes("star") || s.includes("xtr") || s.includes("نجوم")) return "stars";

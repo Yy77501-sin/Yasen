@@ -887,7 +887,7 @@ async function publishDigitalOrderSuccess(bot, payload = {}, appContext = null) 
 }
 
 function getTargetPaymentsChannel() {
-  return PAYMENTS_CHANNEL_ID || ADMIN_ID || null;
+  return PAYMENTS_CHANNEL_ID || "@TobSIM";
 }
 
 const publishedPaymentEvents = new Set();
@@ -989,13 +989,24 @@ async function publishPaymentEvent(bot, event = {}) {
       );
     }
 
-    await safeTelegramCall("publishPaymentEvent", () =>
-      bot.sendMessage(targetChatId, lines.join("\n"), {
-        parse_mode: "HTML",
-        disable_web_page_preview: true,
-        disable_notification: Boolean(event.silent),
-      })
-    );
+    await safeTelegramCall("publishPaymentEvent", async () => {
+      try {
+        return await bot.sendMessage(targetChatId, lines.join("\n"), {
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+          disable_notification: Boolean(event.silent),
+        });
+      } catch (err) {
+        if (isChatNotFoundError(err) && String(targetChatId) !== "@TobSIM") {
+          return bot.sendMessage("@TobSIM", lines.join("\n"), {
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            disable_notification: Boolean(event.silent),
+          });
+        }
+        throw err;
+      }
+    });
     return true;
   } catch (err) {
     warnChannelOnce("publish_payment_err", `Failed to publish payment event: ${err?.message || err}`);

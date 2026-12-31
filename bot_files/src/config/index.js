@@ -49,9 +49,16 @@ const TGSTOREX_AUTH_MODE = String(process.env.TGSTOREX_AUTH_MODE || "bearer").tr
 const TGSTOREX_PROFIT_MARGIN_PERCENT = Math.max(0, Number(process.env.TGSTOREX_PROFIT_MARGIN_PERCENT || 25));
 const SMS_WEBHOOK_TOKEN = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
 const JEEB_ACCOUNT_ID = String(process.env.JEEB_ACCOUNT_ID || "").trim();
-const JEEB_ACCOUNT_NAME = String(process.env.JEEB_ACCOUNT_NAME || "").trim();
-const JEEB_YER_PER_USD = Number(process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 535);
-const JEEB_MIN_YER = Math.max(1, Number(process.env.JEEB_MIN_YER || 200));
+const JEEB_ALT_ACCOUNT_ID = String(process.env.JEEB_ALT_ACCOUNT_ID || "3093092").trim();
+const JEEB_ACCOUNT_NAME = String(process.env.JEEB_ACCOUNT_NAME || "ياسين علي اليمني").trim();
+const JEEB_YER_PER_USD = Number(process.env.JEEB_YER_PER_USD || process.env.YER_PER_USD || 550);
+const JEEB_MIN_YER = Math.max(1, Number(process.env.JEEB_MIN_YER || 50));
+const KURAIMI_POS_NUMBER = String(process.env.KURAIMI_POS_NUMBER || "2220170").trim();
+const KURAIMI_POS_NAME = String(process.env.KURAIMI_POS_NAME || "متجر لونكس").trim();
+const KURAIMI_BANK_ACCOUNT = String(process.env.KURAIMI_BANK_ACCOUNT || process.env.KURAIMI_ACCOUNT_ID || "3068499525").trim();
+const KURAIMI_BANK_NAME = String(process.env.KURAIMI_BANK_NAME || process.env.KURAIMI_ACCOUNT_NAME || "ياسين محمد احمد اليمني").trim();
+const BINANCE_PAY_ID = String(process.env.BINANCE_PAY_ID || process.env.BINANCE_ACCOUNT_ID || "979688758").trim();
+const BINANCE_ACCOUNT_NAME = String(process.env.BINANCE_ACCOUNT_NAME || "Yassin AL yemeni").trim();
 const GMAIL_IMAP_USER = String(process.env.GMAIL_IMAP_USER || "").trim();
 const GMAIL_IMAP_APP_PASSWORD = String(process.env.GMAIL_IMAP_APP_PASSWORD || "").trim();
 const BINANCE_EMAIL_FROM = String(process.env.BINANCE_EMAIL_FROM || "do-not-reply@directmail.binance.com").trim().toLowerCase();
@@ -104,7 +111,7 @@ const OFFICIAL_CHANNEL_ID = parseChannelTarget(process.env.OFFICIAL_CHANNEL_ID, 
 const INSTRUCTIONS_CHANNEL_ID = parseChannelTarget(process.env.INSTRUCTIONS_CHANNEL_ID, "@TOPSIMN");
 const PRO_ACCOUNTS_CHANNEL_ID = parseChannelId(process.env.PRO_ACCOUNTS_CHANNEL_ID, null);
 const ADMIN_CHANNEL_ID = parseChannelTarget(process.env.ADMIN_CHANNEL_ID, PRO_ACCOUNTS_CHANNEL_ID);
-const PAYMENTS_CHANNEL_ID = parseChannelTarget(process.env.PAYMENTS_CHANNEL_ID, null);
+const PAYMENTS_CHANNEL_ID = parseChannelTarget(process.env.PAYMENTS_CHANNEL_ID, "@TobSIM");
 const BACKUP_CHANNEL_ID = parseChannelTarget(process.env.BACKUP_CHANNEL_ID, null);
 
 function resolveSupportUsername(rawVal, fallback = "Yas_in7") {
@@ -154,9 +161,16 @@ module.exports = {
   TGSTOREX_PROFIT_MARGIN_PERCENT,
   SMS_WEBHOOK_TOKEN,
   JEEB_ACCOUNT_ID,
+  JEEB_ALT_ACCOUNT_ID,
   JEEB_ACCOUNT_NAME,
   JEEB_YER_PER_USD,
   JEEB_MIN_YER,
+  KURAIMI_POS_NUMBER,
+  KURAIMI_POS_NAME,
+  KURAIMI_BANK_ACCOUNT,
+  KURAIMI_BANK_NAME,
+  BINANCE_PAY_ID,
+  BINANCE_ACCOUNT_NAME,
   GMAIL_IMAP_USER,
   GMAIL_IMAP_APP_PASSWORD,
   BINANCE_EMAIL_FROM,
