@@ -898,9 +898,28 @@ class AppStore {
   }
 
   getEffectiveSmsWebhookToken() {
-    const envToken = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
+    const cleanTok = (v) =>
+      String(v || "")
+        .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00a0\r\n]/g, "")
+        .trim()
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .trim();
+    const envToken = cleanTok(process.env.SMS_WEBHOOK_TOKEN);
     if (envToken) return envToken;
-    return String(this.config?.jeebSettings?.webhookToken || "").trim();
+    const savedToken = cleanTok(this.config?.jeebSettings?.webhookToken);
+    if (savedToken) return savedToken;
+    const botToken = String(process.env.BOT_TOKEN || "").trim();
+    if (botToken) {
+      const stable = `vx_${crypto.createHmac("sha256", botToken).update("topsim:sms-webhook-token:v1").digest("hex").slice(0, 32)}`;
+      return stable;
+    }
+    return "";
+  }
+
+  ensureJeebWebhookToken() {
+    const current = this.getEffectiveSmsWebhookToken();
+    if (current) return current;
+    return this.generateJeebWebhookToken();
   }
 
   generateJeebWebhookToken() {

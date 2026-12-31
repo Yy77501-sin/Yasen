@@ -1011,8 +1011,13 @@ function resolveWebhookBaseUrl() {
 }
 
 function getEffectiveTokenSafe(appStore) {
-  const envTok = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
+  const envTok = String(process.env.SMS_WEBHOOK_TOKEN || "")
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00a0\r\n]/g, "")
+    .trim();
   if (envTok) return envTok;
+  if (appStore && typeof appStore.ensureJeebWebhookToken === "function") {
+    return String(appStore.ensureJeebWebhookToken() || "").trim();
+  }
   return appStore && typeof appStore.getEffectiveSmsWebhookToken === "function"
     ? String(appStore.getEffectiveSmsWebhookToken() || "").trim()
     : "";
@@ -1021,10 +1026,7 @@ function getEffectiveTokenSafe(appStore) {
 function buildJeebAdminHub(appStore) {
   const settings = appStore.getJeebSettings();
   const baseUrl = resolveWebhookBaseUrl();
-  let effectiveToken = getEffectiveTokenSafe(appStore);
-  if (!effectiveToken && appStore && typeof appStore.generateJeebWebhookToken === "function") {
-    effectiveToken = appStore.generateJeebWebhookToken();
-  }
+  const effectiveToken = getEffectiveTokenSafe(appStore);
   const jeebBaseUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
   const webhookUrl = effectiveToken ? `${jeebBaseUrl}?token=${effectiveToken}` : jeebBaseUrl;
   const envTokenSet = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
@@ -1088,7 +1090,7 @@ function buildJeebAdminHub(appStore) {
           { text: "🧪 اختبار قراءة رسالة", callback_data: "admin:jeeb_test_parse" },
         ],
         [
-          { text: "🔑 عرض/تجديد رمز الأمان", callback_data: "admin:jeeb_gen_token" },
+          { text: "🔑 عرض الرمز الحالي", callback_data: "admin:jeeb_show_token" },
           { text: "📲 رابط وقيم جيب (Jaib)", callback_data: "admin:jeeb_guide_jaib", style: "primary" },
         ],
         [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
@@ -1176,10 +1178,7 @@ function buildMacroDroidGuideText(appStore = null) {
   const smsUrl = baseUrl ? `${baseUrl}/webhook/sms` : "https://your-bot.onrender.com/webhook/sms";
   const jeebUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
   const kuraimiUrl = baseUrl ? `${baseUrl}/webhook/kuraimi` : "https://your-bot.onrender.com/webhook/kuraimi";
-  let token = getEffectiveTokenSafe(appStore);
-  if (!token && appStore && typeof appStore.generateJeebWebhookToken === "function") {
-    token = appStore.generateJeebWebhookToken();
-  }
+  const token = getEffectiveTokenSafe(appStore);
   const directSmsUrl = token ? `${smsUrl}?token=${token}` : `${smsUrl}?token=YOUR_TOKEN`;
   const directJeebUrl = token ? `${jeebUrl}?token=${token}` : `${jeebUrl}?token=YOUR_TOKEN`;
   const directKuraimiUrl = token ? `${kuraimiUrl}?token=${token}` : `${kuraimiUrl}?token=YOUR_TOKEN`;
@@ -1220,10 +1219,7 @@ function buildMacroDroidGuideText(appStore = null) {
 function buildJeebMacroDroidOnlyGuide(appStore = null) {
   const baseUrl = resolveWebhookBaseUrl();
   const jeebUrl = baseUrl ? `${baseUrl}/webhook/jeeb` : "https://your-bot.onrender.com/webhook/jeeb";
-  let token = getEffectiveTokenSafe(appStore);
-  if (!token && appStore && typeof appStore.generateJeebWebhookToken === "function") {
-    token = appStore.generateJeebWebhookToken();
-  }
+  const token = getEffectiveTokenSafe(appStore);
   const directJeebUrl = token ? `${jeebUrl}?token=${token}` : `${jeebUrl}?token=YOUR_TOKEN`;
 
   const text = [
@@ -1235,7 +1231,7 @@ function buildJeebMacroDroidOnlyGuide(appStore = null) {
     "2️⃣ <b>بيانات الطلب (HTTP Request Action):</b>",
     "• <b>Method:</b> <code>POST</code>",
     "• <b>Content Type:</b> <code>application/json</code>",
-    `• <b>Header (اختياري لأنه مضاف بالرابط):</b>\n  الاسم: <code>X-Webhook-Token</code>\n  القيمة: <code>${escapeHtml(token || "YOUR_TOKEN")}</code>`,
+    `• <b>Header (اتركه فارغاً إذا استخدمت الرابط أعلاه كما هو — لا تضع رمزاً قديماً في Header):</b>\n  <code>X-Webhook-Token</code> = <code>${escapeHtml(token || "YOUR_TOKEN")}</code>`,
     "",
     "3️⃣ <b>محتوى الرسالة (Request Body):</b>",
     "<code>{\n  \"method\": \"jeeb\",\n  \"app\": \"Jaib\",\n  \"sender\": \"{sms_number}\",\n  \"title\": \"{not_title}\",\n  \"text\": \"{notification} {sms_body}\"\n}</code>",
@@ -1244,14 +1240,14 @@ function buildJeebMacroDroidOnlyGuide(appStore = null) {
     "• <code>Notification Received</code> ← اختر تطبيق <b>Jaib</b>",
     "• <code>SMS Received</code> ← إذا وصلك إشعار من مرسل اسمه <b>Jaib</b>",
     "",
-    "💡 <i>ملاحظة 401: إذا ظهرت رسالة 401 فهذا يعني أن الرابط لم يحتوِ على <code>?token=...</code> المطابق أعلاه — انسخ الرابط أعلاه بالكامل وألصقه في URL وسيتصل فوراً.</i>",
+    "💡 <i>تنبيه مهم: رمز الأمان ثابت الآن ولا يتغير إلا إذا ضغطت زر «🔄 تغيير الرمز». فقط انسخ الرابط أعلاه وألصقه في خانة URL.</i>",
   ].join("\n");
 
   return {
     text,
     keyboard: {
       inline_keyboard: [
-        [{ text: "🔑 عرض/تجديد رمز الأمان", callback_data: "admin:jeeb_gen_token" }],
+        [{ text: "🔑 عرض الرمز الحالي", callback_data: "admin:jeeb_show_token" }],
         [{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }],
       ],
     },
@@ -1261,11 +1257,8 @@ function buildJeebMacroDroidOnlyGuide(appStore = null) {
 function buildMacroDroidHub(appStore) {
   const baseUrl = resolveWebhookBaseUrl();
   const smsUrl = baseUrl ? `${baseUrl}/webhook/sms` : "https://your-bot.onrender.com/webhook/sms";
-  let token = getEffectiveTokenSafe(appStore);
+  const token = getEffectiveTokenSafe(appStore);
   const envTokenSet = Boolean(String(process.env.SMS_WEBHOOK_TOKEN || "").trim());
-  if (!token && appStore && typeof appStore.generateJeebWebhookToken === "function") {
-    token = appStore.generateJeebWebhookToken();
-  }
   const directSmsUrl = token ? `${smsUrl}?token=${token}` : `${smsUrl}?token=YOUR_TOKEN`;
   const attempts = typeof appStore?.getWebhookAttempts === "function" ? appStore.getWebhookAttempts(5) : [];
   const jeebCount = typeof appStore?.getReceivedGatewayPayments === "function" ? appStore.getReceivedGatewayPayments("jeeb").length : 0;
@@ -1304,7 +1297,7 @@ function buildMacroDroidHub(appStore) {
         [{ text: "📘 عرض شرح الإعداد و Body JSON", callback_data: "admin:jeeb_guide", style: "primary" }],
         [
           { text: "🧪 اختبار المعالج الآن", callback_data: "admin:macrodroid_test", style: "success" },
-          { text: "🔑 عرض/تجديد الرمز", callback_data: "admin:jeeb_gen_token" },
+          { text: "🔑 عرض الرمز الحالي", callback_data: "admin:jeeb_show_token" },
         ],
         [
           { text: "📋 سجل إشعارات جيب", callback_data: "admin:jeeb_incoming" },

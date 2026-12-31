@@ -987,33 +987,82 @@ async function handleAdminCallbacks(bot, query, appStore) {
         );
         return true;
 
+      case "admin:jeeb_show_token":
       case "admin:jeeb_gen_token": {
-        const envToken = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
+        const envToken = String(process.env.SMS_WEBHOOK_TOKEN || "")
+          .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00a0\r\n]/g, "")
+          .trim();
         let activeToken = envToken;
         let sourceLabel = "Render Environment (<code>SMS_WEBHOOK_TOKEN</code>)";
-        if (!envToken && typeof appStore.generateJeebWebhookToken === "function") {
-          activeToken = appStore.generateJeebWebhookToken();
-          sourceLabel = "مولّد تلقائياً ومحفوظ بالبوت ✅";
+        if (!envToken) {
+          activeToken =
+            typeof appStore.ensureJeebWebhookToken === "function"
+              ? appStore.ensureJeebWebhookToken()
+              : typeof appStore.getEffectiveSmsWebhookToken === "function"
+                ? appStore.getEffectiveSmsWebhookToken()
+                : "";
+          sourceLabel = "ثابت ومحفوظ بالبوت ✅ (لا يتغير عند العرض)";
         }
-        await safeTelegramCall("admin.jeebGenToken", () =>
+        await safeTelegramCall("admin.jeebShowToken", () =>
           bot.sendMessage(
             chatId,
             [
-              "🔑 <b>رمز أمان ربط جيب وقارئ الإشعارات</b>",
+              "🔑 <b>رمز أمان ربط جيب وقارئ الإشعارات (الحالي)</b>",
               "━━━━━━━━━━━━━━━━━━━",
               `• <b>المصدر:</b> ${sourceLabel}`,
               `• <b>الرمز (Token):</b>\n<code>${escapeHtml(activeToken)}</code>`,
               "",
               envToken
-                ? "💡 ملاحظة: متغير <code>SMS_WEBHOOK_TOKEN</code> مضبوط في Render وسيُستخدم تلقائياً. يمكنك نسخ الرمز أعلاه أو استخدام الرابط الجاهز في دليل الربط."
-                : "✅ تم توليد وحفظ رمز أمان جديد للبوت فوراً بدون الحاجة لإعادة تشغيل Render! انسخ الرمز أو الرابط الجاهز أدناه:",
+                ? "💡 ملاحظة: متغير <code>SMS_WEBHOOK_TOKEN</code> مضبوط في Render ويُستخدم تلقائياً. يمكنك نسخ الرمز أعلاه أو استخدام الرابط الجاهز في دليل الربط."
+                : "✅ هذا الرمز <b>ثابت الآن</b> ولن يتغير عند إعادة العرض. انسخه كما هو أو افتح «رابط وقيم جيب (Jaib)».",
             ].join("\n"),
             {
               parse_mode: "HTML",
               disable_web_page_preview: true,
               reply_markup: {
                 inline_keyboard: [
-                  [{ text: "📘 عرض الرابط الجاهز ودليل القارئ", callback_data: "admin:jeeb_guide" }],
+                  [{ text: "📲 رابط وقيم جيب (Jaib) الجاهز", callback_data: "admin:jeeb_guide_jaib" }],
+                  ...(!envToken
+                    ? [[{ text: "♻️ توليد رمز جديد (يلغي الرمز السابق)", callback_data: "admin:jeeb_regen_token" }]]
+                    : []),
+                  [{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }],
+                ],
+              },
+            }
+          )
+        );
+        return true;
+      }
+
+      case "admin:jeeb_regen_token": {
+        const envToken = String(process.env.SMS_WEBHOOK_TOKEN || "")
+          .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00a0\r\n]/g, "")
+          .trim();
+        let activeToken = envToken;
+        let sourceLabel = "Render Environment (<code>SMS_WEBHOOK_TOKEN</code>)";
+        if (!envToken && typeof appStore.generateJeebWebhookToken === "function") {
+          activeToken = appStore.generateJeebWebhookToken();
+          sourceLabel = "رمز جديد مولّد ومحفوظ بالبوت ✅";
+        }
+        await safeTelegramCall("admin.jeebRegenToken", () =>
+          bot.sendMessage(
+            chatId,
+            [
+              "♻️ <b>تم توليد رمز أمان جديد لقارئ الإشعارات</b>",
+              "━━━━━━━━━━━━━━━━━━━",
+              `• <b>المصدر:</b> ${sourceLabel}`,
+              `• <b>الرمز الجديد:</b>\n<code>${escapeHtml(activeToken)}</code>`,
+              "",
+              envToken
+                ? "💡 ملاحظة: متغير <code>SMS_WEBHOOK_TOKEN</code> مضبوط في Render لذا يظل هو المعتمد."
+                : "⚠️ حدّث الرابط في MacroDroid بهذا الرمز الجديد الآن.",
+            ].join("\n"),
+            {
+              parse_mode: "HTML",
+              disable_web_page_preview: true,
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: "📲 رابط وقيم جيب (Jaib) الجاهز", callback_data: "admin:jeeb_guide_jaib" }],
                   [{ text: "🔙 العودة لإدارة جيب", callback_data: "admin:jeeb_hub" }],
                 ],
               },

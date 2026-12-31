@@ -547,25 +547,77 @@ function parseGatewaySmsPayload(payload = {}) {
 }
 
 function cleanTokenCandidate(raw) {
-  return String(raw || "").trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+  let s = String(raw || "")
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00a0]/g, "")
+    .replace(/[\r\n\t]+/g, "")
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .trim();
+  if (!s) return "";
+  if (/^https?:\/\//i.test(s) || /[?&](?:token|webhook_token)=/i.test(s)) {
+    try {
+      const normalizedUrl = s.replace(/&amp;/gi, "&");
+      const u = new URL(/^https?:\/\//i.test(normalizedUrl) ? normalizedUrl : `https://dummy.local/${normalizedUrl.replace(/^\/+/, "")}`);
+      const qTok = u.searchParams.get("token") || u.searchParams.get("webhook_token");
+      if (qTok) {
+        s = String(qTok).trim();
+      }
+    } catch (_) {}
+  }
+  s = s
+    .replace(/^(?:x-webhook-token|x-sms-token|x-token|authorization|bearer|token|webhook_token|القيمة)\s*[:=]\s*/i, "")
+    .replace(/^(?:bearer|token)\s+/i, "")
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .replace(/\s+/g, "");
+  return s;
+}
+
+function maskTokenPreview(tok) {
+  const s = String(tok || "");
+  if (!s) return "(فارغ)";
+  if (s.length <= 8) return `${s.slice(0, 2)}*** (طول ${s.length})`;
+  return `${s.slice(0, 6)}...${s.slice(-4)} (طول ${s.length})`;
+}
+
+function extractRequestTokenEntries(req, payload = {}) {
+  const entries = [];
+  const pushEntry = (source, rawVal) => {
+    const cleaned = cleanTokenCandidate(rawVal);
+    if (cleaned) entries.push({ source, token: cleaned });
+  };
+  const authHeader = String(req?.headers?.authorization || req?.headers?.Authorization || "").trim();
+  if (authHeader) {
+    pushEntry("Header Authorization", authHeader);
+  }
+  const headerKeys = [
+    ["x-webhook-token", "Header X-Webhook-Token"],
+    ["x_webhook_token", "Header X_Webhook_Token"],
+    ["x-sms-token", "Header X-SMS-Token"],
+    ["x-token", "Header X-Token"],
+    ["webhook-token", "Header Webhook-Token"],
+    ["token", "Header token"],
+    ["x-api-key", "Header X-Api-Key"],
+  ];
+  for (const [hk, label] of headerKeys) {
+    if (req?.headers?.[hk]) pushEntry(label, req.headers[hk]);
+  }
+  const queryKeys = [
+    ["token", "URL ?token="],
+    ["webhook_token", "URL ?webhook_token="],
+    ["key", "URL ?key="],
+    ["secret", "URL ?secret="],
+  ];
+  for (const [qk, label] of queryKeys) {
+    if (req?.query?.[qk]) pushEntry(label, req.query[qk]);
+  }
+  if (payload?.token) pushEntry("Body token", payload.token);
+  if (payload?.webhook_token) pushEntry("Body webhook_token", payload.webhook_token);
+  return entries;
 }
 
 function extractRequestToken(req, payload = {}) {
-  const authHeader = String(req?.headers?.authorization || req?.headers?.Authorization || "").trim();
-  const bearerToken = /^(?:bearer|token)\s+(.+)$/i.test(authHeader)
-    ? cleanTokenCandidate(authHeader.replace(/^(?:bearer|token)\s+/i, ""))
-    : cleanTokenCandidate(authHeader);
-  const headerToken = cleanTokenCandidate(
-    req?.headers?.["x-webhook-token"] ||
-      req?.headers?.["x-sms-token"] ||
-      req?.headers?.["x-token"] ||
-      req?.headers?.["token"] ||
-      req?.headers?.["x-api-key"] ||
-      ""
-  );
-  const queryToken = cleanTokenCandidate(req?.query?.token || req?.query?.webhook_token || "");
-  const bodyToken = cleanTokenCandidate(payload?.token || payload?.webhook_token || "");
-  return [bearerToken, headerToken, queryToken, bodyToken].filter(Boolean);
+  return extractRequestTokenEntries(req, payload).map((e) => e.token);
 }
 
 function parseResilientWebhookBody(rawBody, contentType = "") {
@@ -630,11 +682,39 @@ function parseResilientWebhookBody(rawBody, contentType = "") {
   return { text: trimmed };
 }
 
+function resolveConfiguredWebhookToken(appStore = null) {
+  const envTok = cleanTokenCandidate(process.env.SMS_WEBHOOK_TOKEN || SMS_WEBHOOK_TOKEN || "");
+  if (envTok) return { token: envTok, source: "Render Env (SMS_WEBHOOK_TOKEN)" };
+  const runtimeTok =
+    appStore && typeof appStore.getEffectiveSmsWebhookToken === "function"
+      ? cleanTokenCandidate(appStore.getEffectiveSmsWebhookToken())
+      : "";
+  if (runtimeTok) {
+    const hasSaved = Boolean(appStore?.config?.jeebSettings?.webhookToken);
+    return { token: runtimeTok, source: hasSaved ? "محفوظ بإعدادات البوت" : "ثابت تلقائي (BOT_TOKEN)" };
+  }
+  return { token: "", source: "غير مضبوط" };
+}
+
+function inspectWebhookAuthAttempt(req, payload = {}, appStore = null) {
+  const { token: configuredToken, source: configuredSource } = resolveConfiguredWebhookToken(appStore);
+  const entries = extractRequestTokenEntries(req, payload);
+  const authorized = Boolean(configuredToken) && entries.some((e) => constantTimeEquals(e.token, configuredToken));
+  return {
+    authorized,
+    hasTokenConfigured: Boolean(configuredToken),
+    configuredSource,
+    configuredMask: maskTokenPreview(configuredToken),
+    sentProvided: entries.length > 0,
+    receivedCandidates: entries.map((e) => ({
+      source: e.source,
+      mask: maskTokenPreview(e.token),
+    })),
+  };
+}
+
 function isSmsWebhookAuthorized(req, payload = {}, appStore = null) {
-  const runtimeToken = appStore && typeof appStore.getEffectiveSmsWebhookToken === "function"
-    ? appStore.getEffectiveSmsWebhookToken()
-    : "";
-  const configuredToken = String(process.env.SMS_WEBHOOK_TOKEN || SMS_WEBHOOK_TOKEN || runtimeToken || "").trim();
+  const { token: configuredToken } = resolveConfiguredWebhookToken(appStore);
   // Fail-closed: never accept unauthenticated payment webhooks if SMS_WEBHOOK_TOKEN is unset
   if (!configuredToken) {
     return false;
@@ -1981,6 +2061,8 @@ module.exports = {
   processSmsWebhook,
   parseResilientWebhookBody,
   isSmsWebhookAuthorized,
+  inspectWebhookAuthAttempt,
+  resolveConfiguredWebhookToken,
   validateTelegramWebAppInitData,
   renderGatewayWebAppPage,
   startBinanceEmailWatcher,

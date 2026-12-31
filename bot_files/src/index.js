@@ -130,6 +130,8 @@ const {
   processSmsWebhook,
   parseResilientWebhookBody,
   isSmsWebhookAuthorized,
+  inspectWebhookAuthAttempt,
+  resolveConfiguredWebhookToken,
   validateTelegramWebAppInitData,
   renderGatewayWebAppPage,
   startBinanceEmailWatcher,
@@ -4289,9 +4291,20 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               rawBodyForLog ||
               ""
           ).slice(0, 180);
+          const authDiag = typeof inspectWebhookAuthAttempt === "function"
+            ? inspectWebhookAuthAttempt(req, parsed, appStore)
+            : null;
+          const resolvedCfg = typeof resolveConfiguredWebhookToken === "function"
+            ? resolveConfiguredWebhookToken(appStore)
+            : { token: "", source: "" };
           const effectiveConfiguredToken = String(
-            process.env.SMS_WEBHOOK_TOKEN ||
-              (typeof appStore.getEffectiveSmsWebhookToken === "function" ? appStore.getEffectiveSmsWebhookToken() : "") ||
+            resolvedCfg.token ||
+              process.env.SMS_WEBHOOK_TOKEN ||
+              (typeof appStore.ensureJeebWebhookToken === "function"
+                ? appStore.ensureJeebWebhookToken()
+                : typeof appStore.getEffectiveSmsWebhookToken === "function"
+                  ? appStore.getEffectiveSmsWebhookToken()
+                  : "") ||
               ""
           ).trim();
 
@@ -4299,40 +4312,61 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const hasTokenConfigured = Boolean(effectiveConfiguredToken);
             const errCode = hasTokenConfigured ? "unauthorized" : "sms_webhook_token_not_configured";
             const status = hasTokenConfigured ? 401 : 503;
-            const sentTokenProvided = Boolean(
-              req?.headers?.["x-webhook-token"] ||
-                req?.headers?.["x-sms-token"] ||
-                req?.headers?.["x-token"] ||
-                req?.headers?.["token"] ||
-                req?.headers?.["x-api-key"] ||
-                req?.headers?.authorization ||
-                req?.query?.token ||
-                req?.query?.webhook_token ||
-                parsed?.token ||
-                parsed?.webhook_token
-            );
+            const sentTokenProvided = authDiag
+              ? authDiag.sentProvided
+              : Boolean(
+                  req?.headers?.["x-webhook-token"] ||
+                    req?.headers?.["x-sms-token"] ||
+                    req?.headers?.["x-token"] ||
+                    req?.headers?.["token"] ||
+                    req?.headers?.["x-api-key"] ||
+                    req?.headers?.authorization ||
+                    req?.query?.token ||
+                    req?.query?.webhook_token ||
+                    parsed?.token ||
+                    parsed?.webhook_token
+                );
+            const receivedSummary = authDiag && authDiag.receivedCandidates.length
+              ? authDiag.receivedCandidates.map((c) => `${c.source}: ${c.mask}`).join(" | ")
+              : "none";
+            const expectedMask = authDiag?.configuredMask || "(unset)";
             if (typeof appStore.recordWebhookAttempt === "function") {
               appStore.recordWebhookAttempt({
                 path: requestUrl.pathname,
                 status,
                 outcome: sentTokenProvided ? errCode : `${errCode}_missing`,
+                detail: `sent=[${receivedSummary}] vs expected=[${expectedMask}]`,
                 preview: rawPreview,
               });
             }
+            const reqHost = String(req.headers?.["x-forwarded-host"] || req.headers?.host || "").split(",")[0].trim();
+            const liveBase = String(
+              getRuntimePublicBaseUrl() || (reqHost ? `https://${reqHost}` : "https://yasen-6rru.onrender.com")
+            )
+              .trim()
+              .replace(/\/+$/, "");
+            const readyUrlFor401 = effectiveConfiguredToken
+              ? `${liveBase}${requestUrl.pathname === "/webhook/kuraimi" ? "/webhook/kuraimi" : "/webhook/jeeb"}?token=${effectiveConfiguredToken}`
+              : "";
             notifyWebhookOwner(
               hasTokenConfigured
                 ? [
                     "⚠️ <b>محاولة اتصال فاشلة من تطبيق قارئ الإشعارات (401 رمز أمان خاطئ)</b>",
                     sentTokenProvided
-                      ? "• الرمز المرسل من MacroDroid لا يطابق الرمز المحفوظ في البوت."
-                      : "• MacroDroid اتصل بالرابط <b>بدون إرسال الرمز (?token=...)</b> أو Header <code>X-Webhook-Token</code>.",
-                    "• اضغط الزر أدناه لعرض الرابط الصحيح الجاهز مع الرمز وانسخه كما هو داخل MacroDroid:",
+                      ? `• <b>الواصل من MacroDroid:</b> <code>${esc(receivedSummary)}</code>`
+                      : "• MacroDroid اتصل بالرابط <b>بدون إرسال أي رمز (?token=...)</b> أو Header.",
+                    `• <b>المتوقع في البوت (${esc(authDiag?.configuredSource || resolvedCfg.source || "البوت")}):</b> <code>${esc(expectedMask)}</code>`,
+                    "",
+                    "📌 <b>انسخ هذا الرابط الجاهز بالكامل وألصقه في خانة URL داخل MacroDroid (واحذف أي Header قديم للرمز):</b>",
+                    `<code>${esc(readyUrlFor401)}</code>`,
+                    `🔑 <b>أو الرمز وحده:</b> <code>${esc(effectiveConfiguredToken)}</code>`,
                   ].join("\n")
                 : [
                     "🔴 <b>وصل إشعار من قارئ الرسائل لكن مفتاح الأمان غير مضبوط!</b>",
-                    "افتح <b>إدارة جيب</b> واضغط <b>«🔑 عرض/تجديد رمز الأمان»</b> أو أضف <code>SMS_WEBHOOK_TOKEN</code> في Render.",
+                    "افتح <b>إدارة جيب</b> واضغط <b>«🔑 عرض الرمز الحالي»</b> أو أضف <code>SMS_WEBHOOK_TOKEN</code> في Render.",
                   ].join("\n"),
               {
+                disable_web_page_preview: true,
                 reply_markup: {
                   inline_keyboard: [[{ text: "📲 عرض رابط وقيم جيب (Jaib) الجاهزة", callback_data: "admin:jeeb_guide_jaib" }]],
                 },
