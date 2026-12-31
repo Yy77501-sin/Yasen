@@ -2226,13 +2226,20 @@ function isDkimVerified(source, fromAddress) {
   return new RegExp(`dkim=pass[^;]*header\\.(?:i=[^\\s;]*@|d=)(?:[a-z0-9-]+\\.)*${safe}(?=[\\s;]|$)`, "i").test(first);
 }
 
+let isBinanceEmailPolling = false;
+
 async function pollBinanceEmailsAndMatch(bot, appStore) {
   if (!GMAIL_IMAP_USER || !GMAIL_IMAP_APP_PASSWORD) return;
+  if (isBinanceEmailPolling) return;
+  isBinanceEmailPolling = true;
 
   const client = new ImapFlow({
     host: "imap.gmail.com",
     port: 993,
     secure: true,
+    connectionTimeout: 15000,
+    greetingTimeout: 10000,
+    socketTimeout: 20000,
     auth: {
       user: GMAIL_IMAP_USER,
       pass: GMAIL_IMAP_APP_PASSWORD,
@@ -2288,6 +2295,7 @@ async function pollBinanceEmailsAndMatch(bot, appStore) {
     logBotError("pollBinanceEmailsAndMatch", error);
   } finally {
     try { await client.logout(); } catch (_) {}
+    isBinanceEmailPolling = false;
   }
 }
 

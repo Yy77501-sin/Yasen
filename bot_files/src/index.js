@@ -190,12 +190,13 @@ const botOptions = {
     interval: 100,
   },
   request: {
-    forever: true,
+    // Explicit timeout > polling timeout (25s) and no eternal keepAlive prevents dead NAT sockets
+    // from silently freezing getUpdates for 5-15 minutes while bot.isPolling() still returns true.
+    timeout: 45000,
+    forever: false,
     agentOptions: {
-      keepAlive: true,
-      keepAliveMsecs: 30000,
+      keepAlive: false,
       maxSockets: 100,
-      maxFreeSockets: 25,
     },
   },
 };
@@ -215,6 +216,26 @@ const appContext = {
 };
 let pollingRestartTimer = null;
 let pollingRestartDelayMs = 5000;
+let lastPollActivityAt = Date.now();
+let inFlightGetUpdatesSince = 0;
+let lastForcedPollRestartAt = 0;
+let lastPollingConflictAt = 0;
+let pollRestartInProgress = false;
+
+if (bot && typeof bot.getUpdates === "function") {
+  const originalGetUpdates = bot.getUpdates.bind(bot);
+  bot.getUpdates = function trackedGetUpdates(...args) {
+    inFlightGetUpdatesSince = Date.now();
+    const resPromise = originalGetUpdates(...args);
+    if (resPromise && typeof resPromise.finally === "function") {
+      return resPromise.finally(() => {
+        inFlightGetUpdatesSince = 0;
+        lastPollActivityAt = Date.now();
+      });
+    }
+    return resPromise;
+  };
+}
 
 function resolveVaultXWebAppUrl() {
   const version = String(process.env.WEBAPP_VERSION || "2026-04-29-1");
@@ -596,11 +617,16 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
       }
 
       if (isReadMethod && requestUrl.pathname === "/health") {
+        const nowMs = Date.now();
+        const lastPollAgoSec = Math.max(0, Math.floor((nowMs - lastPollActivityAt) / 1000));
+        const stuckSec = inFlightGetUpdatesSince ? Math.floor((nowMs - inFlightGetUpdatesSince) / 1000) : 0;
         const payload = JSON.stringify({
           ok: true,
           status: "alive",
           uptimeSec: Math.floor(process.uptime()),
           polling: typeof bot.isPolling === "function" ? bot.isPolling() : true,
+          lastPollAgoSec,
+          stuckSec,
           timestamp: new Date().toISOString(),
         });
         res.writeHead(200, {
@@ -4633,7 +4659,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
     console.log(`[web] health endpoint listening on :${renderPort}`);
     // Self-ping keep-alive loop to keep container active 24/7
     setInterval(() => {
-      http.get(`http://127.0.0.1:${renderPort}/`, () => {}).on("error", () => {});
+      const keepReq = http.get(`http://127.0.0.1:${renderPort}/health`, { timeout: 8000 }, (keepRes) => {
+        keepRes.resume();
+      });
+      keepReq.on("error", () => {});
+      keepReq.on("timeout", () => keepReq.destroy());
     }, 2 * 60 * 1000);
   });
 }
@@ -5252,9 +5282,12 @@ async function processMessage(msg) {
 
 bot.on("polling_error", (error) => {
   try {
+    lastPollActivityAt = Date.now();
+    inFlightGetUpdatesSince = 0;
     logBotError("polling_error", error);
     const errText = String(error?.message || error?.code || "").toLowerCase();
     if (errText.includes("409 conflict") || errText.includes("terminated by other getupdates")) {
+      lastPollingConflictAt = Date.now();
       console.warn("[polling] 409 Conflict detected. Another instance may be active using the same BOT_TOKEN.");
     }
   } catch (innerError) {
@@ -5262,28 +5295,55 @@ bot.on("polling_error", (error) => {
   }
 });
 
-// --- 24/7 Self-Healing Heartbeat & Polling Supervisor ---
-// Runs every 10 seconds to ensure polling is ALWAYS ACTIVE
+// --- 24/7 Self-Healing Heartbeat & Stuck-Polling Supervisor ---
+// Runs every 10 seconds to ensure polling is not just "enabled" but actually completing getUpdates.
 setInterval(async () => {
+  if (pollRestartInProgress || !bot) return;
   try {
-    if (bot && typeof bot.isPolling === "function") {
-      if (!bot.isPolling()) {
-        console.log("[heartbeat-supervisor] Polling detected as inactive. Starting polling now...");
-        await bot.startPolling({ restart: true }).catch((err) => {
-          console.error("[heartbeat-supervisor] Polling start error:", err?.message || err);
-        });
-      }
+    const now = Date.now();
+    const isPollingFlag = typeof bot.isPolling === "function" ? bot.isPolling() : true;
+    const inFlightHungMs = inFlightGetUpdatesSince ? now - inFlightGetUpdatesSince : 0;
+    const idleSinceLastPollMs = now - lastPollActivityAt;
+    const recentlyConflicted = now - lastPollingConflictAt < 30 * 1000;
+    const cooldownOk = now - lastForcedPollRestartAt >= 30 * 1000;
+
+    if (!isPollingFlag) {
+      pollRestartInProgress = true;
+      lastForcedPollRestartAt = now;
+      console.log("[heartbeat-supervisor] Polling detected as inactive. Starting polling now...");
+      await bot.startPolling({ restart: true }).catch((err) => {
+        console.error("[heartbeat-supervisor] Polling start error:", err?.message || err);
+      });
+      lastPollActivityAt = Date.now();
+      inFlightGetUpdatesSince = 0;
+    } else if (!recentlyConflicted && cooldownOk && (inFlightHungMs > 70 * 1000 || idleSinceLastPollMs > 90 * 1000)) {
+      pollRestartInProgress = true;
+      lastForcedPollRestartAt = now;
+      console.warn(`[heartbeat-supervisor] Stuck polling detected (inFlight=${Math.round(inFlightHungMs / 1000)}s, idle=${Math.round(idleSinceLastPollMs / 1000)}s). Forcing clean polling restart...`);
+      try {
+        await bot.stopPolling({ cancel: true }).catch(() => {});
+      } catch (_) {}
+      inFlightGetUpdatesSince = 0;
+      await bot.startPolling({ restart: true }).catch((err) => {
+        console.error("[heartbeat-supervisor] Forced polling restart error:", err?.message || err);
+      });
+      lastPollActivityAt = Date.now();
     }
   } catch (hbErr) {
     console.error("[heartbeat-supervisor] Error during check:", hbErr.message);
+  } finally {
+    pollRestartInProgress = false;
   }
 }, 10000);
 
-// Ping Telegram API every 2 minutes to keep network socket active
+// Ping Telegram API every 2 minutes with a strict timeout so sockets never hang silently
 setInterval(async () => {
   try {
     if (bot) {
-      await bot.getMe();
+      await Promise.race([
+        bot.getMe(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("getMe ping timeout (15s)")), 15000)),
+      ]);
     }
   } catch (pingErr) {
     console.warn("[heartbeat-ping] getMe ping warning:", pingErr?.message || pingErr);
