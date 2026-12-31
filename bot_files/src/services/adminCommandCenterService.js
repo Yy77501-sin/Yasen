@@ -1154,7 +1154,8 @@ function buildJeebIncomingLogMenu(appStore) {
     attempts.forEach((a, idx) => {
       const atTime = String(a.at || "").replace("T", " ").slice(11, 19);
       const icon = a.status === 200 ? "🟢" : "🔴";
-      lines.push(`${idx + 1}. ${icon} HTTP <code>${a.status}</code> • <code>${escapeHtml(a.outcome)}</code>${a.detail ? ` (${escapeHtml(a.detail)})` : ""} • <code>${escapeHtml(atTime)}</code>`);
+      const prevTxt = a.preview ? `\n    <code>${escapeHtml(String(a.preview).slice(0, 95))}</code>` : "";
+      lines.push(`${idx + 1}. ${icon} HTTP <code>${a.status}</code> • <code>${escapeHtml(a.outcome)}</code>${a.detail ? ` (${escapeHtml(a.detail)})` : ""} • <code>${escapeHtml(atTime)}</code>${prevTxt}`);
     });
   }
 
@@ -1289,8 +1290,9 @@ function buildMacroDroidHub(appStore) {
     attempts.forEach((a, idx) => {
       const icon = a.status === 200 ? "🟢" : "🔴";
       const tStr = String(a.at || "").replace("T", " ").slice(11, 19);
+      const prevTxt = a.preview ? `\n    <code>${escapeHtml(String(a.preview).slice(0, 95))}</code>` : "";
       lines.push(
-        `${idx + 1}. ${icon} <code>${escapeHtml(a.path || "/webhook/sms")}</code> • HTTP <code>${a.status}</code> (${escapeHtml(a.outcome)})${a.detail ? ` — ${escapeHtml(a.detail)}` : ""} • <code>${escapeHtml(tStr)}</code>`
+        `${idx + 1}. ${icon} <code>${escapeHtml(a.path || "/webhook/sms")}</code> • HTTP <code>${a.status}</code> (${escapeHtml(a.outcome)})${a.detail ? ` — ${escapeHtml(a.detail)}` : ""} • <code>${escapeHtml(tStr)}</code>${prevTxt}`
       );
     });
   }

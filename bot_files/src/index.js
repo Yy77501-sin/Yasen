@@ -518,7 +518,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
   const notifyWebhookOwner = (text, extraOpts = {}) => {
     if (!ADMIN_ID) return;
     const now = Date.now();
-    if (now - lastWebhookWarnAt < 30 * 1000) return;
+    if (now - lastWebhookWarnAt < 3 * 1000) return;
     lastWebhookWarnAt = now;
     safeTelegramCall("http.webhook.ownerAlert", () =>
       bot.sendMessage(ADMIN_ID, text, {
@@ -693,6 +693,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               invalid_input: isJeeb
                 ? "رقم الحساب أو الرقم البديل غير صالح (4 خانات فأكثر)."
                 : "رقم العملية غير صالح (أدخل 4 خانات فأكثر).",
+              own_account_entered: "⚠️ أدخلت رقم حساب المتجر المستلم! يرجى إدخال رقم جوالك أنت المرسل أو الرقم البديل الخاص بحسابك.",
               already_paid: "⚠️ رقم العملية هذا تم استخدامه وشحنه مسبقاً.",
               rate_limited: "⏳ تم تجاوز الحد المسموح لمحاولات التحقق، حاول بعد 20 دقيقة.",
               amount_mismatch: `⚠️ المبلغ المدخل لا يطابق الإشعار المسجل (${result.receivedAmount || ""} ${result.currency || ""}).`,
@@ -736,6 +737,71 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             error: "server_error",
             message: "حدث خطأ غير متوقع أثناء معالجة الدفع.",
           }));
+        }
+        return;
+      }
+      if (req.method === "POST" && requestUrl.pathname === "/webapp/gateway-status") {
+        try {
+          const payload = await readJsonBody(req);
+          const initCheck = validateTelegramWebAppInitData(payload?.initData, BOT_TOKEN);
+          if (!initCheck.ok) {
+            sendJson(res, 401, { ok: false, error: "unauthorized" });
+            return;
+          }
+          const verifiedUserId = Number(initCheck.user.id);
+          const method = normalizeMethod(payload?.method);
+          const statusResult = await withUserLock(verifiedUserId, async () => {
+            const txs = (appStore.transactions || []).filter(
+              (tx) => Number(tx.userId) === verifiedUserId && (!method || normalizeMethod(tx.gatewayMethod) === method)
+            );
+            const recentPaid = [...txs].reverse().find(
+              (tx) =>
+                (tx.type === "topup_gateway_paid" || (tx.type === "topup_gateway_pending" && tx.status === "paid")) &&
+                Date.now() - Date.parse(tx.paidAt || tx.createdAt || "") <= 5 * 60 * 1000
+            );
+            if (recentPaid) {
+              const userObj = appStore.findUserById(verifiedUserId) || {};
+              const balUsd = getUserUsdBalance(userObj);
+              const usdVal = Number(recentPaid.amount || 0) / Math.max(1, RUB_PER_USD);
+              return {
+                ok: true,
+                status: "paid",
+                usdAdded: Number(usdVal.toFixed(2)),
+                newBalanceUsd: Number(balUsd.toFixed(2)),
+                message: `تم تلقي إشعار الدفع ✅ تم شحن حسابك بمبلغ $${usdVal.toFixed(2)} دولار.`,
+              };
+            }
+            const activePending = [...txs].reverse().find(
+              (tx) =>
+                tx.type === "topup_gateway_pending" &&
+                tx.status === "pending" &&
+                Date.now() - Date.parse(tx.createdAt || "") <= 30 * 60 * 1000
+            );
+            if (activePending) {
+              const retryRes = await submitGatewayTopupRequest(bot, appStore, {
+                userId: verifiedUserId,
+                method: activePending.gatewayMethod,
+                txId: activePending.gatewaySenderPhone || activePending.gatewayTxId,
+                amountLocal: activePending.gatewayAmountLocal,
+                source: "webapp_poll",
+              });
+              if (retryRes?.ok && retryRes?.matched) {
+                return {
+                  ok: true,
+                  status: "paid",
+                  usdAdded: retryRes.usdAdded || 0,
+                  newBalanceUsd: retryRes.newBalanceUsd || null,
+                  message: retryRes.message,
+                };
+              }
+              return { ok: true, status: "pending" };
+            }
+            return { ok: true, status: "none" };
+          });
+          sendJson(res, 200, statusResult);
+        } catch (error) {
+          logBotError("http.webapp.gateway_status", error);
+          sendJson(res, 500, { ok: false, error: "server_error" });
         }
         return;
       }

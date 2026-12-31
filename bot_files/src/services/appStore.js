@@ -1118,8 +1118,19 @@ class AppStore {
         recSender === targetSender ||
         (recSender.length >= 9 && targetSender.length >= 9 && recSender.slice(-9) === targetSender.slice(-9))
       );
+      let maskMatches = false;
+      if (!phoneMatches && rec.senderMask) {
+        const maskParts = String(rec.senderMask).toLowerCase().split("*");
+        if (maskParts.length >= 2) {
+          const prefix = maskParts[0].replace(/[^a-z0-9]/g, "");
+          const suffix = maskParts[maskParts.length - 1].replace(/[^a-z0-9]/g, "");
+          if (prefix.length + suffix.length >= 3) {
+            maskMatches = (!prefix || targetSender.startsWith(prefix)) && (!suffix || targetSender.endsWith(suffix));
+          }
+        }
+      }
       const txMatches = Boolean(options.includeTxIdMatch && recAltTx && recAltTx === targetSender);
-      if (!phoneMatches && !txMatches) continue;
+      if (!phoneMatches && !maskMatches && !txMatches) continue;
 
       return rec;
     }
@@ -1142,7 +1153,7 @@ class AppStore {
       const rec = list[i];
       if (!rec || rec.claimed) continue;
       if (targetCurr && String(rec.currency || "").toUpperCase() !== targetCurr) continue;
-      if (requireMissingSender && String(rec.senderPhoneNormalized || "").trim()) continue;
+      if (requireMissingSender && (String(rec.senderPhoneNormalized || "").trim() || String(rec.senderMask || "").trim())) continue;
 
       const recAmt = Number(rec.amountLocal || 0);
       if (!Number.isFinite(recAmt) || Math.abs(recAmt - targetAmt) > 0.01) continue;
@@ -1166,10 +1177,11 @@ class AppStore {
     const normalizedTxId = String(entry.normalizedTxId || "").trim().toLowerCase();
     const senderPhone = String(entry.senderPhone || "").trim();
     const senderPhoneNormalized = String(entry.senderPhoneNormalized || "").trim().toLowerCase();
+    const senderMask = String(entry.senderMask || "").trim().toLowerCase();
     const amountLocal = Number(entry.amountLocal || 0);
     const currency = String(entry.currency || "YER").toUpperCase();
     const rawPreview = String(entry.rawPreview || "").slice(0, 260);
-    if (!method || (!normalizedTxId && !senderPhoneNormalized && amountLocal <= 0)) {
+    if (!method || (!normalizedTxId && !senderPhoneNormalized && !senderMask && amountLocal <= 0)) {
       return { record: null, isDuplicate: false };
     }
 
@@ -1211,6 +1223,7 @@ class AppStore {
       hasSenderPhone: Boolean(senderPhoneNormalized),
       senderPhone,
       senderPhoneNormalized,
+      senderMask,
       amountLocal,
       currency,
       sender: String(entry.sender || "").slice(0, 120),

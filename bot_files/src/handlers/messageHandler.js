@@ -42,6 +42,7 @@ const {
   submitGatewayTopupRequest,
   parseGatewaySmsPayload,
   processSmsWebhook,
+  getIgnoredReceiverAccounts,
 } = require("../services/topupVerificationService");
 const { getGatewayMethodConfig } = require("../services/topupService");
 const {
@@ -1158,7 +1159,11 @@ async function handleAdminState(bot, msg, appStore) {
 
     if (state.name === "ADMIN_JEEB_IMPORT_SMS") {
       clearUserState(msg.from.id);
-      const parsed = parseGatewaySmsPayload({ method: "jeeb", text: textTrim });
+      const parsed = parseGatewaySmsPayload({
+        method: "jeeb",
+        text: textTrim,
+        ignoredAccounts: getIgnoredReceiverAccounts(appStore),
+      });
       if (parsed.ignored) {
         await safeSendHtmlOrText(
           bot,
@@ -1233,7 +1238,11 @@ async function handleAdminState(bot, msg, appStore) {
 
     if (state.name === "ADMIN_JEEB_TEST_PARSE") {
       clearUserState(msg.from.id);
-      const parsed = parseGatewaySmsPayload({ method: "jeeb", text: textTrim });
+      const parsed = parseGatewaySmsPayload({
+        method: "jeeb",
+        text: textTrim,
+        ignoredAccounts: getIgnoredReceiverAccounts(appStore),
+      });
       const resultText = parsed.ignored
         ? `🚫 <b>تم تجاهل هذه الرسالة تلقائياً (حماية من الحوالات الصادرة أو رموز التحقق):</b>\n• السبب: <code>${escapeHtml(parsed.reason)}</code>`
         : [
@@ -2648,7 +2657,7 @@ async function handleTextMessage(bot, msg, appStore) {
       if (!res.ok || !res.matched) {
         const errText = res.error === "rate_limited"
           ? (lang === "ar" ? "⏳ تم تجاوز الحد المسموح لمحاولات التحقق. يرجى المحاولة بعد 20 دقيقة." : "⏳ Rate limited.")
-          : (lang === "ar" ? "❌ لا توجد عملية مطابقة للشحن الخاص بك." : "❌ No matching payment found.");
+          : (lang === "ar" ? `❌ ${escapeHtml(res.message || "لا توجد عملية مطابقة للشحن الخاص بك.")}` : "❌ No matching payment found.");
         if (res.error === "rate_limited") clearUserState(msg.from.id);
         await safeTelegramCall("kuraimi.noMatch", () => bot.sendMessage(msg.chat.id, errText, { parse_mode: "HTML" }));
         return;
