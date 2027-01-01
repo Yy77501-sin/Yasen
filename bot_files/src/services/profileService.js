@@ -317,64 +317,142 @@ function getPolicyBannerUrl() {
 
 function buildPolicyText(lang) {
   if (lang === "en") {
-    const clauses = [
-      "<b>1. Acceptance of Terms:</b> Using this bot automatically confirms your agreement to all policies below.",
-      "<b>2. Available Services:</b> Ready Telegram & WhatsApp numbers, Social Boost, Stars, Premium, game & app top-ups, subscriptions, and digital cards.",
-      "<b>3. Ready Numbers — Refund Before Code:</b> You may cancel and receive an instant full refund strictly before the OTP code arrives.",
-      "<b>4. Ready Numbers — After Code Delivery:</b> Once the verification code is delivered, the order is final and non-refundable.",
-      "<b>5. Account Bans After Activation:</b> We are not responsible for bans caused by spam, VPN switching, rapid actions, or violating platform rules.",
-      "<b>6. Post-Login Security:</b> Immediately enable Two-Step Verification (2FA) and add a recovery email after signing into any purchased account.",
-      "<b>7. Game & App Top-Ups:</b> Double-check Player ID, Server/Zone, and package details. Orders sent to wrong IDs cannot be refunded.",
-      "<b>8. Stars & Premium Orders:</b> Verify the exact @username before confirming. Delivered Stars and Premium activations cannot be reversed.",
-      "<b>9. Social Boost (SMM) Links:</b> Target profiles and posts must be public. Private, deleted, or renamed links are not eligible for refunds.",
-      "<b>10. Drops & Refills:</b> Delivery speed and refill coverage depend on the chosen server. Refill applies only to guaranteed services.",
-      "<b>11. Deposits & Payments:</b> Always transfer using the exact network and keep your TxID/receipt. Transfers below the minimum are not credited.",
-      "<b>12. Internal Balance Transfers:</b> User-to-user balance transfers are instant and irreversible. Always confirm the recipient ID first.",
-      "<b>13. Pricing & Stock Availability:</b> All prices are in USD ($) and may adjust automatically with provider costs and live stock.",
-      "<b>14. Technical Errors & Delays:</b> Failed automated orders refund to your wallet immediately. For delayed orders, contact Support with your order ID.",
-      "<b>15. Privacy & Fair Use:</b> Keep your API key confidential. Fraud, chargebacks, or multi-account abuse result in permanent suspension.",
+    const sections = [
+      [
+        "🔹 <b>1. Our Digital Services</b>",
+        "• Ready Telegram & WhatsApp numbers, Social Boost, Telegram Stars, Telegram Premium, game & app top-ups, software subscriptions, digital gift cards, Mini Apps, and developer API.",
+      ],
+      [
+        "🔒 <b>2. Privacy & Data Protection</b>",
+        "• We store only what is needed to run your account: Telegram ID, username, balance, orders, payment references, and support tickets.\n• Providers receive only minimal order details. We never ask for your password.",
+      ],
+      [
+        "💰 <b>3. Balance & Deposits</b>",
+        "• All balances and prices are unified in USD ($).\n• Deposit only through listed methods and exact networks. Do not resend the same TxID/receipt twice or transfer below the minimum.",
+      ],
+      [
+        "↩️ <b>4. Refunds & Returns</b>",
+        "• If an automated order fails or no code arrives, the amount refunds instantly to your bot wallet.\n• Refunds to original payment methods depend on order review and provider status.",
+      ],
+      [
+        "📱 <b>5. Ready Numbers (TG & WA)</b>",
+        "• Cancel anytime strictly before the OTP code arrives for a full instant refund.\n• Once the code is delivered, the order is final. Enable 2FA and add a recovery email immediately after login.",
+      ],
+      [
+        "🛡 <b>6. Post-Activation Bans</b>",
+        "• We are not responsible for bans caused by spam, rapid actions, bad VPNs, or violating platform policies.\n• Use clean devices and follow platform limits to protect your account.",
+      ],
+      [
+        "🎮 <b>7. Game, App & Card Top-Ups</b>",
+        "• Verify Player ID, Server/Zone, and package before confirming.\n• Orders sent to wrong IDs or revealed gift card codes cannot be canceled or refunded.",
+      ],
+      [
+        "⭐ <b>8. Stars & Premium Orders</b>",
+        "• Double-check the exact @username before paying.\n• Delivered Telegram Stars and Premium activations are automatic and cannot be reversed or moved to another account.",
+      ],
+      [
+        "🚀 <b>9. Social Boost (SMM) Links</b>",
+        "• Keep the target profile or post public throughout delivery.\n• Private, deleted, or renamed links—and duplicate orders on the same link—are not eligible for refunds.",
+      ],
+      [
+        "♻️ <b>10. Speed, Drops & Refill</b>",
+        "• Delivery speed and drop protection follow the selected server description.\n• Refill applies strictly to guaranteed services within their stated refill period.",
+      ],
+      [
+        "💸 <b>11. Internal Balance Transfers</b>",
+        "• User-to-user balance transfers are instant and irreversible once confirmed.\n• Always verify the recipient ID and amount carefully before sending.",
+      ],
+      [
+        "📊 <b>12. Pricing & Live Stock</b>",
+        "• Prices are listed in USD ($) and update automatically with provider rates and live stock.\n• The exact price shown at confirmation is the price charged.",
+      ],
+      [
+        "🔌 <b>13. API & Fair Use</b>",
+        "• Keep your API key confidential; use IP limits and daily spending caps.\n• Fraud, abuse, or fake multi-accounts result in permanent account suspension.",
+      ],
+      [
+        "⚙️ <b>14. Delays, Updates & Support</b>",
+        "• If an order shows pending, wait and check status before reordering.\n• Contact Support with your order ID for fast help. Continued use means acceptance of this policy and its updates.",
+      ],
     ];
     return [
-      "💠  <b>𝐓 𝐨 𝐩 𝐒 𝐈 𝐌</b>  💠",
-      FRAME,
-      "📜 <b>Usage Policy & Terms of Service</b>",
-      "<i>Tap the box below to expand and read all 15 policies:</i>",
+      "<b>💠 TopSIM | API — Usage Policy</b>",
+      "<b>Privacy, Refunds & Service Terms</b>",
+      "<i>Tap any section below to expand and read full details:</i>",
       "",
-      `<blockquote expandable>${clauses.join("\n\n")}</blockquote>`,
+      ...sections.map(([title, body]) => `${title}\n<blockquote expandable>${body}</blockquote>`),
       "",
-      FRAME,
-      "✅ <b>By continuing to use TopSIM, you agree to all terms above.</b>",
-    ].join("\n");
+      "✅ <b>Using TopSIM means you agree to all terms above.</b>",
+    ].join("\n\n");
   }
 
-  const clauses = [
-    "<b>1. الموافقة على الشروط:</b> استخدامك للبوت يُعد موافقة تلقائية وكاملة على جميع السياسات الموضحة أدناه.",
-    "<b>2. نطاق الخدمات:</b> أرقام تيليجرام وواتساب جاهزة، رشق الحسابات، نجوم تيليجرام، اشتراكات بريميوم، شحن الألعاب والتطبيقات، اشتراكات البرامج، والبطائق الرقمية.",
-    "<b>3. الأرقام الجاهزة (قبل الكود):</b> يمكنك إلغاء الطلب واسترجاع كامل الرصيد فوراً وبشكل تلقائي قبل وصول كود التفعيل.",
-    "<b>4. الأرقام الجاهزة (بعد الكود):</b> بمجرد وصول كود التفعيل يُعتبر الطلب مكتملاً ونهائياً ولا يمكن إلغاؤه أو استرداده.",
-    "<b>5. مسؤولية الحظر بعد التفعيل:</b> البوت غير مسؤول عن حظر الرقم بسبب الرسائل المزعجة، تغيير الإعدادات سريعاً، استخدام VPN سيئ، أو مخالفة سياسات التطبيق.",
-    "<b>6. حماية الحساب بعد الاستلام:</b> يُنصح فوراً بتفعيل التحقق بخطوتين (2FA) وإضافة بريد استرداد فور تسجيل الدخول لحماية حسابك.",
-    "<b>7. شحن الألعاب والتطبيقات والبطائق:</b> تحقق من رقم الـ ID والمنطقة (Server) بدقة قبل التأكيد؛ أي خطأ في البيانات المدخلة غير قابل للاسترجاع.",
-    "<b>8. النجوم واشتراكات بريميوم:</b> تأكد من صحة @اليوزرنيم قبل الدفع؛ بعد الإرسال التلقائي لا يمكن الإلغاء أو الاستبدال أو تعديل المستلم.",
-    "<b>9. شروط الرشق (SMM):</b> يجب أن يكون الحساب أو المنشور عاماً (Public)؛ لا تعويض للروابط الخاصة أو المحذوفة أو التي تغيّر يوزرها أثناء التنفيذ.",
-    "<b>10. النقص والضمان (Refill):</b> سرعة التنفيذ والضمان تخضع لوصف السيرفر المختار، ويُنفّذ التعويض فقط للخدمات المذكور بها ضمان صريح.",
-    "<b>11. الشحن والإيداع:</b> حوّل عبر الشبكة الصحيحة فقط واحتفظ برقم العملية (TxID) أو الإيصال؛ لا تُقبل التحويلات الأقل من الحد الأدنى.",
-    "<b>12. تحويل الرصيد بين الحسابات:</b> التحويل الداخلي فوري ونهائي ولا يمكن التراجع عنه بعد التأكيد؛ تحقق من آيدي المستلم قبل الإرسال.",
-    "<b>13. الأسعار والمخزون:</b> جميع الأسعار والأرصدة موحدة بالدولار ($ USD) وقد تتغير تلقائياً حسب توفر المخزون وتكلفة المزودين.",
-    "<b>14. الأعطال وتأخر التنفيذ:</b> عند فشل أي طلب تلقائياً يُعاد المبلغ لمحفظتك فوراً؛ وإن تأخر التسليم تواصل مع الدعم مرفقاً برقم الطلب.",
-    "<b>15. الخصوصية والاستخدام العادل:</b> مفاتيح API وبيانات حسابك مسؤوليتك السرية؛ يمنع التحايل أو تعدد الحسابات الوهمية، وأي مخالفة تؤدي لإيقاف الحساب نهائياً.",
+  const sections = [
+    [
+      "🔹 <b>1. خدماتنا الرقمية</b>",
+      "• أرقام تيليجرام وواتساب جاهزة، رشق الحسابات، نجوم تيليجرام، اشتراكات بريميوم، شحن الألعاب والتطبيقات، اشتراكات البرامج، البطائق الرقمية، التطبيقات المصغرة، وواجهة API.",
+    ],
+    [
+      "🔒 <b>2. الخصوصية وحماية البيانات</b>",
+      "• نحفظ فقط ما يلزم لتشغيل حسابك: آيدي تيليجرام، اليوزر، الرصيد، الطلبات، عمليات الدفع ومراسلات الدعم.\n• لا يصل للمزودين إلا أقل بيانات لازمة للتنفيذ، ولا نطلب كلمة مرورك أبداً.",
+    ],
+    [
+      "💰 <b>3. الرصيد والشحن والإيداع</b>",
+      "• العملة المعتمدة هي الدولار ($ USD) فقط.\n• اشحن عبر الطرق المتاحة والشبكة الصحيحة بدقة. لا ترسل رقم العملية أو الإيصال مرتين، ولا تحوّل أقل من الحد الأدنى.",
+    ],
+    [
+      "↩️ <b>4. سياسة الاسترداد والإرجاع</b>",
+      "• عند فشل أي طلب تلقائياً أو عدم وصول الكود، يُعاد المبلغ المستحق فوراً إلى رصيدك داخل البوت.\n• الإعادة لوسيلة الدفع الأصلية تخضع لمراجعة السجلات وحالة المزود.",
+    ],
+    [
+      "📱 <b>5. الأرقام الجاهزة (تيليجرام وواتساب)</b>",
+      "• يمكنك الإلغاء واسترجاع كامل الرصيد فوراً قبل وصول كود التفعيل فقط.\n• بعد وصول الكود يُعد الطلب مكتملاً ونهائياً؛ يُنصح بتفعيل التحقق بخطوتين (2FA) وبريد استرداد فوراً.",
+    ],
+    [
+      "🛡 <b>6. مسؤولية الحظر بعد التفعيل</b>",
+      "• البوت غير مسؤول عن حظر الرقم بسبب الرسائل المزعجة أو النشاط المخالف أو VPN غير مناسب أو تغيير الإعدادات دفعة واحدة.\n• حافظ على استخدام طبيعي لحماية حسابك.",
+    ],
+    [
+      "🎮 <b>7. شحن الألعاب والتطبيقات والبطائق</b>",
+      "• تأكد من رقم الـ ID والمنطقة (Server) والباقة بدقة قبل التأكيد.\n• الطلبات المرسلة إلى ID خاطئ، أو أكواد البطائق بعد إظهارها، غير قابلة للاسترجاع.",
+    ],
+    [
+      "⭐ <b>8. نجوم تيليجرام وبريميوم</b>",
+      "• تحقق من صحة @اليوزرنيم قبل الدفع والتأكد أنه للمستلم المطلوب.\n• بعد الإرسال التلقائي لا يمكن الإلغاء أو الاستبدال أو نقل الاشتراك لحساب آخر.",
+    ],
+    [
+      "🚀 <b>9. خدمات الرشق (SMM) والروابط</b>",
+      "• يجب أن يكون الحساب أو المنشور عاماً (Public) طوال مدة التنفيذ.\n• لا تعويض للروابط الخاصة أو المحذوفة أو التي تغيّر يوزرها، أو تكرار طلبين لنفس الرابط.",
+    ],
+    [
+      "♻️ <b>10. السرعة والنقص والضمان (Refill)</b>",
+      "• سرعة التنفيذ واحتمال النقص تختلف حسب السيرفر المختار.\n• التعويض يشمل فقط الخدمات المرفقة بضمان صريح وضمن مدة الضمان المحددة في الوصف.",
+    ],
+    [
+      "💸 <b>11. تحويل الرصيد بين المستخدمين</b>",
+      "• التحويل الداخلي فوري ونهائي ولا يمكن التراجع عنه بعد التأكيد.\n• تحقق جيداً من آيدي المستلم والمبلغ قبل إرسال أي حوالة.",
+    ],
+    [
+      "📊 <b>12. الأسعار وتوفر المخزون</b>",
+      "• جميع الأسعار بالدولار ($ USD) وتتحدث تلقائياً حسب تكلفة المزودين وتوفر الكميات.\n• السعر المعتمد للخصم هو السعر الظاهر لحظة تأكيد الطلب.",
+    ],
+    [
+      "🔌 <b>13. واجهة المطورين (API) والاستخدام العادل</b>",
+      "• مفتاح API سري ومسؤوليتك الكاملة؛ فعّل تقييد IP والحد اليومي لحمايته.\n• يمنع التحايل أو تعدد الحسابات الوهمية، وأي مخالفة تؤدي لإيقاف الحساب نهائياً.",
+    ],
+    [
+      "⚙️ <b>14. الأعطال والتحديثات والدعم الفني</b>",
+      "• إذا كان الطلب قيد المعالجة انتظر قليلاً وتحقق من حالته قبل إعادة الطلب.\n• للدعم السريع أرسل رقم الطلب ولقطة شاشة. استمرارك في الاستخدام يعني موافقتك على هذه السياسة.",
+    ],
   ];
   return [
-    "💠  <b>𝐓 𝐨 𝐩 𝐒 𝐈 𝐌</b>  💠",
-    FRAME,
-    "📜 <b>سياسة الاستخدام والشروط الرسمية</b>",
-    "<i>اضغط على المربع أدناه لعرض جميع البنود (15 بنداً):</i>",
+    "<b>💠 TopSIM | API — سياسة الاستخدام</b>",
+    "<b>الخصوصية والاسترداد وشروط الخدمة</b>",
+    "<i>اضغط على أي قسم أدناه لفتحه وقراءة التفاصيل كاملة:</i>",
     "",
-    `<blockquote expandable>${clauses.join("\n\n")}</blockquote>`,
+    ...sections.map(([title, body]) => `${title}\n<blockquote expandable>${body}</blockquote>`),
     "",
-    FRAME,
     "✅ <b>باستمرارك في استخدام TopSIM فأنت توافق على جميع البنود أعلاه.</b>",
-  ].join("\n");
+  ].join("\n\n");
 }
 
 function buildMoreText(lang) {
