@@ -1,6 +1,12 @@
 const axios = require("axios");
 const { logBotError } = require("./errorLogger");
 const { getAxiosNetworkOptions } = require("../utils/network");
+const {
+  ISO_COUNTRY_META,
+  isoToFlag,
+  parseLooseNumber,
+  resolveCountryIso,
+} = require("../constants/isoCountries");
 
 const DEFAULT_BASE_URL = "https://tg-lion.net";
 const CACHE_TTL_MS = 30 * 1000;
@@ -10,122 +16,6 @@ const tglionNetworkOptions = getAxiosNetworkOptions(tglionProxyUrl);
 
 const countriesCache = new Map();
 const lastErrorByKey = new Map();
-
-const ISO_COUNTRY_META = {
-  AF: { ar: "أفغانستان", en: "Afghanistan", dial: "93" },
-  AL: { ar: "ألبانيا", en: "Albania", dial: "355" },
-  DZ: { ar: "الجزائر", en: "Algeria", dial: "213" },
-  AR: { ar: "الأرجنتين", en: "Argentina", dial: "54" },
-  AM: { ar: "أرمينيا", en: "Armenia", dial: "374" },
-  AU: { ar: "أستراليا", en: "Australia", dial: "61" },
-  AT: { ar: "النمسا", en: "Austria", dial: "43" },
-  AZ: { ar: "أذربيجان", en: "Azerbaijan", dial: "994" },
-  BH: { ar: "البحرين", en: "Bahrain", dial: "973" },
-  BD: { ar: "بنغلاديش", en: "Bangladesh", dial: "880" },
-  BY: { ar: "بيلاروسيا", en: "Belarus", dial: "375" },
-  BE: { ar: "بلجيكا", en: "Belgium", dial: "32" },
-  BO: { ar: "بوليفيا", en: "Bolivia", dial: "591" },
-  BA: { ar: "البوسنة والهرسك", en: "Bosnia", dial: "387" },
-  BR: { ar: "البرازيل", en: "Brazil", dial: "55" },
-  BG: { ar: "بلغاريا", en: "Bulgaria", dial: "359" },
-  KH: { ar: "كمبوديا", en: "Cambodia", dial: "855" },
-  CM: { ar: "الكاميرون", en: "Cameroon", dial: "237" },
-  CA: { ar: "كندا", en: "Canada", dial: "1" },
-  CL: { ar: "تشيلي", en: "Chile", dial: "56" },
-  CN: { ar: "الصين", en: "China", dial: "86" },
-  CO: { ar: "كولومبيا", en: "Colombia", dial: "57" },
-  HR: { ar: "كرواتيا", en: "Croatia", dial: "385" },
-  CY: { ar: "قبرص", en: "Cyprus", dial: "357" },
-  CZ: { ar: "التشيك", en: "Czechia", dial: "420" },
-  DK: { ar: "الدنمارك", en: "Denmark", dial: "45" },
-  DO: { ar: "الدومينيكان", en: "Dominican Republic", dial: "1" },
-  EC: { ar: "الإكوادور", en: "Ecuador", dial: "593" },
-  EG: { ar: "مصر", en: "Egypt", dial: "20" },
-  EE: { ar: "إستونيا", en: "Estonia", dial: "372" },
-  ET: { ar: "إثيوبيا", en: "Ethiopia", dial: "251" },
-  FI: { ar: "فنلندا", en: "Finland", dial: "358" },
-  FR: { ar: "فرنسا", en: "France", dial: "33" },
-  GE: { ar: "جورجيا", en: "Georgia", dial: "995" },
-  DE: { ar: "ألمانيا", en: "Germany", dial: "49" },
-  GH: { ar: "غانا", en: "Ghana", dial: "233" },
-  GR: { ar: "اليونان", en: "Greece", dial: "30" },
-  GT: { ar: "غواتيمالا", en: "Guatemala", dial: "502" },
-  HK: { ar: "هونغ كونغ", en: "Hong Kong", dial: "852" },
-  HU: { ar: "المجر", en: "Hungary", dial: "36" },
-  IN: { ar: "الهند", en: "India", dial: "91" },
-  ID: { ar: "إندونيسيا", en: "Indonesia", dial: "62" },
-  IQ: { ar: "العراق", en: "Iraq", dial: "964" },
-  IE: { ar: "أيرلندا", en: "Ireland", dial: "353" },
-  IT: { ar: "إيطاليا", en: "Italy", dial: "39" },
-  JP: { ar: "اليابان", en: "Japan", dial: "81" },
-  JO: { ar: "الأردن", en: "Jordan", dial: "962" },
-  KZ: { ar: "كازاخستان", en: "Kazakhstan", dial: "7" },
-  KE: { ar: "كينيا", en: "Kenya", dial: "254" },
-  KW: { ar: "الكويت", en: "Kuwait", dial: "965" },
-  KG: { ar: "قيرغيزستان", en: "Kyrgyzstan", dial: "996" },
-  LA: { ar: "لاوس", en: "Laos", dial: "856" },
-  LV: { ar: "لاتفيا", en: "Latvia", dial: "371" },
-  LB: { ar: "لبنان", en: "Lebanon", dial: "961" },
-  LY: { ar: "ليبيا", en: "Libya", dial: "218" },
-  LT: { ar: "ليتوانيا", en: "Lithuania", dial: "370" },
-  MY: { ar: "ماليزيا", en: "Malaysia", dial: "60" },
-  MX: { ar: "المكسيك", en: "Mexico", dial: "52" },
-  MD: { ar: "مولدوفا", en: "Moldova", dial: "373" },
-  MA: { ar: "المغرب", en: "Morocco", dial: "212" },
-  MM: { ar: "ميانمار", en: "Myanmar", dial: "95" },
-  NP: { ar: "نيبال", en: "Nepal", dial: "977" },
-  NL: { ar: "هولندا", en: "Netherlands", dial: "31" },
-  NZ: { ar: "نيوزيلندا", en: "New Zealand", dial: "64" },
-  NG: { ar: "نيجيريا", en: "Nigeria", dial: "234" },
-  NO: { ar: "النرويج", en: "Norway", dial: "47" },
-  OM: { ar: "عمان", en: "Oman", dial: "968" },
-  PK: { ar: "باكستان", en: "Pakistan", dial: "92" },
-  PS: { ar: "فلسطين", en: "Palestine", dial: "970" },
-  PA: { ar: "بنما", en: "Panama", dial: "507" },
-  PY: { ar: "باراغواي", en: "Paraguay", dial: "595" },
-  PE: { ar: "بيرو", en: "Peru", dial: "51" },
-  PH: { ar: "الفلبين", en: "Philippines", dial: "63" },
-  PL: { ar: "بولندا", en: "Poland", dial: "48" },
-  PT: { ar: "البرتغال", en: "Portugal", dial: "351" },
-  QA: { ar: "قطر", en: "Qatar", dial: "974" },
-  RO: { ar: "رومانيا", en: "Romania", dial: "40" },
-  RU: { ar: "روسيا", en: "Russia", dial: "7" },
-  SA: { ar: "السعودية", en: "Saudi Arabia", dial: "966" },
-  SN: { ar: "السنغال", en: "Senegal", dial: "221" },
-  RS: { ar: "صربيا", en: "Serbia", dial: "381" },
-  SG: { ar: "سنغافورة", en: "Singapore", dial: "65" },
-  SK: { ar: "سلوفاكيا", en: "Slovakia", dial: "421" },
-  ZA: { ar: "جنوب أفريقيا", en: "South Africa", dial: "27" },
-  KR: { ar: "كوريا الجنوبية", en: "South Korea", dial: "82" },
-  ES: { ar: "إسبانيا", en: "Spain", dial: "34" },
-  LK: { ar: "سريلانكا", en: "Sri Lanka", dial: "94" },
-  SD: { ar: "السودان", en: "Sudan", dial: "249" },
-  SE: { ar: "السويد", en: "Sweden", dial: "46" },
-  CH: { ar: "سويسرا", en: "Switzerland", dial: "41" },
-  SY: { ar: "سوريا", en: "Syria", dial: "963" },
-  TW: { ar: "تايوان", en: "Taiwan", dial: "886" },
-  TJ: { ar: "طاجيكستان", en: "Tajikistan", dial: "992" },
-  TZ: { ar: "تنزانيا", en: "Tanzania", dial: "255" },
-  TH: { ar: "تايلاند", en: "Thailand", dial: "66" },
-  TN: { ar: "تونس", en: "Tunisia", dial: "216" },
-  TR: { ar: "تركيا", en: "Turkey", dial: "90" },
-  AE: { ar: "الإمارات", en: "UAE", dial: "971" },
-  UG: { ar: "أوغندا", en: "Uganda", dial: "256" },
-  UA: { ar: "أوكرانيا", en: "Ukraine", dial: "380" },
-  GB: { ar: "بريطانيا", en: "United Kingdom", dial: "44" },
-  US: { ar: "أمريكا", en: "United States", dial: "1" },
-  UY: { ar: "أوروغواي", en: "Uruguay", dial: "598" },
-  UZ: { ar: "أوزبكستان", en: "Uzbekistan", dial: "998" },
-  VE: { ar: "فنزويلا", en: "Venezuela", dial: "58" },
-  VN: { ar: "فيتنام", en: "Vietnam", dial: "84" },
-  YE: { ar: "اليمن", en: "Yemen", dial: "967" },
-};
-
-function isoToFlag(isoCode) {
-  const iso = String(isoCode || "").trim().toUpperCase();
-  if (!/^[A-Z]{2}$/.test(iso)) return "🌍";
-  return String.fromCodePoint(...[...iso].map((ch) => 127397 + ch.charCodeAt(0)));
-}
 
 function normalizeBaseUrl(rawUrl) {
   let clean = String(rawUrl || DEFAULT_BASE_URL).trim().replace(/\/+$/, "");
@@ -294,26 +184,32 @@ async function getCountries(provObj = null, { forceRefresh = false } = {}) {
 
   const rawCountries = res.data?.countries;
   const items = Array.isArray(rawCountries)
-    ? rawCountries
-    : (rawCountries && typeof rawCountries === "object" ? Object.values(rawCountries) : []);
+    ? rawCountries.map((entry) => ({ key: "", entry }))
+    : (rawCountries && typeof rawCountries === "object"
+        ? Object.entries(rawCountries).map(([key, entry]) => ({ key, entry }))
+        : []);
 
   const list = items
-    .map((entry) => {
+    .map(({ key, entry }) => {
       if (!entry || typeof entry !== "object") return null;
-      const iso = String(entry.code || "").trim().toUpperCase();
-      if (!/^[A-Z]{2}$/.test(iso)) return null;
-      const qty = Math.floor(Number(entry.qty ?? entry.count ?? entry.available ?? 0));
-      const priceUsd = Number(entry.price ?? 0);
+      const rawCode = entry.code ?? entry.country_code ?? entry.iso ?? key ?? "";
+      const rawCodeNum = entry.code_Num ?? entry.code_num ?? entry.dial_code ?? entry.dialCode ?? "";
+      const cleanRawName = stripTrailingFlagEmoji(entry.name || entry.country_name || "");
+      const iso = resolveCountryIso({ code: rawCode, codeNum: rawCodeNum, name: cleanRawName });
+      if (!iso) return null;
+
+      const qty = Math.floor(parseLooseNumber(entry.qty ?? entry.count ?? entry.available ?? entry.stock ?? 0, 0));
+      const priceUsd = parseLooseNumber(entry.price ?? entry.cost ?? entry.price_usd ?? 0, 0);
       if (!(qty > 0) || !(priceUsd > 0)) return null;
 
       const meta = ISO_COUNTRY_META[iso] || {};
-      const cleanEn = stripTrailingFlagEmoji(entry.name || "") || meta.en || iso;
+      const cleanEn = cleanRawName || meta.en || iso;
       const arName = meta.ar || cleanEn;
       return {
         id: iso,
         iso,
-        codeNum: entry.code_Num !== undefined ? String(entry.code_Num) : "",
-        dialCode: meta.dial || "",
+        codeNum: rawCodeNum !== "" ? String(rawCodeNum).replace(/\D+/g, "") : (meta.dial || ""),
+        dialCode: meta.dial || String(rawCodeNum || "").replace(/\D+/g, ""),
         name: arName,
         nameEn: meta.en || cleanEn,
         flag: isoToFlag(iso),

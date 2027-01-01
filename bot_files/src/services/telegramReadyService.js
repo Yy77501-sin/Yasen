@@ -8,6 +8,12 @@ const { isAdminUser } = require("../config");
 const { logBotError } = require("./errorLogger");
 const { safeTelegramCall } = require("./telegramSafe");
 const { publishActivationSuccess } = require("./channelService");
+const {
+  ISO_COUNTRY_META,
+  isoToFlag,
+  arabicSearchMatches,
+  formatAlignedPriceButton,
+} = require("../constants/isoCountries");
 
 // Ruble to USD exchange rate and multi-currency formatting helpers
 const {
@@ -99,6 +105,7 @@ const READY_COUNTRIES = [
   { id: "161", code: "OM", dialCode: "968", name_ar: "عمان", name_en: "Oman", flag: "🇴🇲", baseUsd: 1.40, defaultStock: 240 },
   { id: "163", code: "QA", dialCode: "974", name_ar: "قطر", name_en: "Qatar", flag: "🇶🇦", baseUsd: 1.80, defaultStock: 190 },
   { id: "153", code: "LB", dialCode: "961", name_ar: "لبنان", name_en: "Lebanon", flag: "🇱🇧", baseUsd: 1.10, defaultStock: 260 },
+  { id: "110", code: "SY", dialCode: "963", name_ar: "سوريا", name_en: "Syria", flag: "🇸🇾", baseUsd: 1.80, defaultStock: 180 },
   { id: "37", code: "MA", dialCode: "212", name_ar: "المغرب", name_en: "Morocco", flag: "🇲🇦", baseUsd: 0.70, defaultStock: 830 },
   { id: "58", code: "DZ", dialCode: "213", name_ar: "الجزائر", name_en: "Algeria", flag: "🇩🇿", baseUsd: 0.65, defaultStock: 740 },
   { id: "89", code: "TN", dialCode: "216", name_ar: "تونس", name_en: "Tunisia", flag: "🇹🇳", baseUsd: 0.70, defaultStock: 510 },
@@ -333,7 +340,7 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
         for (const sc of lr.catalogCountries) {
           const normId = String(sc.id || sc.iso || "").trim().toUpperCase();
           if (!normId) continue;
-          const refMeta = tgLionService.ISO_COUNTRY_META[normId] || {};
+          const refMeta = ISO_COUNTRY_META[normId] || {};
           const fallbackMeta = readyDialMap.get(normId) || {};
           const existing = byIso.get(normId);
           if (!existing) {
@@ -342,9 +349,9 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
               id: normId,
               iso: sc.iso || normId,
               dialCode: sc.dialCode || refMeta.dial || fallbackMeta.dialCode || "",
-              name: sc.name || refMeta.ar || fallbackMeta.name_ar || normId,
-              nameEn: sc.nameEn || refMeta.en || fallbackMeta.name_en || sc.name || normId,
-              flag: sc.flag || fallbackMeta.flag || tgLionService.isoToFlag(normId),
+              name: refMeta.ar || sc.name || fallbackMeta.name_ar || normId,
+              nameEn: refMeta.en || sc.nameEn || fallbackMeta.name_en || sc.name || normId,
+              flag: sc.flag || fallbackMeta.flag || isoToFlag(normId),
               bestCostUsd: sc.priceUsd,
               bestProviderKey: lr.provKey,
               totalStock: sc.available,
@@ -490,10 +497,9 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
   const formatBtnLabel = (c) => {
     const p = formatUsdInCurrency(c.priceUsd, "USD");
     const cName = isEn ? (c.name_en || c.name_ar) : (c.name_ar || c.name_en);
-    if (c.preferNameLabel || !c.dialCode) {
-      return `${c.flag} ${cName} ¦ ${p}`;
-    }
-    return `${c.flag}${c.code}+${c.dialCode} ¦ ${p}`;
+    // Always display Flag + Country Name uniformly with strict BiDi marks
+    // so every button keeps name on one side and price on the opposite side.
+    return formatAlignedPriceButton(`${c.flag} ${cName}`, p, isEn);
   };
 
   for (let i = 0; i < countriesList.length; i += 2) {
@@ -514,16 +520,44 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
     keyboard.push(row);
   }
 
-  const pageRow = [];
-  const maxPages = Math.min(totalPages, 7);
-  for (let p = 0; p < maxPages; p++) {
-    pageRow.push({
-      text: p === page ? `[${p + 1}]` : `${p + 1}`,
-      callback_data: `${meta.prefix}:page:${p}`,
-    });
-  }
-  if (pageRow.length > 1) {
+  // Sliding full pagination so ALL countries (including page 8+, e.g. Syria) are reachable
+  if (totalPages > 1) {
+    const windowSize = 5;
+    let startPage = Math.max(0, page - Math.floor(windowSize / 2));
+    let endPage = Math.min(totalPages, startPage + windowSize);
+    if (endPage - startPage < windowSize) {
+      startPage = Math.max(0, endPage - windowSize);
+    }
+
+    const pageRow = [];
+    for (let p = startPage; p < endPage; p++) {
+      pageRow.push({
+        text: p === page ? `[${p + 1}]` : `${p + 1}`,
+        callback_data: `${meta.prefix}:page:${p}`,
+      });
+    }
     keyboard.push(pageRow);
+
+    if (totalPages > windowSize || page > 0 || page < totalPages - 1) {
+      const navRow = [];
+      if (page > 0) {
+        navRow.push({
+          text: isEn ? "⬅️ Prev" : "⬅️ السابق",
+          callback_data: `${meta.prefix}:page:${page - 1}`,
+        });
+      }
+      navRow.push({
+        text: `📄 ${page + 1} / ${totalPages}`,
+        callback_data: "noop",
+      });
+      if (page < totalPages - 1) {
+        navRow.push({
+          text: isEn ? "Next ➡️" : "التالي ➡️",
+          callback_data: `${meta.prefix}:page:${page + 1}`,
+        });
+      }
+      keyboard.push(navRow);
+    }
   }
 
   keyboard.push([
@@ -960,15 +994,16 @@ async function handleReadyServiceSearch(bot, chatId, user, queryText, serviceCod
   const allCountries = await getReadyCountries(meta.code, appStore, {
     providerKey: activeServer !== "all" ? activeServer : undefined,
   });
-  const q = String(queryText || "").trim().toLowerCase().replace("+", "");
+  const qClean = String(queryText || "").trim().replace(/\+/g, "");
+  const qDigits = String(queryText || "").replace(/\D+/g, "");
 
-  const filtered = allCountries.filter(
-    (c) =>
-      c.name_ar.toLowerCase().includes(q) ||
-      c.name_en.toLowerCase().includes(q) ||
-      c.code.toLowerCase().includes(q) ||
-      c.dialCode.includes(q)
-  );
+  const filtered = allCountries.filter((c) => {
+    const dialClean = String(c.dialCode || "").replace(/\D+/g, "");
+    return (
+      (qClean && (arabicSearchMatches(c.name_ar, qClean) || arabicSearchMatches(c.name_en, qClean) || arabicSearchMatches(c.code, qClean))) ||
+      (qDigits && dialClean.includes(qDigits))
+    );
+  });
 
   if (!filtered.length) {
     return await bot.sendMessage(

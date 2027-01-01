@@ -81,6 +81,7 @@ const {
 } = require("../services/serviceMenusService");
 const { sendProAccountsHome, handleProAccountsCallback } = require("../services/proAccountsFlowService");
 const { handleTgStarsCallback } = require("../services/tgStarsFlowService");
+const { handleTgstorexCatalogCallback } = require("../services/tgstorexCatalogService");
 const { sendCloudServicesHome, handleCloudServicesCallback } = require("../services/cloudServicesFlowService");
 const { handleDigitalServicesCallback } = require("../services/digitalServicesFlowService");
 const {
@@ -3212,6 +3213,13 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
     if (data === "gt:confirm" || data === "gt:cancel") {
       const gameTopupHandled = await handleGameTopupCallback(bot, query, appStore);
       if (gameTopupHandled) {
+        return true;
+      }
+    }
+
+    if (data.startsWith("tgx:")) {
+      const tgxHandled = await handleTgstorexCatalogCallback(bot, query, appStore);
+      if (tgxHandled) {
         return true;
       }
     }

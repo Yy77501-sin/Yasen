@@ -4,13 +4,22 @@ const fs = require("fs");
 const path = require("path");
 const { DATA_DIR } = require("../config");
 const { logBotError } = require("./errorLogger");
+const {
+  ISO_COUNTRY_META,
+  isoToFlag: sharedIsoToFlag,
+  parseLooseNumber,
+  resolveCountryIso,
+} = require("../constants/isoCountries");
 
 const CACHE_FILE = path.join(DATA_DIR, "tgstorex-cache.json");
 const DEFAULT_TIMEOUT_MS = 20000;
 const CATALOG_TTL_MS = 5 * 60 * 1000;
 
 let memCatalog = { ts: 0, items: [] };
-let memCountries = { ts: 0, list: [] };
+let memCountriesByType = {
+  number: { ts: 0, list: [] },
+  sessions: { ts: 0, list: [] },
+};
 let memTopupServices = { ts: 0, items: [] };
 let memTelegramPrices = { ts: 0, data: null };
 let memSubscriptions = { ts: 0, items: [] };
@@ -110,9 +119,7 @@ const ISO_COUNTRY_AR = {
 };
 
 function isoToFlag(isoCode) {
-  const iso = String(isoCode || "").trim().toUpperCase();
-  if (!/^[A-Z]{2}$/.test(iso)) return "🌍";
-  return String.fromCodePoint(...[...iso].map((ch) => 127397 + ch.charCodeAt(0)));
+  return sharedIsoToFlag(isoCode);
 }
 
 function getBaseConfig(provObj = null) {
@@ -475,18 +482,20 @@ async function getReadyCountries(serviceCode = "tg", provObj = null, { forceRefr
     updateDiagnostic({ configured: false, status: "missing_key", countriesCount: 0, lastError: lastSafeError });
     return { ok: false, countries: [], code: "MISSING_CONFIG", message: lastSafeError };
   }
-  if (!forceRefresh && memCountries.list.length > 0 && Date.now() - memCountries.ts < 60 * 1000) {
-    return { ok: true, countries: memCountries.list };
+  const normalizedType = orderType === "sessions" ? "sessions" : "number";
+  const cacheBucket = memCountriesByType[normalizedType];
+  if (!forceRefresh && cacheBucket.list.length > 0 && Date.now() - cacheBucket.ts < 60 * 1000) {
+    return { ok: true, countries: cacheBucket.list };
   }
 
   const res = await tgstorexRequest("GET", cfg.paths.countries, {
-    params: { type: orderType === "sessions" ? "sessions" : "number" },
+    params: { type: normalizedType },
     provObj,
     timeout: 14000,
   });
 
   if (!res.ok) {
-    updateDiagnostic({ countriesCount: 0 });
+    if (normalizedType === "number") updateDiagnostic({ countriesCount: 0 });
     return { ok: false, countries: [], code: res.code || "PROVIDER_ERROR", message: res.message };
   }
 
@@ -494,34 +503,44 @@ async function getReadyCountries(serviceCode = "tg", provObj = null, { forceRefr
   const list = rawArr
     .map((c) => {
       if (c?.is_active === false) return null;
-      const iso = String(c?.country_code || c?.code || c?.iso || "").trim().toUpperCase();
-      const priceUsd = Number(c?.price_usd ?? c?.price ?? c?.cost ?? 0);
+      const enName = String(c?.name || c?.country_name || "").trim();
+      const rawDial = String(c?.dial_code || c?.phone_code || "").replace(/[^0-9]/g, "");
+      const iso = resolveCountryIso({
+        code: c?.country_code || c?.code || c?.iso || "",
+        codeNum: rawDial,
+        name: enName,
+      });
+      const priceUsd = parseLooseNumber(c?.price_usd ?? c?.price ?? c?.cost ?? 0, 0);
       const rawAvail = c?.quantity ?? c?.available ?? c?.stock ?? c?.count;
-      const available = rawAvail !== undefined ? Number(rawAvail) : 0;
+      const available = rawAvail !== undefined ? Math.floor(parseLooseNumber(rawAvail, 0)) : 0;
       if (!iso || !(priceUsd > 0) || !(available > 0)) return null;
-      const enName = String(c?.name || c?.country_name || iso).trim();
-      const arName = String(c?.name_ar || ISO_COUNTRY_AR[iso] || enName).trim();
+      const sharedMeta = ISO_COUNTRY_META[iso] || {};
+      const finalEn = enName || sharedMeta.en || iso;
+      const arName = String(c?.name_ar || sharedMeta.ar || ISO_COUNTRY_AR[iso] || finalEn).trim();
       return {
         id: iso, // purchase API requires ISO 2-letter `country` e.g. "US"
         uuid: String(c?.id || "").trim(),
         iso,
-        dialCode: String(c?.dial_code || c?.phone_code || "").replace(/[^0-9]/g, ""),
+        dialCode: rawDial || sharedMeta.dial || "",
         name: sanitizeTgstorexPublicError(arName, iso),
-        nameEn: sanitizeTgstorexPublicError(enName, iso),
+        nameEn: sanitizeTgstorexPublicError(finalEn, iso),
         flag: String(c?.flag || isoToFlag(iso)).trim(),
         priceUsd,
-        available: Number.isFinite(available) ? Math.floor(available) : 0,
+        available: Number.isFinite(available) ? available : 0,
+        orderType: normalizedType,
       };
     })
     .filter(Boolean);
 
-  updateDiagnostic({ countriesCount: list.length });
+  if (normalizedType === "number") updateDiagnostic({ countriesCount: list.length });
   if (list.length > 0) {
-    memCountries = { ts: Date.now(), list };
+    memCountriesByType[normalizedType] = { ts: Date.now(), list };
     return { ok: true, countries: list };
   }
 
-  lastSafeError = "تم الاتصال بنجاح ولكن لا توجد أرقام تيليجرام متوفرة في المخزون حالياً.";
+  lastSafeError = normalizedType === "sessions"
+    ? "لا توجد جلسات تيليجرام متوفرة في المخزون حالياً."
+    : "تم الاتصال بنجاح ولكن لا توجد أرقام تيليجرام متوفرة في المخزون حالياً.";
   return { ok: false, countries: [], code: "EMPTY_LIST", message: lastSafeError };
 }
 
@@ -894,27 +913,35 @@ function extractOrderResult(resData) {
  * Official route: POST /api/v1/orders/number/purchase
  * Body: { country: "US", quantity: 1 }
  */
-async function buyReadyNumber(serviceCode = "tg", provObj = null, { countryId, countryIso, idempotencyKey, clientRef } = {}) {
+async function buyReadyNumber(serviceCode = "tg", provObj = null, { countryId, countryIso, idempotencyKey, clientRef, orderType = "number" } = {}) {
   if (serviceCode !== "tg") {
     return { ok: false, success: false, code: "UNSUPPORTED_SERVICE", message: "هذه الخدمة متاحة لتيليجرام فقط." };
   }
+  const normalizedType = orderType === "sessions" ? "sessions" : "number";
   const cfg = getBaseConfig(provObj);
   let iso = String(countryIso || "").trim().toUpperCase();
   const rawId = String(countryId || "").trim();
   if (!iso && /^[A-Z]{2}$/i.test(rawId)) {
     iso = rawId.toUpperCase();
   }
-  if (!iso && memCountries.list.length) {
-    const found = memCountries.list.find((c) => String(c.id) === rawId || String(c.uuid) === rawId);
+  const knownList = [
+    ...(memCountriesByType[normalizedType]?.list || []),
+    ...(memCountriesByType.number?.list || []),
+  ];
+  if (!iso && knownList.length) {
+    const found = knownList.find((c) => String(c.id) === rawId || String(c.uuid) === rawId);
     if (found?.iso) iso = found.iso;
   }
   if (!iso) {
     return { ok: false, success: false, code: "INVALID_COUNTRY", message: "رمز الدولة غير صالح." };
   }
 
-  const idem = String(idempotencyKey || clientRef || makeIdempotencyKey("ts_num")).trim();
+  const idem = String(idempotencyKey || clientRef || makeIdempotencyKey(normalizedType === "sessions" ? "ts_sess" : "ts_num")).trim();
+  const payload = normalizedType === "sessions"
+    ? { country: iso, quantity: 1, type: "sessions" }
+    : { country: iso, quantity: 1 };
   const res = await tgstorexRequest("POST", cfg.paths.numberPurchase, {
-    data: { country: iso, quantity: 1 },
+    data: payload,
     provObj,
     idempotencyKey: idem,
     timeout: 22000,

@@ -35,6 +35,7 @@ const { handleSocialBoostTextInput } = require("../services/serviceMenusService"
 const { handleGameTopupTextInput } = require("../services/gameTopupFlowService");
 const { handleProAccountsTextInput } = require("../services/proAccountsFlowService");
 const { handleTgStarsTextInput } = require("../services/tgStarsFlowService");
+const { handleTgstorexCatalogTextInput } = require("../services/tgstorexCatalogService");
 const { handleCloudServicesTextInput } = require("../services/cloudServicesFlowService");
 const { handleDigitalServicesTextInput } = require("../services/digitalServicesFlowService");
 const { handleTemporaryEmailTextInput } = require("../services/tempEmailFlowService");
@@ -2555,6 +2556,11 @@ async function handleTextMessage(bot, msg, appStore) {
 
     const tgStarsHandled = await handleTgStarsTextInput(bot, msg, appStore);
     if (tgStarsHandled) {
+      return;
+    }
+
+    const tgxCatalogHandled = await handleTgstorexCatalogTextInput(bot, msg, appStore);
+    if (tgxCatalogHandled) {
       return;
     }
 

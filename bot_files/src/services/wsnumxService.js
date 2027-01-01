@@ -1,7 +1,7 @@
 const axios = require("axios");
 const { logBotError } = require("./errorLogger");
 const { getAxiosNetworkOptions } = require("../utils/network");
-const { ISO_COUNTRY_META, isoToFlag } = require("./tgLionService");
+const { ISO_COUNTRY_META, isoToFlag } = require("../constants/isoCountries");
 
 const DEFAULT_BASE_URL = "https://wsnumx.com/api";
 const CACHE_TTL_MS = 30 * 1000;

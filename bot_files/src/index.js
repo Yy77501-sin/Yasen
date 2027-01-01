@@ -5053,6 +5053,10 @@ fetchAndCachePrices();
 fetchAndCacheSmmServices(false, appStore);
 setInterval(fetchAndCachePrices, 24 * 60 * 60 * 1000);
 setInterval(() => fetchAndCacheSmmServices(false, appStore), 24 * 60 * 60 * 1000);
+try {
+  const { startTgstorexAutoSync } = require("./services/tgstorexCatalogService");
+  startTgstorexAutoSync();
+} catch (_) {}
 
 bot.onText(/\/start(?:\s+(.+))?/, async (msg) => {
   try {
