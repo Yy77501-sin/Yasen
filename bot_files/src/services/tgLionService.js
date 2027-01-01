@@ -182,7 +182,7 @@ async function getCountries(provObj = null, { forceRefresh = false } = {}) {
     return { ok: false, countries: [], code: res.code, message: res.message };
   }
 
-  const rawCountries = res.data?.countries;
+  const rawCountries = res.data?.countries ?? res.data?.data ?? res.data?.result;
   const items = Array.isArray(rawCountries)
     ? rawCountries.map((entry) => ({ key: "", entry }))
     : (rawCountries && typeof rawCountries === "object"
@@ -192,14 +192,19 @@ async function getCountries(provObj = null, { forceRefresh = false } = {}) {
   const list = items
     .map(({ key, entry }) => {
       if (!entry || typeof entry !== "object") return null;
-      const rawCode = entry.code ?? entry.country_code ?? entry.iso ?? key ?? "";
-      const rawCodeNum = entry.code_Num ?? entry.code_num ?? entry.dial_code ?? entry.dialCode ?? "";
-      const cleanRawName = stripTrailingFlagEmoji(entry.name || entry.country_name || "");
+      const rawCode = entry.code ?? entry.country_code ?? entry.iso ?? entry.iso2 ?? entry.iso_code ?? key ?? "";
+      const rawCodeNum = entry.code_Num ?? entry.code_num ?? entry.dial_code ?? entry.dialCode ?? entry.phone_code ?? entry.dial ?? "";
+      const cleanRawName = stripTrailingFlagEmoji(entry.name || entry.country_name || entry.country || "");
       const iso = resolveCountryIso({ code: rawCode, codeNum: rawCodeNum, name: cleanRawName });
       if (!iso) return null;
 
-      const qty = Math.floor(parseLooseNumber(entry.qty ?? entry.count ?? entry.available ?? entry.stock ?? 0, 0));
-      const priceUsd = parseLooseNumber(entry.price ?? entry.cost ?? entry.price_usd ?? 0, 0);
+      const qty = Math.floor(
+        parseLooseNumber(
+          entry.qty ?? entry.quantity ?? entry.count ?? entry.available ?? entry.stock ?? entry.in_stock ?? entry.amount ?? 0,
+          0
+        )
+      );
+      const priceUsd = parseLooseNumber(entry.price ?? entry.cost ?? entry.price_usd ?? entry.usd ?? 0, 0);
       if (!(qty > 0) || !(priceUsd > 0)) return null;
 
       const meta = ISO_COUNTRY_META[iso] || {};

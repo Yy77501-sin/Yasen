@@ -493,26 +493,16 @@ async function sendTopupHome(bot, chatId, options = {}) {
   const formattedBalance = options.user ? formatUserBalance(options.user) : `${balanceUsd.toFixed(2)}$`;
   const text = lang === "ar"
     ? [
-      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
-      "━━━━━━━━━━━━━━━━━━━",
-      "♦️ ❨ الـمـحـفـظـــة والـرصـيـــد ❩ ♦️",
+      `<b>『 شحن رصيدك 』</b>`,
       `💰 رصيدك الحالي: <b>${escapeHtml(formattedBalance)}</b>`,
-      `💵 يعادل بالدولار: <code>$${balanceUsd.toFixed(2)}</code>`,
-      "💡 يمكنك شحن حسابك عبر بوابات الدفع الآمنة والتلقائية.",
-      "💡 الرصيد لا يمتلك تاريخ صلاحية وسيبقى محفوظاً.",
-      "━━━━━━━━━━━━━━━━━━━",
-      "⬇️ يرجى اختيار طريقة الدفع لإيداع الرصيد ⬇️",
+      "",
+      "اختر طريقة الدفع التي تناسبك:",
     ].join("\n")
     : [
-      "💠  𝐓 𝐨 𝐩 𝐒 𝐈 𝐌  💠",
-      "━━━━━━━━━━━━━━━━━━━",
-      "♦️ ❨ W A L L E T   &   B A L A N C E ❩ ♦️",
+      `<b>『 𝐀𝐝𝐝 𝐅𝐮𝐧𝐝𝐬 』</b>`,
       `💰 Current Balance: <b>${escapeHtml(formattedBalance)}</b>`,
-      `💵 USD Equivalent: <code>$${balanceUsd.toFixed(2)}</code>`,
-      "💡 Top up your account via secure automated payment gateways.",
-      "💡 Balance does not expire and stays in your wallet.",
-      "━━━━━━━━━━━━━━━━━━━",
-      "⬇️ Please choose a payment method to deposit ⬇️",
+      "",
+      "Choose your preferred payment method:",
     ].join("\n");
 
   const kb = getTopupHomeKeyboard(lang, options.appStore || null, {

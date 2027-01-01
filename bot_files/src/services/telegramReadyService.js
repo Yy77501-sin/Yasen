@@ -142,7 +142,7 @@ const READY_COUNTRIES = [
   { id: "51", code: "BY", dialCode: "375", name_ar: "بيلاروسيا", name_en: "Belarus", flag: "🇧🇾", baseUsd: 0.90, defaultStock: 520 },
 ];
 
-const ITEMS_PER_PAGE = 20;
+const ITEMS_PER_PAGE = 22;
 
 function getReadyServiceKey(serviceCode = "tg") {
   return serviceCode === "wa" ? "whatsapp_ready" : "telegram_ready";
@@ -502,33 +502,47 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
     return formatAlignedPriceButton(`${c.flag} ${cName}`, p, isEn);
   };
 
-  for (let i = 0; i < countriesList.length; i += 2) {
+  const rowsNeeded = totalPages > 1 ? Math.ceil(ITEMS_PER_PAGE / 2) : Math.ceil(countriesList.length / 2);
+  for (let r = 0; r < rowsNeeded; r++) {
+    const i = r * 2;
     const row = [];
     const c1 = countriesList[i];
-    row.push({
-      text: formatBtnLabel(c1),
-      callback_data: `${meta.prefix}:country:${c1.id}:${page}`,
-    });
+    const c2 = countriesList[i + 1];
 
-    if (i + 1 < countriesList.length) {
-      const c2 = countriesList[i + 1];
+    if (c1) {
+      row.push({
+        text: formatBtnLabel(c1),
+        callback_data: `${meta.prefix}:country:${c1.id}:${page}`,
+      });
+    } else {
+      row.push({ text: "\u2800", callback_data: "noop" });
+    }
+
+    if (c2) {
       row.push({
         text: formatBtnLabel(c2),
         callback_data: `${meta.prefix}:country:${c2.id}:${page}`,
       });
+    } else {
+      row.push({ text: "\u2800", callback_data: "noop" });
     }
     keyboard.push(row);
   }
 
-  // Clean page numbers ONLY (no Next/Prev/counter row), chunked at 8 per row so ALL pages (incl. Syria) stay reachable
+  // Keep all page numbers cleanly side-by-side (up to 10 on one row; balanced rows if >10)
   if (totalPages > 1) {
-    const MAX_PER_ROW = 8;
-    for (let start = 0; start < totalPages; start += MAX_PER_ROW) {
+    const MAX_SINGLE_ROW = 10;
+    const numRows = totalPages <= MAX_SINGLE_ROW ? 1 : Math.ceil(totalPages / MAX_SINGLE_ROW);
+    const perRow = Math.ceil(totalPages / numRows);
+    for (let start = 0; start < totalPages; start += perRow) {
       const pageRow = [];
-      const end = Math.min(totalPages, start + MAX_PER_ROW);
+      const end = Math.min(totalPages, start + perRow);
       for (let p = start; p < end; p++) {
+        const label = p === page
+          ? (totalPages >= 9 ? `•${p + 1}•` : `[${p + 1}]`)
+          : `${p + 1}`;
         pageRow.push({
-          text: p === page ? `[${p + 1}]` : `${p + 1}`,
+          text: label,
           callback_data: `${meta.prefix}:page:${p}`,
         });
       }
@@ -592,48 +606,37 @@ async function sendReadyServersMenu(bot, chatId, user, options = {}, serviceCode
   const displayBal = formatUserBalance(user);
   const isWa = meta.code === "wa";
 
+  const bannerLabel = isEn ? meta.bannerEn : meta.bannerAr;
   const textLines = isEn
     ? (isWa
         ? [
-            "<b>Buy Ready WhatsApp Numbers</b>",
-            "",
-            "• Guaranteed OTP delivery & activation.",
-            "• High quality & verified numbers.",
-            "• Automatic balance refund if code doesn't arrive.",
-            "",
-            `Your Balance = <code>${escapeHtml(displayBal)} USD</code>`,
-            "",
-            "⬇️ Choose a server below:",
+            `💠  <b>${bannerLabel}</b>  💠`,
+            `━━━━━━━━━━━━━━━━━━━━`,
+            `<b>『 𝐑𝐞𝐚𝐝𝐲 𝐖𝐡𝐚𝐭𝐬𝐀𝐩𝐩 𝐒𝐞𝐫𝐯𝐞𝐫𝐬 』</b>`,
+            `<blockquote>💡 <b>TopSIM Note:</b> Each server differs in available stock, number quality, and pricing. Pick the server that suits you best.</blockquote>`,
+            `💰 Your Balance: <code>${escapeHtml(displayBal)} USD</code>`,
           ]
         : [
-            "<b>Buy Ready Telegram Accounts</b>",
-            "",
-            "• Guaranteed OTP delivery & activation.",
-            "• High quality accounts [No Spam].",
-            "• Instant resend code support.",
-            "",
-            `Your Balance = <code>${escapeHtml(displayBal)} USD</code>`,
-            "",
-            "⬇️ Choose a server below:",
+            `💠  <b>${bannerLabel}</b>  💠`,
+            `━━━━━━━━━━━━━━━━━━━━`,
+            `<b>『 𝐑𝐞𝐚𝐝𝐲 𝐓𝐞𝐥𝐞𝐠𝐫𝐚𝐦 𝐒𝐞𝐫𝐯𝐞𝐫𝐬 』</b>`,
+            `<blockquote>💡 <b>TopSIM Note:</b> Each server differs in available stock, account quality, and pricing. Pick the server that suits you best.</blockquote>`,
+            `💰 Your Balance: <code>${escapeHtml(displayBal)} USD</code>`,
           ])
     : (isWa
         ? [
-            `${RLM}<b>شراء أرقام واتساب جاهزة.</b>`,
-            ``,
-            `${RLM}ضمان استلام الكود والتفعيل.`,
-            `${RLM}أرقام عالية الجودة ومضمونة.`,
-            `${RLM}استرجاع الرصيد تلقائياً عند عدم وصول الكود.`,
-            ``,
-            `${RLM}إجمالي رصيدك = <code>${escapeHtml(displayBal)} USD</code>`,
+            `💠  <b>${bannerLabel}</b>  💠`,
+            `━━━━━━━━━━━━━━━━━━━━`,
+            `${RLM}<b>『 أرقام واتساب جاهزة 』</b>`,
+            `<blockquote>${RLM}💡 <b>تنويه TopSIM:</b> يختلف كل سيرفر عن الآخر من حيث توفر الدول، وجودة الأرقام، والأسعار — اختر السيرفر الأنسب لك.</blockquote>`,
+            `${RLM}💰 رصيدك الحالي: <code>${escapeHtml(displayBal)} USD</code>`,
           ]
         : [
-            `${RLM}<b>شراء حسابات تيليجرام جاهزة.</b>`,
-            ``,
-            `${RLM}ضمان استلام الكود والتفعيل.`,
-            `${RLM}حسابات عالية الجودة [No Spam].`,
-            `${RLM}يمكنك الحصول على الرمز مرة أخرى.`,
-            ``,
-            `${RLM}إجمالي رصيدك = <code>${escapeHtml(displayBal)} USD</code>`,
+            `💠  <b>${bannerLabel}</b>  💠`,
+            `━━━━━━━━━━━━━━━━━━━━`,
+            `${RLM}<b>『 حسابات تيليجرام جاهزة 』</b>`,
+            `<blockquote>${RLM}💡 <b>تنويه TopSIM:</b> يختلف كل سيرفر عن الآخر من حيث توفر الدول، وجودة الحسابات، والأسعار — اختر السيرفر الأنسب لك.</blockquote>`,
+            `${RLM}💰 رصيدك الحالي: <code>${escapeHtml(displayBal)} USD</code>`,
           ]);
 
   const rows = [];
@@ -812,23 +815,13 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
   const text = isEn
     ? [
         `💠  <b>${bannerLabel}</b>  💠`,
-        `• ⚡ <b>${titleLabel}</b> ⚡ •`,
         `━━━━━━━━━━━━━━━━━━━━`,
-        `✦ <b>Instant Delivery:</b> Code arrives immediately upon request`,
-        `✦ <b>Full Protection:</b> Automatic refund if code fails to arrive`,
-        `✦ 🟢 <b>100% Live Stock & USD Prices</b> (${allCountries.length} countries available)`,
-        `━━━━━━━━━━━━━━━━━━━━`,
-        `👇 <b>Choose a country to buy your ${itemLabel}:</b>`,
+        `Available: <b>${allCountries.length}</b> countries`,
       ].join("\n")
     : [
         `💠  <b>${bannerLabel}</b>  💠`,
-        `• ⚡ <b>${titleLabel}</b> ⚡ •`,
         `━━━━━━━━━━━━━━━━━━━━`,
-        `✦ <b>تسليم فوري:</b> الكود يصل مباشرة عند الطلب`,
-        `✦ <b>ضمان كامل:</b> إمكانية الإلغاء واسترجاع الرصيد قبل وصول الكود`,
-        `✦ 🟢 <b>أسعار وكميات حقيقية 100%</b> من <code>${catalog.liveProvidersCount}</code> موقع (<code>${allCountries.length}</code> دولة متوفرة)`,
-        `━━━━━━━━━━━━━━━━━━━━`,
-        `👇 <b>اختر الدولة التي تريد شراء ${itemLabel} لها:</b>`,
+        `المتوفر: <b>${allCountries.length}</b> دولة`,
       ].join("\n");
 
   const reply_markup = buildReadyKeyboard(slice, safePage, totalPages, meta.code, "USD", getReadyOrigin(user?.userId || chatId, meta.code), lang);
@@ -1000,7 +993,7 @@ async function handleReadyServiceSearch(bot, chatId, user, queryText, serviceCod
         `اختر الدولة للشراء مباشرة:`,
       ].join("\n");
 
-  const reply_markup = buildReadyKeyboard(filtered.slice(0, 20), 0, 1, meta.code, "USD", getReadyOrigin(user?.userId || chatId, meta.code), lang);
+  const reply_markup = buildReadyKeyboard(filtered.slice(0, 22), 0, 1, meta.code, "USD", getReadyOrigin(user?.userId || chatId, meta.code), lang);
   return await bot.sendMessage(chatId, text, {
     parse_mode: "HTML",
     reply_markup,

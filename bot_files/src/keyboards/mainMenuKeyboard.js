@@ -150,19 +150,6 @@ function getPersistentHomeReplyKeyboard(lang = "ar") {
 function getDigitalHubKeyboard(lang = "ar", options = {}) {
   const isAr = lang === "ar";
   const hasOther = Boolean(options && options.hasOtherTgxServices);
-  const miniAppUrl = getDigitalServicesWebAppUrl(lang);
-  const miniAppBtn = miniAppUrl
-    ? {
-        text: isAr ? "🌐 تطبيق الخدمات الشامل (Mini App)" : "🌐 All-in-One Services Mini App",
-        web_app: { url: miniAppUrl },
-        style: "primary",
-      }
-    : {
-        text: isAr ? "🌐 تطبيق الخدمات الشامل (Mini App)" : "🌐 All-in-One Services Mini App",
-        callback_data: "digital_hub:webapp_fallback",
-        style: "primary",
-      };
-
   const makeSvcBtn = (text, sectionKey, fallbackCb, style = "primary") => {
     const url = getServiceMiniAppUrl(sectionKey, lang);
     if (url) {
@@ -172,7 +159,6 @@ function getDigitalHubKeyboard(lang = "ar", options = {}) {
   };
 
   const rows = [
-    [miniAppBtn],
     [makeSvcBtn(isAr ? "🚀 رشق الحسابات" : "🚀 Account Boost", "boost", "service:social_boost", "success")],
     [makeSvcBtn(isAr ? "⭐ شراء نجوم تيليجرام" : "⭐ Buy Telegram Stars", "stars", "service:tg_stars", "primary")],
     [makeSvcBtn(isAr ? "💎 اشتراكات بريميوم" : "💎 Telegram Premium", "premium", "pro:tgprem", "primary")],

@@ -144,13 +144,13 @@ function buildMainMenuText(user) {
   const eGreet = renderCardEmoji("card_greet", "💙", cfg);
   const eId = renderCardEmoji("card_id", "👤", cfg);
   const eBal = renderCardEmoji("card_balance", "💰", cfg);
-  const eBrandL = renderCardEmoji("card_brand_left", "🧡", cfg);
-  const eBrandR = renderCardEmoji("card_brand_right", "🧡", cfg);
+  const eBrandL = renderCardEmoji("card_brand_left", "💠", cfg);
+  const eBrandR = renderCardEmoji("card_brand_right", "💠", cfg);
   const RLM = "\u200F";
 
   if (lang === "en") {
     return [
-      `• <b>Main Menu</b> ${eHome}`,
+      `${eHome} <b>『 𝐌𝐚𝐢𝐧 𝐌𝐞𝐧𝐮 』</b>`,
       `Welcome ${eGreet} <b>${name}</b> ${eGreet}`,
       "",
       `${eId} : <code>${user.userId}</code> •`,
@@ -161,7 +161,7 @@ function buildMainMenuText(user) {
   }
 
   return [
-    `${RLM}• <b>القائمة الرئيسية</b> ${eHome}`,
+    `${RLM}${eHome} <b>『 القائمة الرئيسية 』</b>`,
     `${RLM}أهلاً بك ${eGreet} <b>${name}</b> ${eGreet}`,
     "",
     `${RLM}${eId} : <code>${user.userId}</code> •`,
@@ -175,7 +175,7 @@ function buildDigitalHubText(lang = "ar", options = {}) {
   const hasOther = Boolean(options && options.hasOtherTgxServices);
   if (lang === "en") {
     return [
-      "🟢 <b>Boost & Digital Services</b>",
+      "🟢 <b>『 𝐁𝐨𝐨𝐬𝐭 & 𝐃𝐢𝐠𝐢𝐭𝐚𝐥 𝐒𝐞𝐫𝐯𝐢𝐜𝐞𝐬 』</b>",
       FRAME,
       "Fast, organized access to every active service:",
       "",
@@ -195,7 +195,7 @@ function buildDigitalHubText(lang = "ar", options = {}) {
   }
 
   return [
-    "🟢 <b>الرشق والخدمات الرقمية</b>",
+    "🟢 <b>『 الرشق والخدمات الرقمية 』</b>",
     FRAME,
     "وصول سريع ومنظم لجميع الخدمات المتوفرة:",
     "",
@@ -237,7 +237,7 @@ function buildApiKeyText(user, appStore = null) {
 
   if (lang === "en") {
     return [
-      "🔑 <b>TopSIM API Control Panel</b>",
+      "🔑 <b>『 𝐓𝐨𝐩𝐒𝐈𝐌 𝐀𝐏𝐈 𝐏𝐚𝐧𝐞𝐥 』</b>",
       FRAME,
       `Welcome, <b>${name}</b>!`,
       "",
@@ -261,7 +261,7 @@ function buildApiKeyText(user, appStore = null) {
   }
 
   return [
-    "🔑 <b>لوحة إدارة TopSIM API</b>",
+    "🔑 <b>『 لوحة إدارة 𝐓𝐨𝐩𝐒𝐈𝐌 𝐀𝐏𝐈 』</b>",
     FRAME,
     `أهلاً بك <b>${name}</b> 👋`,
     "",
@@ -458,7 +458,7 @@ function buildPolicyText(lang) {
 function buildMoreText(lang) {
   if (lang === "en") {
     return vaultCard(
-      "🎛 <b>More Options & Settings</b>",
+      "🎛 <b>『 𝐌𝐨𝐫𝐞 & 𝐒𝐞𝐭𝐭𝐢𝐧𝐠𝐬 』</b>",
       [
         "Manage your referral rewards, general settings, language, official channels, and live platform tools.",
         "Every section is organized below by priority for fast access.",
@@ -468,7 +468,7 @@ function buildMoreText(lang) {
   }
 
   return vaultCard(
-    "🎛 <b>المزيد من الخيارات والإعدادات</b>",
+    "🎛 <b>『 المزيد والإعدادات 』</b>",
     [
       "تحكّم في برنامج الإحالة والأرباح، الإعدادات العامة، لغة البوت، القنوات الرسمية، والإحصائيات بكل سهولة.",
       "تم ترتيب الأقسام عمودياً حسب الأولوية للوصول السريع.",
@@ -485,7 +485,7 @@ function buildAccountText(user) {
 
   if (lang === "ar") {
     return vaultCard(
-      "♦️ ❨ الـمـلـــف الـشـخـصـــي ❩ ♦️",
+      "♦️ <b>『 الملف الشخصي 』</b>",
       [
         `👤 الاسم: ${escapeHtml(getDisplayName(user, lang))}`,
         `🔖 المعرف: ${username}`,
@@ -498,7 +498,7 @@ function buildAccountText(user) {
   }
 
   return vaultCard(
-    "♦️ ❨ P E R S O N A L  P R O F I L E ❩ ♦️",
+    "♦️ <b>『 𝐏𝐞𝐫𝐬𝐨𝐧𝐚𝐥 𝐏𝐫𝐨𝐟𝐢𝐥𝐞 』</b>",
     [
       `👤 Name: ${escapeHtml(getDisplayName(user, lang))}`,
       `🔖 Username: ${username}`,

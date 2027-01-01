@@ -4,8 +4,8 @@ const CUSTOM_EMOJI_SLOTS = [
   { key: "card_greet", group: "card", labelAr: "💙 أيقونة الترحيب (أهلاً بك)", fallback: "💙" },
   { key: "card_id", group: "card", labelAr: "👤 أيقونة المعرف (الآيدي)", fallback: "👤" },
   { key: "card_balance", group: "card", labelAr: "💰 أيقونة الرصيد", fallback: "💰" },
-  { key: "card_brand_left", group: "card", labelAr: "🧡 أيقونة يمين اسم البوت", fallback: "🧡" },
-  { key: "card_brand_right", group: "card", labelAr: "🧡 أيقونة يسار اسم البوت", fallback: "🧡" },
+  { key: "card_brand_left", group: "card", labelAr: "💠 أيقونة يمين اسم البوت", fallback: "💠" },
+  { key: "card_brand_right", group: "card", labelAr: "💠 أيقونة يسار اسم البوت", fallback: "💠" },
 
   // Main Menu Button slots (أزرار القائمة الرئيسية)
   { key: "btn_telegram", group: "btn", labelAr: "✈️ زر جاهز Telegram", fallback: "✈️" },
@@ -272,8 +272,8 @@ function buildCustomEmojiHub(appStore) {
     ["card_greet", "💙 أهلاً بك"],
     ["card_id", "👤 أيقونة الآيدي"],
     ["card_balance", "💰 أيقونة الرصيد"],
-    ["card_brand_left", "🧡 يمين الاسم"],
-    ["card_brand_right", "🧡 يسار الاسم"],
+    ["card_brand_left", "💠 يمين الاسم"],
+    ["card_brand_right", "💠 يسار الاسم"],
     ["btn_telegram", "✈️ جاهز Telegram"],
     ["btn_whatsapp", "💬 جاهز WhatsApp"],
     ["btn_topup", "💰 شحن الرصيد"],
