@@ -1,0 +1,816 @@
+<!doctype html>
+<html lang="__LANG__" dir="__DIR__">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#050811" />
+<title>__TITLE__</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:#050811;
+  --surface:rgba(15,23,42,.74);
+  --surface2:rgba(10,16,32,.86);
+  --line:rgba(107,140,199,.28);
+  --line-hi:rgba(59,130,246,.55);
+  --text:#eaf2ff;
+  --muted:#9aa8c5;
+  --blue:#3b82f6;
+  --sky:#0ea5e9;
+  --green:#22c55e;
+  --emerald:#10b981;
+  --danger:#f87171;
+  --r:16px;
+  --r-sm:12px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;min-height:100%;background:var(--bg);color:var(--text);font-family:"Cairo",system-ui,-apple-system,Segoe UI,sans-serif;overflow-x:hidden}
+body{
+  background-image:
+    radial-gradient(circle at 12% 0%,rgba(30,64,175,.50),transparent 42%),
+    radial-gradient(circle at 88% 100%,rgba(37,99,235,.32),transparent 44%);
+  background-attachment:fixed;
+  padding-bottom:calc(24px + env(safe-area-inset-bottom,0px));
+}
+body.accent-green{
+  background-image:
+    radial-gradient(circle at 14% 0%,rgba(16,185,129,.32),transparent 42%),
+    radial-gradient(circle at 88% 100%,rgba(37,99,235,.32),transparent 44%);
+}
+.wrap{max-width:460px;margin:0 auto;padding:12px 12px 28px}
+.glass{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin-bottom:10px;position:sticky;top:8px;z-index:20}
+.brand{display:flex;align-items:center;gap:9px;min-width:0}
+.brand-ic{width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,#2563eb,#0ea5e9);display:grid;place-items:center;font-size:18px;flex-shrink:0;box-shadow:0 6px 16px rgba(37,99,235,.35)}
+body.accent-green .brand-ic{background:linear-gradient(135deg,#16a34a,#22c55e);box-shadow:0 6px 16px rgba(34,197,94,.28)}
+.brand-t{min-width:0}
+.brand-t h1{margin:0;font-size:14.5px;font-weight:800;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand-t p{margin:1px 0 0;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bal{display:flex;flex-direction:column;align-items:flex-end;flex-shrink:0;padding:4px 10px;border-radius:10px;background:rgba(2,6,23,.55);border:1px solid var(--line)}
+.bal small{font-size:9.5px;color:var(--muted);line-height:1.1}
+.bal b{font-size:13px;font-weight:800;color:#7dd3fc;font-variant-numeric:tabular-nums;line-height:1.25}
+body.accent-green .bal b{color:#4ade80}
+.hero{position:relative;overflow:hidden;padding:12px;margin-bottom:10px;display:flex;align-items:center;gap:11px}
+.hero-thumb{width:54px;height:54px;border-radius:12px;overflow:hidden;flex-shrink:0;background:rgba(37,99,235,.2);border:1px solid var(--line);display:grid;place-items:center;font-size:24px}
+.hero-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.hero-info{min-width:0;flex:1}
+.hero-info h2{margin:0;font-size:14.5px;font-weight:800}
+.hero-info p{margin:2px 0 0;font-size:11.5px;color:var(--muted);line-height:1.35}
+.toolbar{display:flex;gap:8px;margin-bottom:10px}
+.input{width:100%;min-height:43px;border-radius:var(--r-sm);border:1px solid var(--line);background:rgba(2,6,23,.52);color:var(--text);font:inherit;font-size:13.5px;font-weight:600;padding:8px 12px;outline:none;transition:border-color .15s}
+.input:focus{border-color:var(--line-hi)}
+.input::placeholder{color:#6f82a8;font-weight:500}
+.icon-btn{width:43px;height:43px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--surface);color:var(--text);display:grid;place-items:center;font-size:16px;cursor:pointer;flex-shrink:0}
+.icon-btn:active,.btn:active,.card:active,.chip:active{transform:scale(.97)}
+.btn{width:100%;min-height:46px;border:none;border-radius:var(--r-sm);font:inherit;font-size:14px;font-weight:800;cursor:pointer;color:#fff;background:linear-gradient(270deg,#2563eb,#0ea5e9);box-shadow:0 8px 20px rgba(30,64,175,.38);display:flex;align-items:center;justify-content:center;gap:8px;transition:transform .12s,opacity .15s}
+.btn.green{background:linear-gradient(270deg,#16a34a,#22c55e);box-shadow:0 8px 20px rgba(22,163,74,.32)}
+.btn.soft{background:rgba(59,130,246,.16);border:1px solid rgba(59,130,246,.38);color:#bae6fd;box-shadow:none;min-height:40px;font-size:12.5px}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.card{display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;text-align:start;color:inherit;font:inherit;padding:0;transition:border-color .15s,transform .12s}
+.card:hover{border-color:var(--line-hi)}
+.art{position:relative;width:100%;aspect-ratio:16/10;overflow:hidden;display:grid;place-items:center;background:#0f172a}
+.art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;z-index:2}
+.art-fb{position:relative;z-index:1;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:6px;text-align:center}
+.art-fb .em{font-size:26px;line-height:1}
+.art-fb .tag{font-size:11px;font-weight:800;letter-spacing:.3px;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.45);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card-b{padding:8px 9px 10px;display:flex;flex-direction:column;gap:4px;flex:1}
+.card-t{font-size:12.5px;font-weight:700;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.6em}
+.card-m{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:auto}
+.price{font-weight:800;color:#7dd3fc;font-variant-numeric:tabular-nums;font-size:12.5px}
+.list{display:flex;flex-direction:column;gap:8px}
+.row-card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:14px;cursor:pointer;color:inherit;font:inherit;text-align:start;width:100%}
+.row-card:active{transform:scale(.98)}
+.row-main{min-width:0;flex:1}
+.row-t{font-size:13px;font-weight:700;line-height:1.35}
+.row-s{font-size:11px;color:var(--muted);margin-top:2px}
+.row-r{text-align:end;flex-shrink:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.chip{min-height:40px;border-radius:11px;border:1px solid var(--line);background:rgba(15,23,42,.6);color:var(--text);font:inherit;font-size:12px;font-weight:700;padding:6px 9px;cursor:pointer;text-align:center;transition:background .15s,border-color .15s}
+.chip.active{background:#2563eb;border-color:#93c5fd;color:#fff;box-shadow:0 4px 12px rgba(37,99,235,.4)}
+body.accent-green .chip.active{background:#16a34a;border-color:#86efac;box-shadow:0 4px 12px rgba(22,163,74,.35)}
+.panel{padding:14px;display:flex;flex-direction:column;gap:11px}
+.lbl{font-size:11.5px;color:var(--muted);font-weight:600;margin-bottom:4px;display:block}
+.summary{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:11px;background:rgba(59,130,246,.14);border:1px solid rgba(59,130,246,.35);font-size:12.5px;font-weight:700}
+.summary b{font-size:15px;color:#bae6fd;font-variant-numeric:tabular-nums}
+body.accent-green .summary{background:rgba(34,197,94,.12);border-color:rgba(34,197,94,.36)}
+body.accent-green .summary b{color:#86efac}
+.plan-card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 14px;border-radius:14px;border:1px solid var(--line);background:rgba(2,6,23,.48);cursor:pointer;color:inherit;font:inherit;width:100%;text-align:start}
+.plan-card.active{background:rgba(37,99,235,.22);border-color:#60a5fa;box-shadow:0 0 0 1px rgba(96,165,250,.35)}
+.sheet-bg{position:fixed;inset:0;background:rgba(2,6,23,.76);backdrop-filter:blur(4px);z-index:50;display:none;align-items:flex-end;justify-content:center}
+.sheet-bg.open{display:flex}
+.sheet{width:100%;max-width:460px;max-height:88vh;overflow-y:auto;background:#0a1224;border:1px solid var(--line-hi);border-bottom:none;border-radius:20px 20px 0 0;padding:14px 14px calc(18px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:11px;animation:up .18s ease-out}
+@keyframes up{from{transform:translateY(28px);opacity:.6}to{transform:translateY(0);opacity:1}}
+.sheet-h{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:8px;border-bottom:1px solid rgba(107,140,199,.2)}
+.sheet-h b{font-size:14px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.close-x{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--text);font-size:16px;cursor:pointer;flex-shrink:0}
+.pkg-list{display:flex;flex-direction:column;gap:7px;max-height:42vh;overflow-y:auto}
+.pkg{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:rgba(15,23,42,.7);color:inherit;font:inherit;cursor:pointer;text-align:start;width:100%}
+.pkg.active{border-color:#60a5fa;background:rgba(37,99,235,.22)}
+.pkg span{font-size:12.5px;font-weight:700}
+.pkg b{font-size:13px;color:#7dd3fc;font-variant-numeric:tabular-nums;white-space:nowrap}
+.empty{padding:36px 16px;text-align:center;color:var(--muted);font-size:13px}
+.loader{width:17px;height:17px;border-radius:999px;border:2px solid rgba(255,255,255,.25);border-top-color:#fff;animation:sp .65s linear infinite;display:inline-block}
+@keyframes sp{to{transform:rotate(360deg)}}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;z-index:80;max-width:92vw;padding:10px 16px;border-radius:12px;font-size:12.5px;font-weight:800;text-align:center;color:#fff;box-shadow:0 10px 26px rgba(0,0,0,.5)}
+.toast.ok{background:#15803d;border:1px solid #4ade80}
+.toast.err{background:#b91c1c;border:1px solid #f87171}
+.delivery{padding:11px 12px;border-radius:12px;background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.38);font-size:12px;word-break:break-word;white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#dcfce7;user-select:all}
+.muted{color:var(--muted);font-size:11.5px}
+.rail{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+.rail::-webkit-scrollbar{display:none}
+.rail .chip{white-space:nowrap;flex-shrink:0}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<div class="sheet-bg" id="sheetBg" role="dialog" aria-modal="true"><div class="sheet" id="sheet"></div></div>
+<script>
+(function(){
+  const BOOT = __BOOTSTRAP_JSON__;
+  const isAr = BOOT.lang !== "en";
+  const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  if (tg) {
+    try {
+      tg.ready();
+      tg.expand();
+      if (tg.MainButton) tg.MainButton.hide();
+      if (tg.setHeaderColor) tg.setHeaderColor("#050811");
+      if (tg.setBackgroundColor) tg.setBackgroundColor("#050811");
+    } catch (_) {}
+  }
+  if (BOOT.meta && BOOT.meta.accent === "green") document.body.classList.add("accent-green");
+
+  const initData = () => (tg && tg.initData ? tg.initData : "");
+  const headers = (json) => {
+    const h = { "X-Telegram-Init-Data": initData() };
+    if (json) h["Content-Type"] = "application/json";
+    return h;
+  };
+  const esc = (v) => String(v == null ? "" : v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+  const safeImg = (u) => {
+    const s = String(u || "").trim();
+    return (s.startsWith("/webapp/img-proxy?u=") || s.startsWith("/webapp/assets/")) ? s : "";
+  };
+  const usd = (n) => "$" + (Number(n || 0).toFixed(2));
+  const normNum = (v) => String(v || "").replace(/\u066b/g,".").replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g,".");
+  const makeIdem = (p) => p + "_" + Date.now() + "_" + Math.random().toString(36).slice(2, 10);
+  const haptic = (k) => { try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred && tg.HapticFeedback.notificationOccurred(k); } catch (_) {} };
+
+  const state = {
+    balanceUsd: null,
+    balanceDisplay: "",
+    items: Array.isArray(BOOT.items) ? BOOT.items : [],
+    query: "",
+    busy: false,
+    // stars
+    starsQty: 100,
+    starsUser: "",
+    // premium
+    premMonths: 3,
+    premUser: "",
+    // boost
+    smmPlatforms: (BOOT.boost && BOOT.boost.platforms) || [],
+    smmPlatform: "",
+    smmCats: [],
+    smmCat: "",
+    smmServices: [],
+    smmService: null,
+    smmLink: "",
+    smmQty: "",
+    smmLoading: false,
+    // sheet
+    selSvc: null,
+    selPkg: null,
+    selSub: null,
+  };
+
+  function toast(msg, ok) {
+    const el = document.createElement("div");
+    el.className = "toast " + (ok ? "ok" : "err");
+    el.textContent = String(msg || "");
+    document.body.appendChild(el);
+    haptic(ok ? "success" : "error");
+    setTimeout(() => el.remove(), 3000);
+  }
+
+  // Brand-matched zero-network SVG/gradient artwork fallback for popular games, apps & cards
+  const BRAND_PRESETS = [
+    [/pubg|ببجي/i, "linear-gradient(135deg,#b45309,#f59e0b)", "🎮", "PUBG"],
+    [/free\s*fire|فري\s*فاير/i, "linear-gradient(135deg,#dc2626,#f97316)", "🔥", "FREE FIRE"],
+    [/mobile\s*legend|موبايل\s*ليجند/i, "linear-gradient(135deg,#1d4ed8,#06b6d4)", "⚔️", "MLBB"],
+    [/call\s*of\s*duty|cod|كول\s*اوف/i, "linear-gradient(135deg,#334155,#64748b)", "🎯", "COD"],
+    [/roblox|روبلوكس/i, "linear-gradient(135deg,#b91c1c,#ef4444)", "🧱", "ROBLOX"],
+    [/genshin|قنشن|جينشن/i, "linear-gradient(135deg,#4f46e5,#38bdf8)", "✨", "GENSHIN"],
+    [/yalla|يلا\s*لودو/i, "linear-gradient(135deg,#15803d,#eab308)", "🎲", "YALLA"],
+    [/fortnite|فورتنايت/i, "linear-gradient(135deg,#2563eb,#60a5fa)", "🛡️", "FORTNITE"],
+    [/fifa|fc\s*2|فيفا/i, "linear-gradient(135deg,#047857,#34d399)", "⚽", "EA FC"],
+    [/clash|كلاش/i, "linear-gradient(135deg,#92400e,#f59e0b)", "👑", "CLASH"],
+    [/tiktok|تيك\s*توك/i, "linear-gradient(135deg,#0f172a,#ec4899)", "🎵", "TIKTOK"],
+    [/bigo|بيقو|بيجو/i, "linear-gradient(135deg,#0284c7,#38bdf8)", "💎", "BIGO"],
+    [/likee|لايكي/i, "linear-gradient(135deg,#e11d48,#fb923c)", "💖", "LIKEE"],
+    [/imo|ايمو/i, "linear-gradient(135deg,#0369a1,#22d3ee)", "💬", "IMO"],
+    [/tango|تانجو/i, "linear-gradient(135deg,#7c3aed,#f43f5e)", "📹", "TANGO"],
+    [/chamet|شامت/i, "linear-gradient(135deg,#9333ea,#ec4899)", "🎭", "CHAMET"],
+    [/apple|itunes|ايتونز|آبل/i, "linear-gradient(135deg,#1e293b,#64748b)", "🍎", "APPLE"],
+    [/google\s*play|قوقل\s*بلاي|جوجل/i, "linear-gradient(135deg,#0f766e,#22c55e)", "▶️", "PLAY"],
+    [/playstation|psn|بلايستيشن/i, "linear-gradient(135deg,#1e3a8a,#3b82f6)", "🎮", "PSN"],
+    [/xbox|اكس\s*بوكس/i, "linear-gradient(135deg,#166534,#22c55e)", "🟢", "XBOX"],
+    [/steam|ستيم/i, "linear-gradient(135deg,#0f172a,#2563eb)", "🕹️", "STEAM"],
+    [/netflix|نتفلكس/i, "linear-gradient(135deg,#991b1b,#dc2626)", "🎬", "NETFLIX"],
+    [/razer|ريزر/i, "linear-gradient(135deg,#14532d,#4ade80)", "⚡", "RAZER"],
+    [/amazon|امازون/i, "linear-gradient(135deg,#1e293b,#f59e0b)", "📦", "AMAZON"],
+    [/visa|فيزا|master/i, "linear-gradient(135deg,#1d4ed8,#0ea5e9)", "💳", "VISA"],
+    [/binance|باينانس/i, "linear-gradient(135deg,#713f12,#eab308)", "🪙", "BINANCE"],
+    [/spotify|سبوتيفاي/i, "linear-gradient(135deg,#166534,#22c55e)", "🎧", "SPOTIFY"],
+    [/telegram|تيليجرام/i, "linear-gradient(135deg,#0284c7,#38bdf8)", "✈️", "TELEGRAM"],
+  ];
+
+  function brandStyle(name, nameEn, cat) {
+    const key = (String(nameEn || "") + " " + String(name || "")).trim();
+    for (const p of BRAND_PRESETS) {
+      if (p[0].test(key)) return { bg: p[1], em: p[2], tag: p[3] };
+    }
+    const palette = {
+      games: "linear-gradient(135deg,#1e3a8a,#2563eb)",
+      apps: "linear-gradient(135deg,#0369a1,#0ea5e9)",
+      cards: "linear-gradient(135deg,#1d4ed8,#3b82f6)",
+    };
+    const words = String(nameEn || name || "TOP").trim().split(/\s+/).slice(0, 2).join(" ").toUpperCase().slice(0, 12);
+    const em = cat === "apps" ? "📱" : cat === "cards" ? "💳" : "🎮";
+    return { bg: palette[cat] || palette.games, em, tag: words };
+  }
+
+  function renderArt(item, idx) {
+    const b = brandStyle(item.name, item.nameEn, item.catKey);
+    const imgSrc = safeImg(item.img);
+    const fb = `<div class="art-fb" style="background:${b.bg}"><span class="em">${b.em}</span><span class="tag">${esc(b.tag)}</span></div>`;
+    if (!imgSrc) return `<div class="art">${fb}</div>`;
+    const loadAttr = idx < 6 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+    return `<div class="art" style="background:${b.bg}">${fb}<img src="${esc(imgSrc)}" alt="${esc(item.name)}" ${loadAttr} decoding="async" referrerpolicy="no-referrer" onerror="this.style.display='none';" /></div>`;
+  }
+
+  function updateBalanceDom() {
+    const el = document.getElementById("balVal");
+    if (!el) return;
+    el.textContent = state.balanceUsd !== null ? usd(state.balanceUsd) : (state.balanceDisplay || "—");
+  }
+
+  async function loadProfile() {
+    const uid = Number((tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) || 0);
+    if (!uid && !initData()) return;
+    try {
+      const r = await fetch(`/webapp/profile?user_id=${uid}`, { headers: headers(false), cache: "no-store" });
+      const d = await r.json();
+      if (d && d.ok && d.profile) {
+        state.balanceUsd = Number(d.profile.balanceUsd || 0);
+        updateBalanceDom();
+      }
+    } catch (_) {}
+  }
+
+  async function refreshCatalog() {
+    const btn = document.getElementById("refreshBtn");
+    if (btn) btn.innerHTML = '<span class="loader"></span>';
+    try {
+      const r = await fetch(`/webapp/mini/catalog?app=${encodeURIComponent(BOOT.appKey)}&lang=${BOOT.lang}&refresh=1`, { headers: headers(false), cache: "no-store" });
+      const d = await r.json();
+      if (d && d.ok && d.data) {
+        if (Array.isArray(d.data.items)) state.items = d.data.items;
+        if (d.data.stars) BOOT.stars = d.data.stars;
+        if (d.data.premium) BOOT.premium = d.data.premium;
+        if (d.data.boost && d.data.boost.platforms) state.smmPlatforms = d.data.boost.platforms;
+        render();
+        toast(isAr ? "تم تحديث القائمة" : "Updated", true);
+      }
+    } catch (_) {
+      toast(isAr ? "تعذر التحديث الآن" : "Refresh failed", false);
+    }
+  }
+
+  function topbarHtml() {
+    const balTxt = state.balanceUsd !== null ? usd(state.balanceUsd) : "—";
+    return `<div class="glass topbar">
+      <div class="brand">
+        <div class="brand-ic">${esc(BOOT.meta.icon)}</div>
+        <div class="brand-t">
+          <h1>${esc(BOOT.meta.title)}</h1>
+          <p>${esc(BOOT.meta.subtitle)}</p>
+        </div>
+      </div>
+      <div class="bal"><small>${isAr ? "رصيدك" : "Balance"}</small><b id="balVal">${esc(balTxt)}</b></div>
+    </div>`;
+  }
+
+  function heroHtml() {
+    const asset = safeImg(BOOT.meta.asset);
+    const thumb = asset
+      ? `<img src="${esc(asset)}" alt="${esc(BOOT.meta.title)}" decoding="async" onerror="this.remove();" />`
+      : esc(BOOT.meta.icon);
+    return `<div class="glass hero">
+      <div class="hero-thumb">${thumb}</div>
+      <div class="hero-info">
+        <h2>${esc(BOOT.meta.title)}</h2>
+        <p>${esc(BOOT.meta.subtitle)}</p>
+      </div>
+    </div>`;
+  }
+
+  function renderStars() {
+    const st = BOOT.stars || { min: 50, max: 100000, unitUsd: 0.015, presets: [] };
+    const presets = Array.isArray(st.presets) && st.presets.length ? st.presets : [50,100,250,500,1000,2500].map(q=>({qty:q,priceUsd:Number((q*st.unitUsd).toFixed(2))}));
+    const curPreset = presets.find(p => Number(p.qty) === Number(state.starsQty));
+    const estUsd = curPreset ? curPreset.priceUsd : Math.max(0.01, Number((Number(state.starsQty || 0) * Number(st.unitUsd || 0.015)).toFixed(2)));
+    const presetHtml = presets.map(p => `<button class="chip ${Number(state.starsQty)===Number(p.qty)?'active':''}" data-star-qty="${p.qty}">${p.qty.toLocaleString("en-US")} ⭐<div style="font-size:10px;opacity:.85">${usd(p.priceUsd)}</div></button>`).join("");
+    return `${topbarHtml()}${heroHtml()}
+      <div class="glass panel">
+        <div>
+          <span class="lbl">${isAr ? "اختر باقة النجوم" : "Select Stars Package"}</span>
+          <div class="grid3">${presetHtml}</div>
+        </div>
+        <div>
+          <label class="lbl" for="starsQtyIn">${isAr ? "أو أدخل كمية مخصصة (50 - 100,000)" : "Or custom quantity (50 - 100,000)"}</label>
+          <input id="starsQtyIn" class="input" inputmode="numeric" value="${esc(state.starsQty)}" placeholder="100" />
+        </div>
+        <div>
+          <label class="lbl" for="starsUserIn">${isAr ? "يوزرنيم حساب تيليجرام المستلم" : "Recipient @username"}</label>
+          <input id="starsUserIn" class="input" value="${esc(state.starsUser)}" placeholder="@username" autocomplete="off" dir="ltr" />
+        </div>
+        <div class="summary"><span>${isAr ? "الإجمالي المستحق" : "Total Price"}</span><b id="starsTotal">${usd(estUsd)}</b></div>
+        <button class="btn" id="buyStarsBtn">${isAr ? "⭐ شراء النجوم الآن" : "⭐ Buy Stars Now"}</button>
+      </div>`;
+  }
+
+  function renderPremium() {
+    const plans = (BOOT.premium && BOOT.premium.plans) || [];
+    const cur = plans.find(p => Number(p.months) === Number(state.premMonths)) || plans[0] || { months: 3, priceUsd: 12 };
+    const cards = plans.map(p => `<button class="plan-card ${Number(cur.months)===Number(p.months)?'active':''}" data-prem-m="${p.months}">
+      <div>
+        <div style="font-size:14px;font-weight:800">💎 ${p.months} ${isAr ? (p.months === 12 ? "شهر (سنة)" : "أشهر") : "Months"}</div>
+        <div class="muted">${usd(p.perMonthUsd)} / ${isAr ? "شهر" : "mo"}</div>
+      </div>
+      <div class="price" style="font-size:15px">${usd(p.priceUsd)}</div>
+    </button>`).join("");
+    return `${topbarHtml()}${heroHtml()}
+      <div class="glass panel">
+        <div class="list">${cards}</div>
+        <div>
+          <label class="lbl" for="premUserIn">${isAr ? "يوزرنيم الحساب المراد تفعيله" : "Account @username"}</label>
+          <input id="premUserIn" class="input" value="${esc(state.premUser)}" placeholder="@username" autocomplete="off" dir="ltr" />
+        </div>
+        <div class="summary"><span>${isAr ? "الإجمالي المستحق" : "Total Price"}</span><b>${usd(cur.priceUsd)}</b></div>
+        <button class="btn" id="buyPremBtn">${isAr ? "💎 تفعيل بريميوم الآن" : "💎 Activate Premium Now"}</button>
+      </div>`;
+  }
+
+  function renderSoftware() {
+    const q = state.query.trim().toLowerCase();
+    const list = state.items.filter(s => !q || String(s.title||"").toLowerCase().includes(q) || String(s.slug||"").toLowerCase().includes(q));
+    const rows = list.length ? list.map((s, idx) => {
+      const ok = Number(s.stock) > 0;
+      const meta = [s.duration, s.warranty, s.region].filter(Boolean).join(" · ");
+      return `<button class="row-card" data-sub-idx="${state.items.indexOf(s)}">
+        <div class="row-main">
+          <div class="row-t">${ok ? "🟢" : "🔴"} ${esc(s.title)}</div>
+          <div class="row-s">${esc(meta || (isAr ? "تسليم رقمي" : "Digital delivery"))} · ${ok ? (isAr ? "متوفر: " + s.stock : "Stock: " + s.stock) : (isAr ? "نفد" : "Out of stock")}</div>
+        </div>
+        <div class="row-r"><div class="price">${usd(s.priceUsd)}</div></div>
+      </button>`;
+    }).join("") : `<div class="glass empty">${isAr ? "لا توجد اشتراكات مطابقة حالياً." : "No matching subscriptions found."}</div>`;
+
+    return `${topbarHtml()}
+      <div class="toolbar">
+        <input id="searchIn" class="input" value="${esc(state.query)}" placeholder="${isAr ? "ابحث عن برنامج أو اشتراك..." : "Search subscriptions..."}" />
+        <button class="icon-btn" id="refreshBtn" title="${isAr ? "تحديث" : "Refresh"}">↻</button>
+      </div>
+      <div class="list">${rows}</div>`;
+  }
+
+  function renderGridCatalog() {
+    const q = state.query.trim().toLowerCase();
+    const list = state.items.filter(s => !q || String(s.name||"").toLowerCase().includes(q) || String(s.nameEn||"").toLowerCase().includes(q));
+    const cards = list.length ? list.map((item, idx) => `<button class="card" data-svc-id="${esc(item.id)}">
+      ${renderArt(item, idx)}
+      <div class="card-b">
+        <div class="card-t">${esc(item.name)}</div>
+        <div class="card-m">
+          <span>${item.packages.length} ${isAr ? "باقة" : "pkgs"}</span>
+          <span class="price">${usd(item.minPriceUsd)}</span>
+        </div>
+      </div>
+    </button>`).join("") : `<div class="glass empty" style="grid-column:1/-1">${isAr ? "لا توجد خدمات متوفرة حالياً." : "No services available right now."}</div>`;
+
+    return `${topbarHtml()}
+      <div class="toolbar">
+        <input id="searchIn" class="input" value="${esc(state.query)}" placeholder="${isAr ? "بحث سريع..." : "Quick search..."}" />
+        <button class="icon-btn" id="refreshBtn" title="${isAr ? "تحديث" : "Refresh"}">↻</button>
+      </div>
+      <div class="grid">${cards}</div>`;
+  }
+
+  function renderBoost() {
+    const pBtns = state.smmPlatforms.map(p => `<button class="chip ${state.smmPlatform===p.key?'active':''}" data-smm-p="${esc(p.key)}">${esc(p.icon)} ${esc(p.name)}</button>`).join("");
+    const cBtns = state.smmCats.length ? `<div class="rail">${state.smmCats.map(c => `<button class="chip ${state.smmCat===c.key?'active':''}" data-smm-c="${esc(c.key)}">${esc(c.name)}</button>`).join("")}</div>` : "";
+    const sList = state.smmLoading
+      ? `<div class="empty"><span class="loader"></span></div>`
+      : state.smmServices.length
+        ? state.smmServices.map(s => {
+            const per1k = Number(s.sellUsdPer1000 || (Number(s.pricePer1000Rub || 0) / Math.max(1, Number(BOOT.rubPerUsd || 85))));
+            const act = state.smmService && String(state.smmService.id) === String(s.id);
+            return `<button class="row-card" style="${act ? 'border-color:#4ade80;background:rgba(22,163,74,.14)' : ''}" data-smm-s="${esc(s.id)}">
+              <div class="row-main">
+                <div class="row-t">${s.refill ? "♻️ " : ""}${esc(s.name)}</div>
+                <div class="row-s">${isAr ? "الحد:" : "Min/Max:"} ${s.min} - ${s.max}${s.estimatedTime ? " · " + esc(s.estimatedTime) : ""}</div>
+              </div>
+              <div class="row-r"><div class="price" style="color:#86efac">${usd(per1k)}</div><div class="muted">/1k</div></div>
+            </button>`;
+          }).join("")
+        : (state.smmPlatform || state.query ? `<div class="empty">${isAr ? "لا توجد خدمات هنا." : "No services found."}</div>` : "");
+
+    let form = "";
+    if (state.smmService) {
+      const s = state.smmService;
+      const per1k = Number(s.sellUsdPer1000 || (Number(s.pricePer1000Rub || 0) / Math.max(1, Number(BOOT.rubPerUsd || 85))));
+      const qty = Math.max(0, Math.floor(Number(normNum(state.smmQty)) || 0));
+      const total = qty > 0 ? Math.max(0.01, Number(((per1k / 1000) * qty).toFixed(2))) : 0;
+      form = `<div class="glass panel" id="smmForm" style="border-color:rgba(34,197,94,.42)">
+        <div style="font-size:13px;font-weight:800">${esc(s.name)}</div>
+        <div>
+          <label class="lbl" for="smmLinkIn">${isAr ? "رابط الحساب أو المنشور" : "Account / Post Link"}</label>
+          <input id="smmLinkIn" class="input" value="${esc(state.smmLink)}" placeholder="https://..." dir="ltr" />
+        </div>
+        <div>
+          <label class="lbl" for="smmQtyIn">${isAr ? `الكمية (${s.min} - ${s.max})` : `Quantity (${s.min} - ${s.max})`}</label>
+          <input id="smmQtyIn" class="input" inputmode="numeric" value="${esc(state.smmQty)}" placeholder="${s.min}" />
+        </div>
+        <div class="summary"><span>${isAr ? "الإجمالي المستحق" : "Total"}</span><b id="smmTotal">${usd(total)}</b></div>
+        <button class="btn green" id="buySmmBtn">${isAr ? "🚀 تنفيذ طلب الرشق" : "🚀 Place Boost Order"}</button>
+      </div>`;
+    }
+
+    return `${topbarHtml()}
+      <div class="toolbar">
+        <input id="smmSearchIn" class="input" value="${esc(state.query)}" placeholder="${isAr ? "ابحث عن خدمة رشق..." : "Search boost services..."}" />
+        <button class="icon-btn" id="smmSearchBtn">🔍</button>
+      </div>
+      <div class="glass panel" style="margin-bottom:10px">
+        <div class="rail">${pBtns}</div>
+        ${cBtns}
+      </div>
+      ${form ? `<div style="margin-bottom:10px">${form}</div>` : ""}
+      <div class="list">${sList}</div>`;
+  }
+
+  function render() {
+    const app = document.getElementById("app");
+    if (BOOT.appKey === "stars") app.innerHTML = renderStars();
+    else if (BOOT.appKey === "premium") app.innerHTML = renderPremium();
+    else if (BOOT.appKey === "software") app.innerHTML = renderSoftware();
+    else if (BOOT.appKey === "boost") app.innerHTML = renderBoost();
+    else app.innerHTML = renderGridCatalog();
+    bindEvents();
+  }
+
+  function openSheet(html) {
+    document.getElementById("sheet").innerHTML = html;
+    document.getElementById("sheetBg").classList.add("open");
+  }
+  function closeSheet() {
+    document.getElementById("sheetBg").classList.remove("open");
+    state.selSvc = null;
+    state.selPkg = null;
+    state.selSub = null;
+  }
+  document.getElementById("sheetBg").addEventListener("click", (e) => {
+    if (e.target.id === "sheetBg") closeSheet();
+  });
+
+  function showTopupSheet(svc) {
+    state.selSvc = svc;
+    state.selPkg = svc.packages[0] || null;
+    renderTopupSheet();
+  }
+
+  function renderTopupSheet(receipt) {
+    const svc = state.selSvc;
+    if (!svc) return;
+    if (receipt) {
+      openSheet(`<div class="sheet-h"><b>✅ ${isAr ? "تم تنفيذ الطلب" : "Order Completed"}</b><button class="close-x" id="xSheet">✕</button></div>
+        <div class="muted">${esc(receipt.message)}</div>
+        ${receipt.orderId ? `<div class="summary"><span>${isAr ? "رقم الطلب" : "Order ID"}</span><b>${esc(receipt.orderId)}</b></div>` : ""}
+        ${receipt.delivery ? `<div class="delivery">${esc(receipt.delivery)}</div>` : ""}
+        <button class="btn soft" id="doneSheet">${isAr ? "حسناً" : "Done"}</button>`);
+      document.getElementById("xSheet").onclick = closeSheet;
+      document.getElementById("doneSheet").onclick = closeSheet;
+      return;
+    }
+    const pkg = state.selPkg;
+    const pkgsHtml = svc.packages.map(p => `<button class="pkg ${pkg && pkg.id === p.id ? 'active' : ''}" data-pick-pkg="${esc(p.id)}">
+      <span>${esc(p.name)}${p.discount ? ` <small style="color:#4ade80">-${p.discount}%</small>` : ""}</span>
+      <b>${usd(p.priceUsd)}</b>
+    </button>`).join("");
+    const fieldsHtml = pkg ? (pkg.fields || []).map(f => `<div>
+      <label class="lbl" for="fld_${esc(f.fieldname)}">${esc(f.label)}</label>
+      <input class="input" data-fld="${esc(f.fieldname)}" id="fld_${esc(f.fieldname)}" placeholder="${esc(f.label)}" autocomplete="off" />
+    </div>`).join("") : "";
+    const qtyHtml = pkg && pkg.qntAllow ? `<div>
+      <label class="lbl" for="pkgQty">${isAr ? "الكمية (1 - 100)" : "Quantity (1 - 100)"}</label>
+      <input class="input" id="pkgQty" inputmode="numeric" value="1" />
+    </div>` : "";
+    openSheet(`<div class="sheet-h"><b>${esc(svc.name)}</b><button class="close-x" id="xSheet">✕</button></div>
+      <div class="pkg-list">${pkgsHtml}</div>
+      ${qtyHtml}
+      ${fieldsHtml}
+      <div class="summary"><span>${isAr ? "الإجمالي" : "Total"}</span><b id="pkgTotal">${usd(pkg ? pkg.priceUsd : 0)}</b></div>
+      <button class="btn" id="confirmTopupBtn">${isAr ? "✅ تأكيد وشراء" : "✅ Confirm & Buy"}</button>`);
+
+    document.getElementById("xSheet").onclick = closeSheet;
+    document.querySelectorAll("[data-pick-pkg]").forEach(b => b.onclick = () => {
+      state.selPkg = svc.packages.find(x => x.id === b.dataset.pickPkg) || pkg;
+      renderTopupSheet();
+    });
+    const qIn = document.getElementById("pkgQty");
+    if (qIn && pkg) {
+      qIn.oninput = () => {
+        const q = Math.max(1, Math.min(100, Math.floor(Number(normNum(qIn.value)) || 1)));
+        const t = document.getElementById("pkgTotal");
+        if (t) t.textContent = usd(pkg.priceUsd * q);
+      };
+    }
+    document.getElementById("confirmTopupBtn").onclick = submitTopupOrder;
+  }
+
+  function showSubSheet(sub, receipt) {
+    state.selSub = sub;
+    if (receipt) {
+      openSheet(`<div class="sheet-h"><b>✅ ${isAr ? "تم الشراء بنجاح" : "Purchased"}</b><button class="close-x" id="xSheet">✕</button></div>
+        <div class="muted">${esc(receipt.message)}</div>
+        ${receipt.orderId ? `<div class="summary"><span>${isAr ? "رقم الطلب" : "Order ID"}</span><b>${esc(receipt.orderId)}</b></div>` : ""}
+        ${receipt.delivery ? `<div class="delivery">${esc(receipt.delivery)}</div>` : ""}
+        <button class="btn soft" id="doneSheet">${isAr ? "حسناً" : "Done"}</button>`);
+      document.getElementById("xSheet").onclick = closeSheet;
+      document.getElementById("doneSheet").onclick = closeSheet;
+      return;
+    }
+    const ok = Number(sub.stock) > 0;
+    openSheet(`<div class="sheet-h"><b>${esc(sub.title)}</b><button class="close-x" id="xSheet">✕</button></div>
+      <div class="glass panel" style="gap:6px;font-size:12.5px">
+        ${sub.duration ? `<div>⏳ ${isAr ? "المدة:" : "Duration:"} <b>${esc(sub.duration)}</b></div>` : ""}
+        ${sub.warranty ? `<div>🛡️ ${isAr ? "الضمان:" : "Warranty:"} <b>${esc(sub.warranty)}</b></div>` : ""}
+        <div>🌍 ${isAr ? "المنطقة:" : "Region:"} <b>${esc(sub.region || "Global")}</b></div>
+        <div>📦 ${isAr ? "المخزون:" : "Stock:"} <b>${ok ? sub.stock : (isAr ? "نفد" : "Out of stock")}</b></div>
+      </div>
+      <div class="summary"><span>${isAr ? "السعر" : "Price"}</span><b>${usd(sub.priceUsd)}</b></div>
+      ${ok ? `<button class="btn" id="confirmSubBtn">${isAr ? "✅ شراء الاشتراك الآن" : "✅ Buy Subscription"}</button>` : `<button class="btn soft" disabled>${isAr ? "غير متوفر حالياً" : "Out of stock"}</button>`}`);
+    document.getElementById("xSheet").onclick = closeSheet;
+    const cb = document.getElementById("confirmSubBtn");
+    if (cb) cb.onclick = submitSubOrder;
+  }
+
+  async function postOrder(body, btnEl) {
+    if (state.busy) return null;
+    if (!initData()) {
+      toast(isAr ? "افتح التطبيق من داخل تيليجرام لإتمام الشراء" : "Open inside Telegram to purchase", false);
+      return null;
+    }
+    state.busy = true;
+    const orig = btnEl ? btnEl.innerHTML : "";
+    if (btnEl) { btnEl.disabled = true; btnEl.innerHTML = '<span class="loader"></span>'; }
+    try {
+      const r = await fetch("/webapp/mini/order", { method: "POST", headers: headers(true), body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({ ok: false, message: isAr ? "خطأ في الاستجابة" : "Invalid response" }));
+      if (d && d.ok && typeof d.balanceUsd === "number") {
+        state.balanceUsd = d.balanceUsd;
+        updateBalanceDom();
+      }
+      return d;
+    } catch (_) {
+      return { ok: false, message: isAr ? "تعذر الاتصال بالخادم" : "Connection error" };
+    } finally {
+      state.busy = false;
+      if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = orig; }
+    }
+  }
+
+  async function submitTopupOrder() {
+    const pkg = state.selPkg;
+    if (!pkg) return;
+    const params = {};
+    for (const f of (pkg.fields || [])) {
+      const el = document.getElementById("fld_" + f.fieldname);
+      const v = el ? el.value.trim() : "";
+      if (!v) return toast((isAr ? "يرجى إدخال: " : "Enter: ") + f.label, false);
+      params[f.fieldname] = v;
+    }
+    const qEl = document.getElementById("pkgQty");
+    const qty = qEl ? Math.max(1, Math.min(100, Math.floor(Number(normNum(qEl.value)) || 1))) : 1;
+    const btn = document.getElementById("confirmTopupBtn");
+    const d = await postOrder({ kind: "tgx_topup", packageId: pkg.id, parameters: params, quantity: qty, lang: BOOT.lang, idempotencyKey: makeIdem("mt") }, btn);
+    if (!d) return;
+    if (d.ok) { toast(d.message, true); renderTopupSheet(d); }
+    else toast(d.message || (isAr ? "فشل الطلب" : "Order failed"), false);
+  }
+
+  async function submitSubOrder() {
+    const sub = state.selSub;
+    if (!sub) return;
+    const btn = document.getElementById("confirmSubBtn");
+    const d = await postOrder({ kind: "tgx_sub", slug: sub.slug, lang: BOOT.lang, idempotencyKey: makeIdem("ms") }, btn);
+    if (!d) return;
+    if (d.ok) { toast(d.message, true); showSubSheet(sub, d); }
+    else toast(d.message || (isAr ? "فشل الشراء" : "Failed"), false);
+  }
+
+  async function loadSmmCats(plat) {
+    state.smmPlatform = plat;
+    state.smmCat = "all";
+    state.smmService = null;
+    state.smmCats = [];
+    state.smmServices = [];
+    state.smmLoading = true;
+    render();
+    try {
+      const r = await fetch(`/webapp/social-boost/categories?platform=${encodeURIComponent(plat)}&lang=${BOOT.lang}`, { cache: "no-store" });
+      const d = await r.json();
+      if (d && d.ok && Array.isArray(d.categories)) {
+        state.smmCats = d.categories;
+        state.smmCat = d.categories[0] ? d.categories[0].key : "all";
+      }
+      await loadSmmServices(plat, state.smmCat, "");
+    } catch (_) {
+      state.smmLoading = false;
+      render();
+    }
+  }
+
+  async function loadSmmServices(plat, cat, q) {
+    state.smmLoading = true;
+    render();
+    try {
+      const qs = q
+        ? `q=${encodeURIComponent(q)}&lang=${BOOT.lang}`
+        : `platform=${encodeURIComponent(plat)}&category=${encodeURIComponent(cat || "all")}&lang=${BOOT.lang}`;
+      const r = await fetch(`/webapp/social-boost/services?${qs}`, { cache: "no-store" });
+      const d = await r.json();
+      state.smmServices = (d && d.ok && Array.isArray(d.services)) ? d.services : [];
+    } catch (_) {
+      state.smmServices = [];
+    }
+    state.smmLoading = false;
+    render();
+  }
+
+  function bindEvents() {
+    const rb = document.getElementById("refreshBtn");
+    if (rb) rb.onclick = refreshCatalog;
+
+    const sIn = document.getElementById("searchIn");
+    if (sIn) {
+      let timer = null;
+      sIn.oninput = () => {
+        state.query = sIn.value;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          const pos = sIn.selectionStart;
+          render();
+          const n = document.getElementById("searchIn");
+          if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} }
+        }, 120);
+      };
+    }
+
+    document.querySelectorAll("[data-svc-id]").forEach(el => {
+      el.onclick = () => {
+        const svc = state.items.find(x => x.id === el.dataset.svcId);
+        if (svc) showTopupSheet(svc);
+      };
+    });
+    document.querySelectorAll("[data-sub-idx]").forEach(el => {
+      el.onclick = () => {
+        const sub = state.items[Number(el.dataset.subIdx)];
+        if (sub) showSubSheet(sub);
+      };
+    });
+
+    // Stars
+    document.querySelectorAll("[data-star-qty]").forEach(el => {
+      el.onclick = () => { state.starsQty = Number(el.dataset.starQty); render(); };
+    });
+    const sq = document.getElementById("starsQtyIn");
+    if (sq) sq.oninput = () => {
+      state.starsQty = Math.max(0, Math.floor(Number(normNum(sq.value)) || 0));
+      const st = BOOT.stars || { unitUsd: 0.015, presets: [] };
+      const cp = (st.presets || []).find(p => Number(p.qty) === state.starsQty);
+      const tot = cp ? cp.priceUsd : Math.max(0.01, Number((state.starsQty * Number(st.unitUsd || 0.015)).toFixed(2)));
+      const el = document.getElementById("starsTotal");
+      if (el) el.textContent = usd(state.starsQty > 0 ? tot : 0);
+    };
+    const su = document.getElementById("starsUserIn");
+    if (su) su.oninput = () => { state.starsUser = su.value; };
+    const sb = document.getElementById("buyStarsBtn");
+    if (sb) sb.onclick = async () => {
+      const qty = Math.floor(Number(normNum(state.starsQty)) || 0);
+      const user = String(state.starsUser || "").trim();
+      if (!user) return toast(isAr ? "أدخل @username المستلم" : "Enter recipient @username", false);
+      if (qty < 50 || qty > 100000) return toast(isAr ? "الكمية بين 50 و 100,000" : "Quantity 50 - 100,000", false);
+      const d = await postOrder({ kind: "stars", username: user, quantity: qty, lang: BOOT.lang, idempotencyKey: makeIdem("st") }, sb);
+      if (d) toast(d.message, Boolean(d.ok));
+    };
+
+    // Premium
+    document.querySelectorAll("[data-prem-m]").forEach(el => {
+      el.onclick = () => { state.premMonths = Number(el.dataset.premM); render(); };
+    });
+    const pu = document.getElementById("premUserIn");
+    if (pu) pu.oninput = () => { state.premUser = pu.value; };
+    const pb = document.getElementById("buyPremBtn");
+    if (pb) pb.onclick = async () => {
+      const user = String(state.premUser || "").trim();
+      if (!user) return toast(isAr ? "أدخل @username الحساب" : "Enter @username", false);
+      const d = await postOrder({ kind: "premium", username: user, months: state.premMonths, lang: BOOT.lang, idempotencyKey: makeIdem("pr") }, pb);
+      if (d) toast(d.message, Boolean(d.ok));
+    };
+
+    // Boost
+    document.querySelectorAll("[data-smm-p]").forEach(el => {
+      el.onclick = () => loadSmmCats(el.dataset.smmP);
+    });
+    document.querySelectorAll("[data-smm-c]").forEach(el => {
+      el.onclick = () => { state.smmCat = el.dataset.smmC; loadSmmServices(state.smmPlatform, state.smmCat, ""); };
+    });
+    document.querySelectorAll("[data-smm-s]").forEach(el => {
+      el.onclick = () => {
+        state.smmService = state.smmServices.find(x => String(x.id) === el.dataset.smmS) || null;
+        state.smmQty = state.smmService ? String(state.smmService.min || 100) : "";
+        render();
+        const f = document.getElementById("smmForm");
+        if (f) f.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      };
+    });
+    const smmSi = document.getElementById("smmSearchIn");
+    const smmSb = document.getElementById("smmSearchBtn");
+    if (smmSi && smmSb) {
+      smmSb.onclick = () => { state.query = smmSi.value.trim(); if (state.query) loadSmmServices("", "", state.query); };
+      smmSi.onkeydown = (e) => { if (e.key === "Enter") smmSb.click(); };
+    }
+    const sl = document.getElementById("smmLinkIn");
+    if (sl) sl.oninput = () => { state.smmLink = sl.value; };
+    const sq2 = document.getElementById("smmQtyIn");
+    if (sq2 && state.smmService) sq2.oninput = () => {
+      state.smmQty = sq2.value;
+      const s = state.smmService;
+      const per1k = Number(s.sellUsdPer1000 || (Number(s.pricePer1000Rub || 0) / Math.max(1, Number(BOOT.rubPerUsd || 85))));
+      const qty = Math.max(0, Math.floor(Number(normNum(sq2.value)) || 0));
+      const el = document.getElementById("smmTotal");
+      if (el) el.textContent = usd(qty > 0 ? Math.max(0.01, (per1k / 1000) * qty) : 0);
+    };
+    const buySmm = document.getElementById("buySmmBtn");
+    if (buySmm && state.smmService) buySmm.onclick = async () => {
+      const s = state.smmService;
+      const link = String(state.smmLink || "").trim();
+      const qty = Math.floor(Number(normNum(state.smmQty)) || 0);
+      if (!link) return toast(isAr ? "أدخل الرابط أولاً" : "Enter link first", false);
+      if (qty < s.min || qty > s.max) return toast(isAr ? `الكمية بين ${s.min} و ${s.max}` : `Qty ${s.min} - ${s.max}`, false);
+      if (state.busy) return;
+      if (!initData()) return toast(isAr ? "افتح التطبيق من داخل تيليجرام" : "Open inside Telegram", false);
+      state.busy = true;
+      const orig = buySmm.innerHTML;
+      buySmm.disabled = true; buySmm.innerHTML = '<span class="loader"></span>';
+      try {
+        const r = await fetch("/webapp/social-boost/order", {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({ service_id: s.id, server_key: s.serverKey || "s1", link, quantity: qty, lang: BOOT.lang, initData: initData() }),
+        });
+        const d = await r.json().catch(() => ({ ok: false }));
+        if (d && d.ok) {
+          toast(isAr ? `تم تنفيذ طلب الرشق بنجاح` : "Boost order submitted", true);
+          loadProfile();
+        } else {
+          toast((d && (d.message || d.error)) || (isAr ? "تعذر تنفيذ الطلب" : "Order failed"), false);
+        }
+      } catch (_) {
+        toast(isAr ? "تعذر الاتصال بالخادم" : "Connection error", false);
+      } finally {
+        state.busy = false;
+        buySmm.disabled = false; buySmm.innerHTML = orig;
+      }
+    };
+  }
+
+  // First paint is instant (zero spinner!)
+  render();
+  loadProfile();
+  if (BOOT.appKey === "boost" && state.smmPlatforms.length > 0 && !state.smmPlatform) {
+    loadSmmCats(state.smmPlatforms[0].key);
+  }
+})();
+</script>
+</body>
+</html>

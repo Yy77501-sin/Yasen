@@ -3900,6 +3900,57 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         return;
       }
 
+      // --- Dedicated Lightweight Per-Service Mini Apps + Cached Image Proxy ---
+      const dedicatedMiniRoute = /^\/webapp\/(boost|stars|premium|software|apps|games|cards)$/.exec(requestUrl.pathname);
+      if (req.method === "GET" && dedicatedMiniRoute) {
+        try {
+          const { renderMiniAppPage } = require("./services/miniAppsService");
+          renderMiniAppPage(req, res, dedicatedMiniRoute[1], appStore);
+        } catch (err) {
+          logBotError("http.webapp.miniApp", err, { path: requestUrl.pathname });
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Mini App unavailable.");
+        }
+        return;
+      }
+
+      if (req.method === "GET" && requestUrl.pathname === "/webapp/mini/catalog") {
+        const { handleMiniAppCatalogRequest } = require("./services/miniAppsService");
+        await handleMiniAppCatalogRequest(req, res, requestUrl, appStore, sendJson);
+        return;
+      }
+
+      if (req.method === "POST" && requestUrl.pathname === "/webapp/mini/order") {
+        let payload = {};
+        try {
+          payload = await readJsonBody(req);
+        } catch (_) {
+          sendJson(res, 400, { ok: false, message: "Invalid request payload." });
+          return;
+        }
+        const verifiedUserId = requireWebAppUser(req, res, payload);
+        if (!verifiedUserId) return;
+        const { handleMiniAppOrder } = require("./services/miniAppsService");
+        await withUserLock(verifiedUserId, async () => {
+          await handleMiniAppOrder({ res, payload, verifiedUserId, appStore, bot, spendUsd, sendJson });
+        });
+        return;
+      }
+
+      if (req.method === "GET" && requestUrl.pathname === "/webapp/img-proxy") {
+        try {
+          const { handleImageProxyRequest } = require("./services/imageProxyService");
+          const { getAllowedCatalogImageSet } = require("./services/tgstorexCatalogService");
+          const rawImgUrl = requestUrl.searchParams.get("u") || "";
+          await handleImageProxyRequest(req, res, rawImgUrl, getAllowedCatalogImageSet());
+        } catch (err) {
+          logBotError("http.webapp.imgProxy", err);
+          res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Image proxy error");
+        }
+        return;
+      }
+
       // --- Safe Static Image Assets for Mini Apps (/webapp/assets/*) ---
       if (req.method === "GET" && requestUrl.pathname.startsWith("/webapp/assets/")) {
         try {

@@ -619,29 +619,39 @@ async function fetchTopupServices({ category = "", forceRefresh = false, provObj
   }
 
   const rawList = Array.isArray(res.data?.data) ? res.data.data : [];
-  const normalized = rawList.map((svc) => ({
-    id: String(svc.id),
-    category: String(svc.category || "games").toLowerCase(),
-    code: String(svc.code || "").trim(),
-    slug: String(svc.slug || "").trim(),
-    name: sanitizeTgstorexPublicError(svc.name || svc.code || `Service ${svc.id}`, `Service ${svc.id}`),
-    name_ar: sanitizeTgstorexPublicError(svc.name_ar || svc.name || svc.code, `خدمة ${svc.id}`),
-    imageUrl: String(svc.image_url || "").trim(),
-    packages: Array.isArray(svc.packages)
-      ? svc.packages.map((p) => ({
-          id: Number(p.id),
-          name: sanitizeTgstorexPublicError(p.name || "", `Package ${p.id}`),
-          name_ar: sanitizeTgstorexPublicError(p.name_ar || p.name || "", `باقة ${p.id}`),
-          priceUsd: Number(p.price || 0),
-          originalPriceUsd: Number(p.original_price || p.price || 0),
-          discountPercentage: Number(p.discount_percentage || 0),
-          currency: String(p.currency || "USD").toUpperCase(),
-          qntAllow: Boolean(p.qnt_allow),
-          requiredFields: Array.isArray(p.required_fields) ? p.required_fields : [],
-          executionTime: String(p.execution_time || "").trim(),
-        }))
-      : [],
-  }));
+  const normalized = rawList.map((svc) => {
+    const rawImg = String(svc.image_url || svc.image || svc.icon || svc.logo || svc.thumbnail || svc.banner || "").trim();
+    let imageUrl = "";
+    if (rawImg) {
+      if (/^https:\/\//i.test(rawImg)) imageUrl = rawImg;
+      else if (/^http:\/\//i.test(rawImg)) imageUrl = rawImg.replace(/^http:\/\//i, "https://");
+      else if (/^\/\//.test(rawImg)) imageUrl = `https:${rawImg}`;
+      else if (rawImg.startsWith("/")) imageUrl = `https://tgstorex.com${rawImg}`;
+    }
+    return {
+      id: String(svc.id),
+      category: String(svc.category || "games").toLowerCase(),
+      code: String(svc.code || "").trim(),
+      slug: String(svc.slug || "").trim(),
+      name: sanitizeTgstorexPublicError(svc.name || svc.code || `Service ${svc.id}`, `Service ${svc.id}`),
+      name_ar: sanitizeTgstorexPublicError(svc.name_ar || svc.name || svc.code, `خدمة ${svc.id}`),
+      imageUrl,
+      packages: Array.isArray(svc.packages)
+        ? svc.packages.map((p) => ({
+            id: Number(p.id),
+            name: sanitizeTgstorexPublicError(p.name || "", `Package ${p.id}`),
+            name_ar: sanitizeTgstorexPublicError(p.name_ar || p.name || "", `باقة ${p.id}`),
+            priceUsd: Number(p.price || 0),
+            originalPriceUsd: Number(p.original_price || p.price || 0),
+            discountPercentage: Number(p.discount_percentage || 0),
+            currency: String(p.currency || "USD").toUpperCase(),
+            qntAllow: Boolean(p.qnt_allow),
+            requiredFields: Array.isArray(p.required_fields) ? p.required_fields : [],
+            executionTime: String(p.execution_time || "").trim(),
+          }))
+        : [],
+    };
+  });
 
   if (!category) {
     memTopupServices = { ts: Date.now(), items: normalized };

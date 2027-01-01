@@ -1575,11 +1575,108 @@ async function handleTgstorexCatalogTextInput(bot, msg, appStore) {
   return false;
 }
 
+function normalizeCatalogImageUrl(rawImg) {
+  const s = String(rawImg || "").trim();
+  if (!s) return "";
+  if (/^https:\/\//i.test(s)) return s;
+  if (/^http:\/\//i.test(s)) return s.replace(/^http:\/\//i, "https://");
+  if (s.startsWith("/")) return `https://tgstorex.com${s}`;
+  if (/^\/\//.test(s)) return `https:${s}`;
+  return "";
+}
+
+function getAllowedCatalogImageSet() {
+  const set = new Set();
+  for (const key of ["games", "apps", "cards", "other"]) {
+    const list = Array.isArray(syncStore[key]) ? syncStore[key] : [];
+    for (const svc of list) {
+      const u = normalizeCatalogImageUrl(svc?.imageUrl);
+      if (u) set.add(u);
+    }
+  }
+  return set;
+}
+
+function getTopupPackageById(packageId) {
+  const pid = String(packageId || "").trim();
+  if (!pid) return null;
+  for (const catKey of ["games", "apps", "cards", "other"]) {
+    const list = Array.isArray(syncStore[catKey]) ? syncStore[catKey] : [];
+    for (const svc of list) {
+      const pkgs = Array.isArray(svc?.packages) ? svc.packages : [];
+      const found = pkgs.find((p) => String(p.id) === pid);
+      if (found) {
+        return { catKey, svc, pkg: found };
+      }
+    }
+  }
+  return null;
+}
+
+function getSubscriptionBySlug(slug) {
+  const target = String(slug || "").trim();
+  if (!target) return null;
+  return (syncStore.subscriptions || []).find((s) => String(s.slug) === target) || null;
+}
+
+function getMiniAppSectionData(sectionKey, { lang = "ar", appStore = null } = {}) {
+  const isEn = lang === "en";
+  if (sectionKey === "software") {
+    const items = (Array.isArray(syncStore.subscriptions) ? syncStore.subscriptions : [])
+      .filter((s) => s && s.slug && Number(s.priceUsd) > 0)
+      .map((s) => ({
+        slug: String(s.slug),
+        title: String(s.name || s.slug),
+        duration: s.duration ? String(s.duration) : "",
+        warranty: String(s.warranty || ""),
+        region: String(s.region || (isEn ? "Global" : "عالمي")),
+        stock: Number(s.stock || 0),
+        priceUsd: calcSellUsd(s.priceUsd, appStore),
+      }));
+    return { items, syncedAt: syncStore.lastSyncAt || null };
+  }
+
+  const catKey = ["games", "apps", "cards", "other"].includes(sectionKey) ? sectionKey : "games";
+  const list = Array.isArray(syncStore[catKey]) ? syncStore[catKey] : [];
+  const items = list.map((svc) => {
+    const imgUrl = normalizeCatalogImageUrl(svc.imageUrl);
+    const pkgs = (Array.isArray(svc.packages) ? svc.packages : [])
+      .filter((p) => p && Number(p.priceUsd) > 0)
+      .map((p) => ({
+        id: String(p.id),
+        name: isEn ? (p.name || p.name_ar) : (p.name_ar || p.name),
+        priceUsd: calcSellUsd(p.priceUsd, appStore),
+        discount: Number(p.discountPercentage || 0) > 0 ? Math.round(Number(p.discountPercentage)) : 0,
+        qntAllow: Boolean(p.qntAllow),
+        fields: describeRequiredFields(p),
+      }));
+    const minPrice = pkgs.length ? Math.min(...pkgs.map((p) => p.priceUsd).filter((n) => n > 0)) : 0;
+    return {
+      id: String(svc.id),
+      code: String(svc.code || svc.slug || ""),
+      catKey,
+      name: isEn ? (svc.name || svc.name_ar) : (svc.name_ar || svc.name),
+      nameEn: String(svc.name || ""),
+      img: imgUrl ? `/webapp/img-proxy?u=${encodeURIComponent(imgUrl)}` : "",
+      minPriceUsd: Number.isFinite(minPrice) ? Number(minPrice.toFixed(2)) : 0,
+      packages: pkgs,
+    };
+  }).filter((x) => x.packages.length > 0);
+
+  return { items, syncedAt: syncStore.lastSyncAt || null };
+}
+
 module.exports = {
   syncAllTgstorexServices,
   startTgstorexAutoSync,
   hasExtraTgstorexServices,
   getSyncedSummary,
+  getAllowedCatalogImageSet,
+  getTopupPackageById,
+  getSubscriptionBySlug,
+  getMiniAppSectionData,
+  calcSellUsd,
+  describeRequiredFields,
   sendTgstorexHubMenu,
   sendOtherMenu,
   sendTopupCategoryMenu,

@@ -57,6 +57,20 @@ function getDigitalServicesWebAppUrl(lang = "ar") {
   return `${base.replace(/\/+$/, "")}/webapp/services?lang=${safeLang}&v=${encodeURIComponent(version)}`;
 }
 
+function getServiceMiniAppUrl(sectionKey, lang = "ar") {
+  const safeKey = ["boost", "stars", "premium", "software", "apps", "games", "cards"].includes(sectionKey)
+    ? sectionKey
+    : "";
+  if (!safeKey) return "";
+  const version = String(process.env.WEBAPP_VERSION || "2027-01-01-1");
+  const safeLang = lang === "en" ? "en" : "ar";
+  const base = String(
+    (typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "") || PUBLIC_BASE_URL || ""
+  ).trim();
+  if (!base || !/^https:\/\//i.test(base)) return "";
+  return `${base.replace(/\/+$/, "")}/webapp/${safeKey}?lang=${safeLang}&v=${encodeURIComponent(version)}`;
+}
+
 function getAdminControlWebAppUrl(lang = "ar") {
   const version = String(process.env.WEBAPP_VERSION || "2026-12-30-3");
   const safeLang = lang === "en" ? "en" : "ar";
@@ -149,57 +163,23 @@ function getDigitalHubKeyboard(lang = "ar", options = {}) {
         style: "primary",
       };
 
+  const makeSvcBtn = (text, sectionKey, fallbackCb, style = "primary") => {
+    const url = getServiceMiniAppUrl(sectionKey, lang);
+    if (url) {
+      return { text, web_app: { url }, style };
+    }
+    return { text, callback_data: fallbackCb, style };
+  };
+
   const rows = [
     [miniAppBtn],
-    [
-      {
-        text: isAr ? "🚀 رشق الحسابات" : "🚀 Account Boost",
-        callback_data: "service:social_boost",
-        style: "success",
-      },
-    ],
-    [
-      {
-        text: isAr ? "⭐ شراء نجوم تيليجرام" : "⭐ Buy Telegram Stars",
-        callback_data: "service:tg_stars",
-        style: "primary",
-      },
-    ],
-    [
-      {
-        text: isAr ? "💎 اشتراكات بريميوم" : "💎 Telegram Premium",
-        callback_data: "pro:tgprem",
-        style: "primary",
-      },
-    ],
-    [
-      {
-        text: isAr ? "💻 اشتراكات البرامج" : "💻 Software Subscriptions",
-        callback_data: "service:pro_accounts",
-        style: "primary",
-      },
-    ],
-    [
-      {
-        text: isAr ? "📱 شحن التطبيقات" : "📱 App Top-up",
-        callback_data: "service:app_topup",
-        style: "primary",
-      },
-    ],
-    [
-      {
-        text: isAr ? "🎮 شحن الألعاب" : "🎮 Game Top-up",
-        callback_data: "service:game_topup",
-        style: "primary",
-      },
-    ],
-    [
-      {
-        text: isAr ? "💳 شراء البطائق" : "💳 Buy Gift Cards",
-        callback_data: "service:virtual_visa",
-        style: "primary",
-      },
-    ],
+    [makeSvcBtn(isAr ? "🚀 رشق الحسابات" : "🚀 Account Boost", "boost", "service:social_boost", "success")],
+    [makeSvcBtn(isAr ? "⭐ شراء نجوم تيليجرام" : "⭐ Buy Telegram Stars", "stars", "service:tg_stars", "primary")],
+    [makeSvcBtn(isAr ? "💎 اشتراكات بريميوم" : "💎 Telegram Premium", "premium", "pro:tgprem", "primary")],
+    [makeSvcBtn(isAr ? "💻 اشتراكات البرامج" : "💻 Software Subscriptions", "software", "service:pro_accounts", "primary")],
+    [makeSvcBtn(isAr ? "📱 شحن التطبيقات" : "📱 App Top-up", "apps", "service:app_topup", "primary")],
+    [makeSvcBtn(isAr ? "🎮 شحن الألعاب" : "🎮 Game Top-up", "games", "service:game_topup", "primary")],
+    [makeSvcBtn(isAr ? "💳 شراء البطائق" : "💳 Buy Gift Cards", "cards", "service:virtual_visa", "primary")],
   ];
 
   if (hasOther) {
