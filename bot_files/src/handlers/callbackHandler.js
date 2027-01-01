@@ -3940,7 +3940,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
         if (query.data === "service:balance_topup") {
           clearUserState(user.userId);
-          await sendTopupHome(bot, chatId, { messageId, lang: getUserLang(user), user });
+          await sendTopupHome(bot, chatId, { messageId, lang: getUserLang(user), user, telegramUser: query.from, appStore });
           return true;
         }
 
@@ -4549,219 +4549,29 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           return true;
         }
 
-        if (query.data === "topup:auto:stars") {
-          setUserState(user.userId, "AWAITING_TOPUP_STARS_AMOUNT");
-          await sendStarsPrompt(bot, chatId, { messageId, lang: getUserLang(user) });
-          return true;
-        }
-
-        if (query.data === "topup:auto:crypto") {
+        if (
+          query.data === "topup:auto:stars" ||
+          query.data === "topup:auto:crypto" ||
+          query.data === "topup:auto:cryptomus" ||
+          query.data === "topup:auto:jeeb" ||
+          query.data === "topup:auto:kuraimi_pos" ||
+          query.data === "topup:auto:kuraimi_bank" ||
+          query.data === "topup:kuraimi_pos:submit" ||
+          query.data === "topup:kuraimi_bank:submit" ||
+          query.data === "topup:jeeb:submit"
+        ) {
           clearUserState(user.userId);
-          const lang = getUserLang(user);
-          const { isBinanceApiConfigured } = require("../services/binanceApiService");
-          if (CRYPTO_PAY_TOKEN) {
-            await sendCryptoAssetPrompt(bot, chatId, { messageId, lang });
-            return true;
-          }
-          if (CRYPTOMUS_MERCHANT_ID) {
-            setUserState(user.userId, "AWAITING_TOPUP_CRYPTOMUS_USD");
-            await sendCryptomusUsdPrompt(bot, chatId, { messageId, lang });
-            return true;
-          }
-          if (isBinanceApiConfigured()) {
-            const base = String((typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "") || PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
-            const webAppUrl = base ? `${base}/webapp/app?lang=${lang}&screen=payment&method=crypto&user_id=${user.userId}` : "";
-            const cryptoMsg = lang === "ar"
-              ? [
-                  "🪙 <b>الشحن عبر العملات الرقمية (تلقائي via Binance API)</b>",
-                  "━━━━━━━━━━━━━━━━━━━",
-                  "✅ يدعم الإيداع المباشر عبر شبكات:",
-                  "• <b>USDT</b> (TRC20 / BEP20)",
-                  "• <b>TON / TRX / BTC / ETH</b>",
-                  "",
-                  "📱 افتح التطبيق المصغر بالأسفل لعرض عنوان محفظتك المباشر والتحقق التلقائي الفوري برقم العملية (TxID / Hash).",
-                ].join("\n")
-              : [
-                  "🪙 <b>Pay with Crypto (Auto via Binance API)</b>",
-                  "━━━━━━━━━━━━━━━━━━━",
-                  "✅ Supports direct deposits on:",
-                  "• <b>USDT</b> (TRC20 / BEP20)",
-                  "• <b>TON / TRX / BTC / ETH</b>",
-                  "",
-                  "📱 Open the Mini App below to get your deposit address and verify instantly with your TxID / Hash.",
-                ].join("\n");
-            const kb = { inline_keyboard: [] };
-            if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
-              kb.inline_keyboard.push([{
-                text: lang === "ar" ? "🌐 فتح واجهة العملات الرقمية (تلقائي)" : "🌐 Open Crypto Deposit Mini App",
-                web_app: { url: webAppUrl },
-                style: "primary",
-              }]);
-            }
-            kb.inline_keyboard.push([{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]);
-            await safeTelegramCall("topup.crypto.binanceDirect", () =>
-              bot.editMessageText(cryptoMsg, {
-                chat_id: chatId,
-                message_id: messageId,
-                parse_mode: "HTML",
-                reply_markup: kb,
-              })
-            );
-            return true;
-          }
-          await sendCryptoAssetPrompt(bot, chatId, { messageId, lang });
-          return true;
-        }
-
-        if (query.data === "topup:auto:cryptomus") {
-          setUserState(user.userId, "AWAITING_TOPUP_CRYPTOMUS_USD");
-          await sendCryptomusUsdPrompt(bot, chatId, { messageId, lang: getUserLang(user) });
-          return true;
-        }
-
-        if (query.data === "topup:auto:jeeb") {
-          clearUserState(user.userId);
-          await sendJeebTopupMenu(bot, chatId, {
+          let targetMethod = "jeeb";
+          if (query.data === "topup:auto:stars") targetMethod = "stars";
+          else if (query.data === "topup:auto:crypto" || query.data === "topup:auto:cryptomus") targetMethod = "crypto";
+          else if (query.data.includes("kuraimi_pos")) targetMethod = "kuraimi_pos";
+          else if (query.data.includes("kuraimi_bank")) targetMethod = "kuraimi_bank";
+          await sendGatewayWebAppLauncher(bot, chatId, targetMethod, {
             messageId,
             lang: getUserLang(user),
             userId: user.userId,
             appStore,
           });
-          return true;
-        }
-
-        if (query.data === "topup:auto:kuraimi_pos") {
-          clearUserState(user.userId);
-          await sendKuraimiPosMenu(bot, chatId, {
-            messageId,
-            lang: getUserLang(user),
-            userId: user.userId,
-            appStore,
-          });
-          return true;
-        }
-
-        if (query.data === "topup:auto:kuraimi_bank") {
-          clearUserState(user.userId);
-          await sendKuraimiBankMenu(bot, chatId, {
-            messageId,
-            lang: getUserLang(user),
-            userId: user.userId,
-            appStore,
-          });
-          return true;
-        }
-
-        if (query.data === "topup:kuraimi_pos:submit" || query.data === "topup:kuraimi_bank:submit") {
-          const lang = getUserLang(user);
-          const isBank = query.data === "topup:kuraimi_bank:submit";
-          const targetMethod = isBank ? "kuraimi_bank" : "kuraimi_pos";
-          const cfg = getGatewayMethodConfig(targetMethod, appStore);
-          const posNumber = String(cfg?.account_id || "").trim();
-          if (!posNumber || cfg?.enabled === false) {
-            await safeTelegramCall("topup.kuraimi.unconfigured", () =>
-              bot.answerCallbackQuery(query.id, {
-                text: lang === "ar"
-                  ? (isBank ? "حساب بنك الكريمي غير متاح حالياً." : "نقطة مشتريات كريمي غير متاحة حالياً.")
-                  : (isBank ? "Kuraimi Bank is not available right now." : "Kuraimi POS is not available right now."),
-                show_alert: true,
-              })
-            );
-            return true;
-          }
-          setUserState(user.userId, isBank ? "AWAITING_KURAIMI_BANK_PAYMENT" : "AWAITING_KURAIMI_POS_PAYMENT");
-          await safeTelegramCall("topup.kuraimi.prompt", () =>
-            bot.sendMessage(
-              chatId,
-              lang === "ar"
-                ? isBank
-                  ? [
-                      "🏦 <b>تأكيد السداد عبر حساب بنك الكريمي (شمالي)</b>",
-                      "━━━━━━━━━━━━━━━━━━━",
-                      "أرسل الآن <b>المبلغ بالريال الشمالي + اسم المودِع</b> (كما يظهر في الكريمي) في رسالة واحدة:",
-                      "• مثال: <code>33000 ياسين محمد احمد اليمني</code>",
-                      "",
-                      "💡 أرسل <code>Cancel</code> للإلغاء.",
-                    ].join("\n")
-                  : [
-                      "🏪 <b>تأكيد السداد عبر نقطة مشتريات كريمي</b>",
-                      "━━━━━━━━━━━━━━━━━━━",
-                      "أرسل الآن <b>المبلغ بالريال اليمني + رقم المرجع</b> (الموجود في رسالة/إيصال التحويل) في رسالة واحدة:",
-                      "• مثال: <code>1000 69934250</code>",
-                      "",
-                      "💡 أرسل <code>Cancel</code> للإلغاء.",
-                    ].join("\n")
-                : isBank
-                  ? [
-                      "🏦 <b>Confirm Kuraimi Bank Payment (North YER)</b>",
-                      "━━━━━━━━━━━━━━━━━━━",
-                      "Send the <b>Amount (North YER) + Depositor Name</b> in one message:",
-                      "• Example: <code>33000 Yassin Mohammed Ahmed</code>",
-                      "",
-                      "💡 Send <code>Cancel</code> to cancel.",
-                    ].join("\n")
-                  : [
-                      "🏪 <b>Confirm Kuraimi POS Payment</b>",
-                      "━━━━━━━━━━━━━━━━━━━",
-                      "Send the <b>Amount (YER) + Reference Number</b> (from your transfer SMS/receipt) in one message:",
-                      "• Example: <code>1000 69934250</code>",
-                      "",
-                      "💡 Send <code>Cancel</code> to cancel.",
-                    ].join("\n"),
-              {
-                parse_mode: "HTML",
-                reply_markup: {
-                  inline_keyboard: [[{ text: lang === "ar" ? "↩️ رجوع" : "↩️ Back", callback_data: `topup:auto:${targetMethod}` }]],
-                },
-              }
-            )
-          );
-          return true;
-        }
-
-        if (query.data === "topup:jeeb:submit") {
-          const lang = getUserLang(user);
-          const cfg = getGatewayMethodConfig("jeeb", appStore);
-          const acc = String(cfg?.account_id || "").trim();
-          if (!acc || acc === "123456789" || acc === "777000111" || acc === "000000000") {
-            await safeTelegramCall("topup.jeeb.unconfigured", () =>
-              bot.answerCallbackQuery(query.id, {
-                text: lang === "ar" ? "محفظة جيب غير مفعّلة حالياً من الإدارة." : "Jaib wallet is not configured yet.",
-                show_alert: true,
-              })
-            );
-            return true;
-          }
-          setUserState(user.userId, "AWAITING_JEEB_PAYMENT");
-          await safeTelegramCall("topup.jeeb.prompt", () =>
-            bot.sendMessage(
-              chatId,
-              lang === "ar"
-                ? [
-                    "📲 <b>تأكيد الدفع عبر محفظة جيب</b>",
-                    "━━━━━━━━━━━━━━━━━━━",
-                    "أرسل الآن <b>رقم جوالك المرسل (أو الرقم البديل) + المبلغ بالريال اليمني</b> في رسالة واحدة:",
-                    "• مثال رقم جوال: <code>771234567 300</code>",
-                    "• مثال رقم بديل: <code>123456 300</code>",
-                    "",
-                    "💡 اكتب <code>Cancel</code> للإلغاء.",
-                  ].join("\n")
-                : [
-                    "📲 <b>Confirm Jaib Wallet Payment</b>",
-                    "━━━━━━━━━━━━━━━━━━━",
-                    "Send your <b>Sender Phone (or Alternative Number) + Amount (YER)</b> in one message:",
-                    "• Example: <code>771234567 300</code>",
-                    "",
-                    "💡 Send <code>Cancel</code> to cancel.",
-                  ].join("\n"),
-              {
-                parse_mode: "HTML",
-                reply_markup: {
-                  inline_keyboard: [[{ text: lang === "ar" ? "↩️ رجوع لمحفظة جيب" : "↩️ Back to Jaib", callback_data: "topup:auto:jeeb" }]],
-                },
-              }
-            )
-          );
           return true;
         }
 
@@ -4778,7 +4588,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
               show_alert: true,
             })
           );
-          await sendJeebTopupMenu(bot, chatId, {
+          await sendGatewayWebAppLauncher(bot, chatId, "jeeb", {
             messageId,
             lang,
             userId: user.userId,
@@ -4813,20 +4623,13 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data.startsWith("topup:crypto:asset:")) {
-          const lang = getUserLang(user);
-          const asset = String(query.data.split(":")[3] || "").toUpperCase();
-          if (!asset) {
-            await safeTelegramCall("handleCallbackQuery.invalidCryptoAsset", () =>
-              bot.answerCallbackQuery(query.id, {
-                text: lang === "en" ? "Invalid currency." : "عملة غير صالحة.",
-                show_alert: true,
-              })
-            );
-            return true;
-          }
-
-          setUserState(user.userId, "AWAITING_TOPUP_CRYPTO_AMOUNT", { asset });
-          await sendCryptoAmountPrompt(bot, chatId, asset, { messageId, lang });
+          clearUserState(user.userId);
+          await sendGatewayWebAppLauncher(bot, chatId, "crypto", {
+            messageId,
+            lang: getUserLang(user),
+            userId: user.userId,
+            appStore,
+          });
           return true;
         }
 

@@ -51,7 +51,7 @@ async function handleAddFundsCommand(bot, msg, appStore) {
   if (await guardMaintenance(bot, msg, appStore)) return;
   const user = appStore.getOrCreateUser(msg.from);
   if (!(await ensureOnboardingComplete(bot, msg.chat.id, user))) return;
-  await sendTopupHome(bot, msg.chat.id, { lang: getUserLang(user), user });
+  await sendTopupHome(bot, msg.chat.id, { lang: getUserLang(user), user, telegramUser: msg.from, appStore });
 }
 
 async function handleSettingsCommand(bot, msg, appStore) {

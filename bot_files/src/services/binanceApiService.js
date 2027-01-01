@@ -121,7 +121,7 @@ function signQuery(paramsObj, apiSecret, timestampOverride = null) {
 
 async function syncServerTimeOffset() {
   const { baseUrl, proxyUrl } = getBinanceCredentials();
-  const hosts = getCandidateBaseUrls(baseUrl);
+  const hosts = [...getCandidateBaseUrls(baseUrl), "https://data-api.binance.vision"];
   for (const host of hosts) {
     try {
       const resp = await axios.get(`${host}/api/v3/time`, buildAxiosConfig(proxyUrl, {}, 8000));
@@ -144,7 +144,8 @@ function classifyBinanceHttpError(status, data, fallbackMsg = "") {
       httpStatus: 451,
       binanceCode,
       errorCode: "geo_blocked_451",
-      message: "خادم الاستضافة محظور جغرافياً من الوصول لـ Binance API (HTTP 451). أضف BINANCE_PROXY_URL من دولة مدعومة أو غيّر منطقة السيرفر.",
+      message: "خادم الاستضافة محظور جغرافياً من الوصول لـ Binance API (HTTP 451). أضف BINANCE_PROXY_URL من دولة مدعومة أو غيّر منطقة السيرفر إلى Frankfurt أو Singapore.",
+      publicMessage: "بوابة الإيداع التلقائي المباشر لباينانس متوقفة مؤقتاً من الخادم. يرجى اختيار وسيلة شحن أخرى أو التواصل مع الدعم.",
       rawMessage: binanceMsg,
     };
   }
@@ -270,7 +271,7 @@ async function fetchUsdtTickerPrices(force = false) {
     return tickerCache.prices;
   }
   const { baseUrl, proxyUrl } = getBinanceCredentials();
-  const hosts = getCandidateBaseUrls(baseUrl);
+  const hosts = [...getCandidateBaseUrls(baseUrl), "https://data-api.binance.vision"];
   for (const host of hosts) {
     try {
       const resp = await axios.get(`${host}/api/v3/ticker/price`, buildAxiosConfig(proxyUrl, {}, 10000));
@@ -437,6 +438,43 @@ async function fetchCompletedDeposits(options = {}) {
   return { ok: true, items: deposits };
 }
 
+function getStaticDepositAddressFallback(coin, network = "") {
+  const cleanCoin = String(coin || "").trim().toUpperCase();
+  const cleanNetwork = String(network || "").trim().toUpperCase();
+  const envKeys = [];
+  if (cleanCoin && cleanNetwork) {
+    envKeys.push(`BINANCE_DEPOSIT_${cleanCoin}_${cleanNetwork}`);
+    envKeys.push(`CRYPTO_DEPOSIT_${cleanCoin}_${cleanNetwork}`);
+    if (cleanCoin === "USDT" && cleanNetwork === "TRX") {
+      envKeys.push("BINANCE_DEPOSIT_USDT_TRC20", "CRYPTO_DEPOSIT_USDT_TRC20");
+    }
+    if (cleanCoin === "USDT" && cleanNetwork === "BSC") {
+      envKeys.push("BINANCE_DEPOSIT_USDT_BEP20", "CRYPTO_DEPOSIT_USDT_BEP20");
+    }
+  }
+  if (cleanCoin) {
+    envKeys.push(`BINANCE_DEPOSIT_${cleanCoin}`, `CRYPTO_DEPOSIT_${cleanCoin}`);
+  }
+  for (const k of envKeys) {
+    const val = String(process.env[k] || "").trim();
+    if (val) {
+      const [addressPart, tagPart] = val.split("|").map((s) => String(s || "").trim());
+      if (addressPart) {
+        return {
+          ok: true,
+          staticFallback: true,
+          coin: cleanCoin,
+          network: cleanNetwork || cleanCoin,
+          address: addressPart,
+          tag: tagPart || String(process.env[`${k}_TAG`] || "").trim(),
+          url: "",
+        };
+      }
+    }
+  }
+  return null;
+}
+
 async function getDepositAddress(coin, network = "") {
   const cleanCoin = String(coin || "USDT").trim().toUpperCase();
   const cleanNetwork = String(network || "").trim().toUpperCase();
@@ -453,12 +491,18 @@ async function getDepositAddress(coin, network = "") {
     coin: cleanCoin,
     ...(cleanNetwork ? { network: cleanNetwork } : {}),
   });
-  if (!res.ok) return res;
+  if (!res.ok) {
+    const fallback = getStaticDepositAddressFallback(cleanCoin, cleanNetwork);
+    if (fallback) return fallback;
+    return res;
+  }
 
   const address = String(res.data?.address || "").trim();
   const tag = String(res.data?.tag || "").trim();
   const url = String(res.data?.url || "").trim();
   if (!address) {
+    const fallback = getStaticDepositAddressFallback(cleanCoin, cleanNetwork);
+    if (fallback) return fallback;
     return { ok: false, errorCode: "missing_address", message: "لم يعُد باينانس بعنوان إيداع لهذه الشبكة." };
   }
 

@@ -66,6 +66,7 @@ function renderVaultXWebAppPage(req, res, appStore) {
   const lang = String(req?.query?.lang || "ar").toLowerCase() === "en" ? "en" : "ar";
   const initialScreen = String(req?.query?.screen || "dashboard").toLowerCase();
   const initialMethod = String(req?.query?.method || "").toLowerCase();
+  const singleMethod = ["1", "true", "yes"].includes(String(req?.query?.single || "").trim().toLowerCase());
   const userId = Number(req?.query?.user_id || 0);
   const user = null; // لا تُضمَّن بيانات أي مستخدم في الصفحة؛ تُجلب بعد التحقق من initData
 
@@ -104,6 +105,7 @@ function renderVaultXWebAppPage(req, res, appStore) {
     rubPerUsd: RUB_PER_USD,
     initialScreen,
     initialMethod: initialMethod || "jeeb",
+    singleMethod,
     user: buildWebAppUserSnapshot(user || {
       userId,
       firstName: "Guest",

@@ -1142,7 +1142,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             sendJson(res, 400, {
               ok: false,
               error: addrRes.errorCode || "address_error",
-              message: addrRes.message || "تعذر جلب عنوان الإيداع من باينانس.",
+              message: addrRes.publicMessage || addrRes.message || "تعذر جلب عنوان الإيداع من باينانس.",
             });
             return;
           }

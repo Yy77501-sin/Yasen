@@ -59,7 +59,7 @@ function buildAdminMessage(user, payload) {
   return rows.join("\n");
 }
 
-async function routeWebAppServiceAction(bot, chatId, user, routeKey, lang) {
+async function routeWebAppServiceAction(bot, chatId, user, routeKey, lang, options = {}) {
   if (routeKey === "virtual_numbers") return sendVirtualNumbersMenu(bot, chatId, user);
   if (routeKey === "social_boost") return sendSocialBoostMenu(bot, chatId, user);
   if (routeKey === "game_topup") return sendGameTopupCategoriesMenu(bot, chatId, user);
@@ -69,7 +69,14 @@ async function routeWebAppServiceAction(bot, chatId, user, routeKey, lang) {
   if (routeKey === "temporary_emails") return sendTemporaryEmailsMenu(bot, chatId, user);
   if (routeKey === "virtual_visa") return sendVirtualVisaMenu(bot, chatId, user);
   if (routeKey === "other_services") return sendOtherServicesMenu(bot, chatId, user);
-  if (routeKey === "balance_topup" || routeKey === "payments") return sendTopupHome(bot, chatId, { user, lang });
+  if (routeKey === "balance_topup" || routeKey === "payments") {
+    return sendTopupHome(bot, chatId, {
+      user,
+      lang,
+      telegramUser: options.telegramUser || null,
+      appStore: options.appStore || null,
+    });
+  }
   if (routeKey === "account") return sendAccountMenu(bot, chatId, user);
   if (routeKey === "transfer_balance") return sendTransferHome(bot, chatId, user);
   if (routeKey === "settings") return sendSettingsMenu(bot, chatId, { lang });
@@ -119,7 +126,7 @@ async function handleVaultXWebAppData(bot, msg, appStore) {
       : "";
 
     if (routeKey) {
-      const routed = await routeWebAppServiceAction(bot, msg.chat.id, user, routeKey, lang);
+      const routed = await routeWebAppServiceAction(bot, msg.chat.id, user, routeKey, lang, { appStore, telegramUser: msg.from });
       if (routed !== false) {
         return true;
       }

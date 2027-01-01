@@ -515,22 +515,10 @@ async function sendTopupHome(bot, chatId, options = {}) {
       "⬇️ Please choose a payment method to deposit ⬇️",
     ].join("\n");
 
-  const kb = getTopupHomeKeyboard(lang, options.appStore || null);
-  const webAppUrl = buildPublicUrl("/webapp/app", {
-    lang,
-    screen: "payment",
-    user_id: Number(options.user?.userId || 0) || "",
-    v: String(process.env.WEBAPP_VERSION || "2026-12-25-2"),
+  const kb = getTopupHomeKeyboard(lang, options.appStore || null, {
+    user: options.user || null,
+    telegramUser: options.telegramUser || null,
   });
-  if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
-    kb.inline_keyboard.unshift([
-      {
-        text: lang === "ar" ? "🌐 فتح تطبيق الشحن المصغر (الأسرع)" : "🌐 Open Official Payment Mini App",
-        web_app: { url: webAppUrl },
-        style: "primary",
-      },
-    ]);
-  }
   return sendOrEditMessage(bot, chatId, text, kb, options.messageId, "sendTopupHome");
 }
 
@@ -1055,29 +1043,30 @@ async function sendKuraimiPosMenu(bot, chatId, options = {}) {
 
 async function sendGatewayWebAppLauncher(bot, chatId, methodKey, options = {}) {
   const lang = options.lang || "ar";
-  const userId = Number(options.userId || 0);
+  const userId = Number(options.userId || options.user?.userId || 0);
   const method = String(methodKey || "").toLowerCase();
-  if (method === "jeeb") {
-    return sendJeebTopupMenu(bot, chatId, options);
-  }
-  if (method === "kuraimi_bank") {
-    return sendKuraimiBankMenu(bot, chatId, options);
-  }
-  if (method === "kuraimi_pos") {
-    return sendKuraimiPosMenu(bot, chatId, options);
-  }
+
+  const knownMeta = {
+    jeeb: { ar: "📲 جيب", en: "📲 Jaib Wallet" },
+    kuraimi_pos: { ar: "🏪 نقطة حاسب كريمي", en: "🏪 Kuraimi POS" },
+    kuraimi_bank: { ar: "🏦 حساب كريمي", en: "🏦 Kuraimi Bank" },
+    stars: { ar: "⭐ نجوم تيليجرام", en: "⭐ Telegram Stars" },
+    binance: { ar: "🟡 Binance Pay", en: "🟡 Binance Pay" },
+    crypto: { ar: "🪙 Crypto Pay (USDT / TON / TRX ...)", en: "🪙 Crypto Pay (USDT / TON / TRX ...)" },
+  };
+  const meta = knownMeta[method];
   const methodCfg = getGatewayMethodConfig(method, options.appStore || null);
-  if (!methodCfg) {
+  if (!meta && !methodCfg) {
     return sendPlaceholderTopupMethod(bot, chatId, method, options);
   }
-  if (methodCfg.enabled === false) {
+  if (methodCfg && methodCfg.enabled === false) {
     return sendOrEditMessage(
       bot,
       chatId,
       lang === "ar"
         ? "🔴 <b>هذه الوسيلة متوقفة مؤقتاً للصيانة</b>\n\nيرجى اختيار وسيلة دفع أخرى من القائمة."
         : "🔴 <b>This payment method is temporarily paused</b>\n\nPlease choose another method.",
-      { inline_keyboard: [[{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]] },
+      { inline_keyboard: [[{ text: t(lang, "common_back"), callback_data: "service:balance_topup", style: "primary" }]] },
       options.messageId,
       `sendGatewayWebAppLauncher.disabled.${method}`
     );
@@ -1087,46 +1076,40 @@ async function sendGatewayWebAppLauncher(bot, chatId, methodKey, options = {}) {
     method,
     lang,
     user_id: userId,
-    screen: "payment",
-    v: String(process.env.WEBAPP_VERSION || "2026-04-30-1"),
+    screen: "payments",
+    single: "1",
+    v: String(process.env.WEBAPP_VERSION || "2027-01-01-1"),
   });
 
-  const methodLabel = lang === "ar"
-    ? (methodCfg.title_ar || methodCfg.title_en || method)
-    : (methodCfg.title_en || methodCfg.title_ar || method);
-  const accId = String(methodCfg.account_id || "").trim();
-  const accName = String(methodCfg.account_name || "").trim();
+  const methodLabel = meta
+    ? (lang === "ar" ? meta.ar : meta.en)
+    : (lang === "ar" ? (methodCfg.title_ar || methodCfg.title_en || method) : (methodCfg.title_en || methodCfg.title_ar || method));
 
   const text = lang === "ar"
     ? [
-      `💸 <b>${escapeHtml(methodLabel)}</b>`,
+      `<b>${escapeHtml(methodLabel)}</b>`,
       "━━━━━━━━━━━━━━━━━━━",
-      ...(accId && accId !== "123456789" ? [`🆔 <b>معرّف باينانس (Pay ID):</b> <code>${escapeHtml(accId)}</code>`] : []),
-      ...(accName ? [`👤 <b>الاسم في باينانس:</b> <b>${escapeHtml(accName)}</b>`] : []),
-      `📉 <b>الحد الأدنى للإيداع:</b> <code>$${Number(methodCfg.min_local || 1).toFixed(2)}</code>`,
-      "━━━━━━━━━━━━━━━━━━━",
-      "✨ حوّل المبلغ المطلوب بالـ USDT/USD ثم اضغط الزر أدناه لإدخال المبلغ ورقم العملية.",
+      "📱 يتم إتمام الدفع والتحقق الفوري عبر التطبيق المصغر فقط.",
+      "اضغط على الزر الأزرق بالأسفل لفتح التطبيق المصغر الخاص بهذه الوسيلة.",
     ].join("\n")
     : [
-      `💸 <b>${escapeHtml(methodLabel)}</b>`,
+      `<b>${escapeHtml(methodLabel)}</b>`,
       "━━━━━━━━━━━━━━━━━━━",
-      ...(accId && accId !== "123456789" ? [`🆔 <b>Binance Pay ID:</b> <code>${escapeHtml(accId)}</code>`] : []),
-      ...(accName ? [`👤 <b>Binance Name:</b> <b>${escapeHtml(accName)}</b>`] : []),
-      `📉 <b>Minimum Deposit:</b> <code>$${Number(methodCfg.min_local || 1).toFixed(2)}</code>`,
-      "━━━━━━━━━━━━━━━━━━━",
-      "✨ Transfer the amount in USDT/USD then tap below to enter the amount and Transaction ID.",
+      "📱 Payments and instant verification are handled exclusively via the Mini App.",
+      "Tap the blue button below to open the dedicated Mini App.",
     ].join("\n");
 
   const rows = [];
   if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
     rows.push([
       {
-        text: lang === "ar" ? "🚀 فتح واجهة الدفع" : "🚀 Open Payment Web App",
+        text: lang === "ar" ? `🚀 فتح تطبيق ${methodLabel}` : `🚀 Open ${methodLabel} App`,
         web_app: { url: webAppUrl },
+        style: "primary",
       },
     ]);
   }
-  rows.push([{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]);
+  rows.push([{ text: lang === "ar" ? "• رجوع •" : "• Back •", callback_data: "service:balance_topup", style: "primary" }]);
 
   return sendOrEditMessage(bot, chatId, text, { inline_keyboard: rows }, options.messageId, `sendGatewayWebAppLauncher.${method}`);
 }

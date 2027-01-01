@@ -17,6 +17,7 @@ const {
 } = require("../services/profileService");
 const { parseIpAllowlistInput } = require("../services/apiKeyService");
 const {
+  sendTopupHome,
   sendStarsCheckout,
   createCryptoInvoiceForRub,
   sendCryptoInvoiceCheckout,
@@ -346,130 +347,12 @@ async function handleTopupAmountInput(bot, msg, appStore) {
       return false;
     }
     const user = appStore.findUserById(msg.from.id) || appStore.getOrCreateUser(msg.from);
-    const lang = getUserLang(user);
-
-    const rawNumText = String(msg.text || "")
-      .trim()
-      .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
-      .replace(/,/g, ".");
-
-    if (/^(cancel|إلغاء|الغاء)$/i.test(rawNumText)) {
-      clearUserState(msg.from.id);
-      await safeTelegramCall("handleTopupAmountInput.cancel", () =>
-        bot.sendMessage(msg.chat.id, lang === "ar" ? "تم إلغاء عملية الشحن." : "Top-up flow cancelled.")
-      );
-      return true;
-    }
-
-    if (!/^\d+(\.\d+)?$/.test(rawNumText)) {
-      await safeTelegramCall("handleTopupAmountInput.invalidText", () =>
-        bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ أدخل رقماً صحيحاً للمبلغ بالدولار ($)." : "❌ Enter a valid numeric USD amount.")
-      );
-      return true;
-    }
-
-    const enteredAmount = Number(rawNumText);
-    if (!Number.isFinite(enteredAmount) || enteredAmount <= 0) {
-      await safeTelegramCall("handleTopupAmountInput.invalidAmount", () =>
-        bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ يجب أن يكون المبلغ أكبر من صفر." : "❌ Amount must be greater than zero.")
-      );
-      return true;
-    }
-
-    if (state.name === "AWAITING_TOPUP_STARS_AMOUNT") {
-      if (enteredAmount < 0.5) {
-        await safeTelegramCall("handleTopupAmountInput.minStars", () =>
-          bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ الحد الأدنى للشحن بالنجوم هو $0.50 USD." : "❌ Minimum Stars top-up is $0.50 USD.")
-        );
-        return true;
-      }
-      clearUserState(msg.from.id);
-      await sendStarsCheckout(bot, msg.chat.id, enteredAmount, lang, appStore);
-      return true;
-    }
-
-    if (state.name === "AWAITING_TOPUP_CRYPTOMUS_USD") {
-      const amountUsd = Number(enteredAmount.toFixed(2));
-      const invoice = await createCryptomusPayment(amountUsd, msg.from.id);
-      clearUserState(msg.from.id);
-
-      appStore.addTransaction({
-        type: "topup_cryptomus_pending",
-        userId: msg.from.id,
-        amountUsd,
-        amount: usdToRub(amountUsd),
-        cryptomusOrderId: invoice.orderId,
-        cryptomusInvoiceId: invoice.invoiceId,
-        method: "Cryptomus Hosted Checkout",
-        serviceKey: "balance_topup",
-        status: "pending",
-      });
-
-      await sendCryptomusInvoiceCard(bot, msg.chat.id, {
-        amountUsd,
-        payUrl: invoice.payUrl,
-      }, { lang });
-      return true;
-    }
-
-    const asset = String(state.asset || "").toUpperCase();
-    if (!asset) {
-      clearUserState(msg.from.id);
-      await safeTelegramCall("handleTopupAmountInput.missingAsset", () =>
-        bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ لم يتم تحديد العملة." : "❌ Currency is not selected.")
-      );
-      return true;
-    }
-
-    if (enteredAmount < 0.5) {
-      await safeTelegramCall("handleTopupAmountInput.minCrypto", () =>
-        bot.sendMessage(msg.chat.id, lang === "ar" ? "❌ الحد الأدنى للشحن هو $0.50 USD." : "❌ Minimum top-up is $0.50 USD.")
-      );
-      return true;
-    }
-
-    const amountUsd = Number(enteredAmount.toFixed(2));
-    const amountRub = Number((amountUsd * RUB_PER_USD).toFixed(2));
-    const invoice = await createCryptoInvoiceForRub(msg.from.id, amountRub, asset);
     clearUserState(msg.from.id);
-
-    appStore.addTransaction({
-      type: "topup_crypto_pending",
-      userId: msg.from.id,
-      amount: amountRub,
-      amountUsd,
-      cryptoAsset: invoice.asset,
-      cryptoAssetAmount: invoice.amountAsset,
-      cryptoInvoiceId: invoice.invoiceId,
-      method: `Crypto Pay (${invoice.asset})`,
-      serviceKey: "balance_topup",
-      status: "pending",
-      payload: invoice.payload,
-    });
-
-    await sendCryptoInvoiceCheckout(bot, msg.chat.id, {
-      amountUsd,
-      amountRub,
-      amountAsset: invoice.amountAsset,
-      asset: invoice.asset,
-      payUrl: invoice.payUrl,
-    }, { lang });
-
+    await sendTopupHome(bot, msg.chat.id, { lang: getUserLang(user), user, telegramUser: msg.from, appStore });
     return true;
   } catch (error) {
     logBotError("handleTopupAmountInput", error, { userId: msg.from?.id });
-    const user = appStore.findUserById(msg.from.id) || appStore.getOrCreateUser(msg.from);
-    const lang = getUserLang(user);
-    const reason = String(error?.message || "");
-    await safeTelegramCall("handleTopupAmountInput.replyError", () =>
-      bot.sendMessage(
-        msg.chat.id,
-        lang === "ar"
-          ? `تعذر إنشاء الفاتورة حالياً.${reason ? `\nسبب تقني: ${reason}` : ""}`
-          : `Unable to create invoice right now.${reason ? `\nTechnical reason: ${reason}` : ""}`
-      )
-    );
-    return false;
+    return true;
   }
 }
 
@@ -2715,221 +2598,17 @@ async function handleTextMessage(bot, msg, appStore) {
       return;
     }
 
-    const jeebState = getUserState(msg.from.id);
-    if (jeebState && jeebState.name === "AWAITING_JEEB_PAYMENT") {
-      const lang = getUserLang(user);
-      const rawInput = String(msg.text || "")
-        .replace(/\u066b/g, ".")
-        .replace(/\u066c/g, "")
-        .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
-        .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
-        .trim();
-
-      if (/^(?:cancel|إلغاء|الغاء)$/i.test(rawInput)) {
-        clearUserState(msg.from.id);
-        await safeTelegramCall("jeeb.cancel", () =>
-          bot.sendMessage(msg.chat.id, lang === "ar" ? "تم إلغاء تأكيد الدفع." : "Payment submission cancelled.")
-        );
-        return;
-      }
-
-      // Extract phone/alt + amount smoothly whether user sends "771234567 300", "300 771234567", or "300 ريال من 771234567"
-      const tokens = rawInput
-        .replace(/(?:ريال(?:\s*يمني)?|ر\.?\s*ي|yer|من|مبلغ|رقم|البديل)/gi, " ")
-        .split(/[\s|,\-:]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      let txId = "";
-      let amountLocal = 0;
-
-      if (tokens.length === 1) {
-        txId = tokens[0];
-      } else if (tokens.length >= 2) {
-        const cleanTok = (t) => t.replace(/^\+?967/, "");
-        const looksLikeYemeniPhone = (t) => /^(?:00?967|967|0)?7[01378]\d{7}$/.test(t.replace(/[^\d]/g, ""));
-        if (looksLikeYemeniPhone(tokens[0])) {
-          txId = cleanTok(tokens[0]);
-          amountLocal = Number(tokens[1]);
-        } else if (looksLikeYemeniPhone(tokens[1])) {
-          amountLocal = Number(tokens[0]);
-          txId = cleanTok(tokens[1]);
-        } else {
-          // Alternative number + amount: pick longer token as alt/ref if numeric/alnum and shorter as amount
-          const t0Num = Number(tokens[0]);
-          const t1Num = Number(tokens[1]);
-          if (Number.isFinite(t0Num) && t0Num > 0 && tokens[1].length >= 4 && (!Number.isFinite(t1Num) || tokens[0].length <= tokens[1].length)) {
-            amountLocal = t0Num;
-            txId = tokens[1];
-          } else {
-            txId = tokens[0];
-            amountLocal = Number.isFinite(t1Num) && t1Num > 0 ? t1Num : 0;
-          }
-        }
-      }
-
-      if (!txId || txId.length < 4 || !Number.isFinite(amountLocal) || amountLocal <= 0) {
-        await safeTelegramCall("jeeb.invalidTx", () =>
-          bot.sendMessage(
-            msg.chat.id,
-            lang === "ar"
-              ? "❌ أرسل <b>رقم حسابك أو الرقم البديل مع المبلغ</b> في رسالة واحدة (مثال: <code>771234567 300</code>)."
-              : "❌ Send <b>your account or alternative number and Amount</b> separated by a space.",
-            { parse_mode: "HTML" }
-          )
-        );
-        return;
-      }
-
-      const cfg = getGatewayMethodConfig("jeeb", appStore);
-      const minYer = Number(cfg?.min_local || 200);
-      if (amountLocal < minYer) {
-        await safeTelegramCall("jeeb.minYer", () =>
-          bot.sendMessage(
-            msg.chat.id,
-            lang === "ar"
-              ? `⚠️ الحد الأدنى للإيداع عبر جيب هو <code>${minYer} ر.ي</code>.`
-              : `⚠️ Minimum Jaib deposit is <code>${minYer} YER</code>.`,
-            { parse_mode: "HTML" }
-          )
-        );
-        return;
-      }
-
-      const res = await submitGatewayTopupRequest(bot, appStore, {
-        userId: msg.from.id,
-        method: "jeeb",
-        txId,
-        amountLocal,
-        source: "chat_jeeb",
-      });
-
-      if (!res.ok || !res.matched) {
-        let errText = lang === "ar"
-          ? `❌ ${escapeHtml(res.message || "لا توجد عملية مطابقة للشحن الخاص بك.")}`
-          : "❌ No matching payment found.";
-        if (res.error === "invalid_input") {
-          errText = lang === "ar"
-            ? "❌ تأكد من كتابة رقم حسابك أو الرقم البديل والمبلغ بشكل صحيح."
-            : "❌ Invalid account/alt number or amount.";
-        } else if (res.error === "rate_limited") {
-          clearUserState(msg.from.id);
-          errText = lang === "ar"
-            ? "⏳ تم تجاوز الحد المسموح لمحاولات التحقق. يرجى المحاولة بعد 20 دقيقة."
-            : "⏳ Too many failed attempts. Please try again in 20 minutes.";
-        } else if (res.error === "amount_mismatch") {
-          errText = lang === "ar"
-            ? `⚠️ المبلغ غير مطابق (${res.receivedAmount} ${res.currency}).`
-            : `⚠️ Amount mismatch (${res.receivedAmount} ${res.currency}).`;
-        }
-        await safeTelegramCall("jeeb.err", () => bot.sendMessage(msg.chat.id, errText, { parse_mode: "HTML" }));
-        return;
-      }
-
-      clearUserState(msg.from.id);
-      return;
-    }
-
-    const kuraimiState = getUserState(msg.from.id);
+    const legacyGatewayState = getUserState(msg.from.id);
     if (
-      kuraimiState &&
-      (kuraimiState.name === "AWAITING_KURAIMI_POS_PAYMENT" || kuraimiState.name === "AWAITING_KURAIMI_BANK_PAYMENT")
+      legacyGatewayState &&
+      (
+        legacyGatewayState.name === "AWAITING_JEEB_PAYMENT"
+        || legacyGatewayState.name === "AWAITING_KURAIMI_POS_PAYMENT"
+        || legacyGatewayState.name === "AWAITING_KURAIMI_BANK_PAYMENT"
+      )
     ) {
-      const lang = getUserLang(user);
-      const targetMethod = kuraimiState.name === "AWAITING_KURAIMI_BANK_PAYMENT" ? "kuraimi_bank" : "kuraimi_pos";
-      const rawInput = String(msg.text || "")
-        .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
-        .trim();
-
-      if (/^(?:cancel|إلغاء|الغاء)$/i.test(rawInput)) {
-        clearUserState(msg.from.id);
-        await safeTelegramCall("kuraimi.cancel", () =>
-          bot.sendMessage(msg.chat.id, lang === "ar" ? "تم إلغاء تأكيد الدفع." : "Cancelled.")
-        );
-        return;
-      }
-
-      const numericTokens = rawInput.match(/\b\d+(?:\.\d{1,2})?\b/g) || [];
-      const isPhoneOrRef = (tok) => {
-        if (tok.includes(".")) return false;
-        if (/^(?:00?967|967|0)?7[01378]\d{7}$/.test(tok)) return true;
-        return tok.length >= 6;
-      };
-      const isBank = targetMethod === "kuraimi_bank";
-      const amountToken =
-        numericTokens.find((tok) => !isPhoneOrRef(tok) && Number(tok) > 0 && Number(tok) <= 10000000) ||
-        numericTokens.find((tok) => Number(tok) > 0 && Number(tok) <= 10000000) ||
-        null;
-      const amountLocal = amountToken ? Number(amountToken) : 0;
-      const refText = (amountToken ? rawInput.replace(amountToken, "") : rawInput).replace(/\s+/g, " ").trim();
-      if (!Number.isFinite(amountLocal) || amountLocal <= 0 || !refText || refText.length < 4) {
-        await safeTelegramCall("kuraimi.invalid", () =>
-          bot.sendMessage(
-            msg.chat.id,
-            lang === "ar"
-              ? isBank
-                ? "❌ أرسل <b>المبلغ بالريال الشمالي + اسم المودِع</b> في رسالة واحدة.\n• مثال: <code>33000 ياسين محمد احمد اليمني</code>"
-                : "❌ أرسل <b>المبلغ باليمني + رقم المرجع</b> في رسالة واحدة.\n• مثال: <code>1000 69934250</code>"
-              : isBank
-                ? "❌ Send <b>Amount (North YER) + Depositor Name</b> in one message.\n• Example: <code>33000 Yassin Mohammed Ahmed</code>"
-                : "❌ Send <b>Amount (YER) + Reference Number</b> in one message.\n• Example: <code>1000 69934250</code>",
-            { parse_mode: "HTML" }
-          )
-        );
-        return;
-      }
-
-      const cfg = getGatewayMethodConfig(targetMethod, appStore);
-      const minYer = Number(cfg?.min_local || 50);
-      if (amountLocal < minYer) {
-        await safeTelegramCall("kuraimi.minYer", () =>
-          bot.sendMessage(
-            msg.chat.id,
-            lang === "ar" ? `⚠️ الحد الأدنى للإيداع هو <code>${minYer} ر.ي</code>.` : `⚠️ Minimum deposit is <code>${minYer} YER</code>.`,
-            { parse_mode: "HTML" }
-          )
-        );
-        return;
-      }
-
-      const res = await submitGatewayTopupRequest(bot, appStore, {
-        userId: msg.from.id,
-        method: targetMethod,
-        txId: refText,
-        amountLocal,
-        source: `chat_${targetMethod}`,
-      });
-
-      if (!res.ok || !res.matched) {
-        let errText = lang === "ar"
-          ? `❌ ${escapeHtml(res.message || "لم تتم المطابقة")}`
-          : "❌ No matching payment found.";
-        if (res.error === "rate_limited") {
-          clearUserState(msg.from.id);
-          errText = lang === "ar"
-            ? "⏳ تم تجاوز الحد المسموح لمحاولات التحقق. يرجى المحاولة بعد 20 دقيقة."
-            : "⏳ Too many failed attempts. Please try again in 20 minutes.";
-        } else if (res.error === "already_paid") {
-          errText = lang === "ar"
-            ? "⚠️ رقم المرجع هذا تم استخدامه وشحنه مسبقاً."
-            : "⚠️ This reference number has already been claimed.";
-        } else if (res.error === "amount_mismatch") {
-          errText = lang === "ar"
-            ? `⚠️ المبلغ غير مطابق (${escapeHtml(res.receivedAmount)} ${escapeHtml(res.currency || "YER")}). تأكد من المبلغ.`
-            : `⚠️ Amount mismatch (${escapeHtml(res.receivedAmount)} ${escapeHtml(res.currency || "YER")}).`;
-        } else if (res.error === "invalid_input") {
-          errText = lang === "ar"
-            ? isBank
-              ? "❌ تأكد من كتابة المبلغ واسم المودِع بشكل صحيح (مثال: <code>33000 ياسين محمد احمد اليمني</code>)."
-              : "❌ تأكد من كتابة المبلغ ورقم المرجع بشكل صحيح (مثال: <code>1000 69934250</code>)."
-            : isBank
-              ? "❌ Invalid amount or depositor name (e.g. <code>33000 Yassin Mohammed Ahmed</code>)."
-              : "❌ Invalid amount or reference number (e.g. <code>1000 69934250</code>).";
-        }
-        await safeTelegramCall("kuraimi.noMatch", () => bot.sendMessage(msg.chat.id, errText, { parse_mode: "HTML" }));
-        return;
-      }
-
       clearUserState(msg.from.id);
+      await sendTopupHome(bot, msg.chat.id, { lang: getUserLang(user), user, telegramUser: msg.from, appStore });
       return;
     }
 
