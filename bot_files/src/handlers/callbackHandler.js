@@ -4745,6 +4745,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
 module.exports = {
   handleCallbackQuery,
+  shouldDeferCallbackAnswer,
 };
 
 

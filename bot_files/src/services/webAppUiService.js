@@ -1,14 +1,33 @@
 const fs = require("fs");
 const path = require("path");
+const zlib = require("zlib");
 const { getGatewayMethodConfig, getStarsPerUsd, CRYPTO_SUPPORTED_ASSETS } = require("./topupService");
 const { isBinanceApiConfigured, CRYPTO_DEPOSIT_NETWORKS } = require("./binanceApiService");
 const { RUB_PER_USD, getUserUsdBalance } = require("../utils/formatters");
 const { SUPPORT_URL, CRYPTO_PAY_TOKEN, CRYPTOMUS_MERCHANT_ID, CRYPTOMUS_API_KEY } = require("../config");
 
 const TEMPLATE_PATH = path.resolve(__dirname, "..", "webapp", "vaultx-app.html");
+let cachedTemplate = "";
+let cachedTemplateMtime = 0;
+
+function getTemplateHtml() {
+  try {
+    const st = fs.statSync(TEMPLATE_PATH);
+    if (!cachedTemplate || st.mtimeMs !== cachedTemplateMtime) {
+      cachedTemplate = fs.readFileSync(TEMPLATE_PATH, "utf8");
+      cachedTemplateMtime = st.mtimeMs;
+    }
+  } catch (_) {}
+  return cachedTemplate;
+}
 
 function safeJson(value) {
-  return JSON.stringify(value).replace(/</g, "\\u003c");
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 function getLevelFromTransactions(count) {
@@ -67,8 +86,7 @@ function renderVaultXWebAppPage(req, res, appStore) {
   const initialScreen = String(req?.query?.screen || "dashboard").toLowerCase();
   const initialMethod = String(req?.query?.method || "").toLowerCase();
   const singleMethod = ["1", "true", "yes"].includes(String(req?.query?.single || "").trim().toLowerCase());
-  const userId = Number(req?.query?.user_id || 0);
-  const user = null; // لا تُضمَّن بيانات أي مستخدم في الصفحة؛ تُجلب بعد التحقق من initData
+  const userId = 0; // لا تُضمَّن بيانات أي مستخدم في الصفحة؛ تُجلب بعد التحقق من initData
 
   const binanceApiEnabled = isBinanceApiConfigured();
   const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
@@ -80,8 +98,8 @@ function renderVaultXWebAppPage(req, res, appStore) {
       key,
       configured: Boolean(cleanAcc),
       binanceApi: key === "binance" ? binanceApiEnabled : false,
-      title_ar: cfg.title_ar || (key === "jeeb" ? "محفظة جيب" : key === "kuraimi_pos" ? "نقطة مشتريات كريمي" : key === "kuraimi_bank" ? "حساب بنك الكريمي (شمالي)" : "باينانس باي (ID)"),
-      title_en: cfg.title_en || (key === "jeeb" ? "Jaib Wallet" : key === "kuraimi_pos" ? "Kuraimi POS" : key === "kuraimi_bank" ? "Kuraimi Bank (North YER)" : "Binance Pay (ID)"),
+      title_ar: cfg.title_ar || (key === "jeeb" ? "محفظة جيب" : key === "kuraimi_pos" ? "نقطة حاسب كريمي" : key === "kuraimi_bank" ? "حساب كريمي" : "Binance Pay"),
+      title_en: cfg.title_en || (key === "jeeb" ? "Jaib Wallet" : key === "kuraimi_pos" ? "Kuraimi POS" : key === "kuraimi_bank" ? "Kuraimi Bank" : "Binance Pay"),
       account_id: cleanAcc,
       account_name: String(cfg.account_name || "").trim(),
       region: key === "kuraimi_bank" ? (cfg.region === "south" ? "south" : "north") : "",
@@ -106,7 +124,8 @@ function renderVaultXWebAppPage(req, res, appStore) {
     initialScreen,
     initialMethod: initialMethod || "jeeb",
     singleMethod,
-    user: buildWebAppUserSnapshot(user || {
+    botAvatar: "/webapp/assets/topsim_avatar.jpg",
+    user: buildWebAppUserSnapshot({
       userId,
       firstName: "Guest",
       username: "",
@@ -131,10 +150,8 @@ function renderVaultXWebAppPage(req, res, appStore) {
     },
   };
 
-  let template = "";
-  try {
-    template = fs.readFileSync(TEMPLATE_PATH, "utf8");
-  } catch (_) {
+  const template = getTemplateHtml();
+  if (!template) {
     res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("WebApp template not found");
     return;
@@ -143,15 +160,30 @@ function renderVaultXWebAppPage(req, res, appStore) {
   const html = template
     .replace(/__LANG__/g, lang)
     .replace(/__DIR__/g, lang === "ar" ? "rtl" : "ltr")
-    // دالة بدل نص: حتى لا تُفسَّر رموز مثل $& أو $` داخل اسم المستخدم كجزء من القالب
     .replace("__BOOTSTRAP_JSON__", () => safeJson(bootstrap));
 
-  res.writeHead(200, {
+  const acceptEnc = String(req?.headers?.["accept-encoding"] || "");
+  const headers = {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
-    Pragma: "no-cache",
-    Expires: "0",
-  });
+    "X-Content-Type-Options": "nosniff",
+    "Vary": "Accept-Encoding",
+  };
+
+  if (/\bgzip\b/i.test(acceptEnc)) {
+    zlib.gzip(Buffer.from(html, "utf8"), { level: 6 }, (err, gz) => {
+      if (err) {
+        res.writeHead(200, headers);
+        res.end(html);
+        return;
+      }
+      res.writeHead(200, { ...headers, "Content-Encoding": "gzip", "Content-Length": gz.length });
+      res.end(gz);
+    });
+    return;
+  }
+
+  res.writeHead(200, headers);
   res.end(html);
 }
 

@@ -104,7 +104,7 @@ const {
 } = require("./handlers/startHandler");
 const { handleAdminCommand } = require("./handlers/adminHandler");
 const { handleTextMessage } = require("./handlers/messageHandler");
-const { handleCallbackQuery } = require("./handlers/callbackHandler");
+const { handleCallbackQuery, shouldDeferCallbackAnswer } = require("./handlers/callbackHandler");
 const { handleVirtualNumbersCallback } = require("./services/virtualNumbersFlowService");
 const { handlePreCheckoutQuery, handleSuccessfulPayment } = require("./handlers/paymentHandler");
 const {
@@ -196,7 +196,7 @@ const botOptions = {
       timeout: 25,
       allowed_updates: ["message", "callback_query", "pre_checkout_query"],
     },
-    interval: 100,
+    interval: 30,
   },
   request: {
     // Explicit timeout > polling timeout (25s) and no eternal keepAlive prevents dead NAT sockets
@@ -5162,6 +5162,11 @@ bot.on("callback_query", (query) => {
   if (!isAdminUser(uid) && !checkRateLimit(uid, 25, 10000)) {
     safeTelegramCall("callback_query.flood", () => bot.answerCallbackQuery(query.id)).catch(() => {});
     return;
+  }
+  const rawCbData = String(query.data || "");
+  if (rawCbData && !rawCbData.startsWith("setlang_") && !shouldDeferCallbackAnswer(rawCbData)) {
+    query.__answered = true;
+    safeTelegramCall("callback_query.instantAck", () => bot.answerCallbackQuery(query.id)).catch(() => {});
   }
   withUserLock(uid, () => processCallbackQuery(query)).catch((error) => logBotError("bot.callback.lock", error, { userId: uid }));
 });
