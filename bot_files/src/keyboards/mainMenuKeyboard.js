@@ -133,8 +133,9 @@ function getPersistentHomeReplyKeyboard(lang = "ar") {
   };
 }
 
-function getDigitalHubKeyboard(lang = "ar") {
+function getDigitalHubKeyboard(lang = "ar", options = {}) {
   const isAr = lang === "ar";
+  const hasOther = Boolean(options && options.hasOtherTgxServices);
   const miniAppUrl = getDigitalServicesWebAppUrl(lang);
   const miniAppBtn = miniAppUrl
     ? {
@@ -148,38 +149,78 @@ function getDigitalHubKeyboard(lang = "ar") {
         style: "primary",
       };
 
-  return {
-    inline_keyboard: [
-      [miniAppBtn],
-      [
-        {
-          text: isAr ? "🚀 رشق الحسابات" : "🚀 Account Boost",
-          callback_data: "service:social_boost",
-          style: "success",
-        },
-      ],
-      [
-        { text: isAr ? "⭐ نجوم تيليجرام" : "⭐ Telegram Stars", callback_data: "service:tg_stars" },
-        { text: isAr ? "💎 اشتراكات بريميوم" : "💎 Telegram Premium", callback_data: "pro:tgprem" },
-      ],
-      [
-        { text: isAr ? "🎮 شحن الألعاب" : "🎮 Game Top-up", callback_data: "service:game_topup" },
-        { text: isAr ? "📱 شحن التطبيقات" : "📱 App Top-up", callback_data: "service:app_topup" },
-      ],
-      [
-        { text: isAr ? "💳 شراء بطاقات" : "💳 Buy Cards", callback_data: "service:virtual_visa" },
-        { text: isAr ? "💻 اشتراكات برامج" : "💻 Software Plans", callback_data: "service:pro_accounts" },
-      ],
-      [
-        { text: isAr ? "☁️ خدمات سحابية" : "☁️ Cloud Services", callback_data: "service:cloud_services" },
-        { text: isAr ? "📧 إيميلات مؤقتة" : "📧 Temp Emails", callback_data: "service:temporary_emails" },
-      ],
-      [
-        { text: isAr ? "✨ طلب رقمي مخصص" : "✨ Custom Request", callback_data: "service_menu:other_services:custom_request" },
-        { text: t(lang, "common_back"), callback_data: "menu:main" },
-      ],
+  const rows = [
+    [miniAppBtn],
+    [
+      {
+        text: isAr ? "🚀 رشق الحسابات" : "🚀 Account Boost",
+        callback_data: "service:social_boost",
+        style: "success",
+      },
     ],
-  };
+    [
+      {
+        text: isAr ? "⭐ شراء نجوم تيليجرام" : "⭐ Buy Telegram Stars",
+        callback_data: "service:tg_stars",
+        style: "primary",
+      },
+    ],
+    [
+      {
+        text: isAr ? "💎 اشتراكات بريميوم" : "💎 Telegram Premium",
+        callback_data: "pro:tgprem",
+        style: "primary",
+      },
+    ],
+    [
+      {
+        text: isAr ? "💻 اشتراكات البرامج" : "💻 Software Subscriptions",
+        callback_data: "service:pro_accounts",
+        style: "primary",
+      },
+    ],
+    [
+      {
+        text: isAr ? "📱 شحن التطبيقات" : "📱 App Top-up",
+        callback_data: "service:app_topup",
+        style: "primary",
+      },
+    ],
+    [
+      {
+        text: isAr ? "🎮 شحن الألعاب" : "🎮 Game Top-up",
+        callback_data: "service:game_topup",
+        style: "primary",
+      },
+    ],
+    [
+      {
+        text: isAr ? "💳 شراء البطائق" : "💳 Buy Gift Cards",
+        callback_data: "service:virtual_visa",
+        style: "primary",
+      },
+    ],
+  ];
+
+  if (hasOther) {
+    rows.push([
+      {
+        text: isAr ? "➕ أخرى" : "➕ Other",
+        callback_data: "tgx:other",
+        style: "primary",
+      },
+    ]);
+  }
+
+  rows.push([
+    {
+      text: isAr ? "🔙 عودة" : "🔙 Back",
+      callback_data: "menu:main",
+      style: "primary",
+    },
+  ]);
+
+  return { inline_keyboard: rows };
 }
 
 function getApiKeyMenuKeyboard(lang = "ar", hasKeyOrOptions = false) {

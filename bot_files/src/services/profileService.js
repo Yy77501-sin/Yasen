@@ -157,20 +157,22 @@ function buildMainMenuText(user) {
   ].join("\n");
 }
 
-function buildDigitalHubText(lang = "ar") {
+function buildDigitalHubText(lang = "ar", options = {}) {
+  const hasOther = Boolean(options && options.hasOtherTgxServices);
   if (lang === "en") {
     return [
       "🟢 <b>Boost & Digital Services</b>",
       FRAME,
-      "Fast, organized access to every service:",
+      "Fast, organized access to every active service:",
       "",
-      "• 🌐 <b>All-in-One Mini App</b> — Full store inside Telegram",
-      "• 🚀 <b>Social Media Boost</b> (Server 1 / Server 2)",
-      "• ✈️ <b>Ready Telegram</b> • 🟢 <b>Ready WhatsApp</b>",
-      "• ⭐ <b>Telegram Stars</b> • 💎 <b>Telegram Premium</b>",
-      "• 🎮 <b>Game Top-up</b> • 📱 <b>App Top-up</b>",
-      "• 💳 <b>Buy Cards</b> • 💻 <b>Software Plans</b>",
-      "• ☁️ <b>Cloud Services</b> • 📧 <b>Temp Emails</b>",
+      "• 🚀 <b>Account Boost</b> — Instant social growth",
+      "• ⭐ <b>Buy Telegram Stars</b>",
+      "• 💎 <b>Telegram Premium</b>",
+      "• 💻 <b>Software Subscriptions</b>",
+      "• 📱 <b>App Top-up</b>",
+      "• 🎮 <b>Game Top-up</b>",
+      "• 💳 <b>Buy Gift Cards</b>",
+      ...(hasOther ? ["• ➕ <b>Other Available Services</b>"] : []),
       "",
       "<i>💵 All prices are unified in US Dollars ($ USD).</i>",
       FRAME,
@@ -181,15 +183,16 @@ function buildDigitalHubText(lang = "ar") {
   return [
     "🟢 <b>الرشق والخدمات الرقمية</b>",
     FRAME,
-    "وصول سريع ومنظم لجميع الخدمات الرقمية:",
+    "وصول سريع ومنظم لجميع الخدمات المتوفرة:",
     "",
-    "• 🌐 <b>تطبيق الخدمات الشامل</b> — متجر متكامل داخل تيليجرام",
-    "• 🚀 <b>الرشق والخدمات الاجتماعية</b> (سيرفر 1 / سيرفر 2)",
-    "• ✈️ <b>أرقام تيليجرام جاهزة</b> • 🟢 <b>أرقام واتساب جاهزة</b>",
-    "• ⭐ <b>نجوم تيليجرام</b> • 💎 <b>اشتراكات بريميوم</b>",
-    "• 🎮 <b>شحن الألعاب</b> • 📱 <b>شحن التطبيقات</b>",
-    "• 💳 <b>شراء بطاقات</b> • 💻 <b>اشتراكات برامج</b>",
-    "• ☁️ <b>خدمات سحابية</b> • 📧 <b>إيميلات مؤقتة</b>",
+    "• 🚀 <b>رشق الحسابات</b> — نمو وتفاعل سريع",
+    "• ⭐ <b>شراء نجوم تيليجرام</b>",
+    "• 💎 <b>اشتراكات بريميوم</b>",
+    "• 💻 <b>اشتراكات البرامج</b>",
+    "• 📱 <b>شحن التطبيقات</b>",
+    "• 🎮 <b>شحن الألعاب</b>",
+    "• 💳 <b>شراء البطائق</b>",
+    ...(hasOther ? ["• ➕ <b>خدمات إضافية متوفرة</b>"] : []),
     "",
     "<i>💵 جميع الأسعار موحدة بالدولار الأمريكي ($ USD) فقط.</i>",
     FRAME,
@@ -741,11 +744,23 @@ module.exports = {
   },
   sendDigitalHubMenu: (bot, chatId, user, options = {}) => {
     const lang = getUserLang(user);
+    let hasOtherTgxServices = false;
+    if (options && typeof options.hasOtherTgxServices === "boolean") {
+      hasOtherTgxServices = options.hasOtherTgxServices;
+    } else {
+      try {
+        const { hasExtraTgstorexServices } = require("./tgstorexCatalogService");
+        hasOtherTgxServices = Boolean(hasExtraTgstorexServices());
+      } catch (_) {
+        hasOtherTgxServices = false;
+      }
+    }
+    const hubOpts = { hasOtherTgxServices };
     return sendOrEditMessage(
       bot,
       chatId,
-      buildDigitalHubText(lang),
-      getDigitalHubKeyboard(lang),
+      buildDigitalHubText(lang, hubOpts),
+      getDigitalHubKeyboard(lang, hubOpts),
       options.messageId,
       "sendDigitalHubMenu"
     );

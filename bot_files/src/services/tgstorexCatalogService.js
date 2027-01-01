@@ -33,19 +33,22 @@ const CAT_CODE_MAP = {
   g: "games",
   a: "apps",
   c: "cards",
+  o: "other",
 };
 const CAT_TO_SHORT = {
   games: "g",
   apps: "a",
   cards: "c",
+  other: "o",
 };
 
 const CAT_META = {
-  games: { ar: "الألعاب", en: "Games", icon: "🎮" },
-  apps: { ar: "التطبيقات", en: "Apps", icon: "📱" },
-  cards: { ar: "البطاقات الرقمية", en: "Gift Cards", icon: "🎁" },
-  subs: { ar: "الاشتراكات الرقمية", en: "Subscriptions", icon: "💻" },
+  games: { ar: "شحن الألعاب", en: "Game Top-up", icon: "🎮" },
+  apps: { ar: "شحن التطبيقات", en: "App Top-up", icon: "📱" },
+  cards: { ar: "شراء البطائق", en: "Gift Cards", icon: "💳" },
+  subs: { ar: "اشتراكات البرامج", en: "Software Subscriptions", icon: "💻" },
   sess: { ar: "جلسات تيليجرام", en: "Telegram Sessions", icon: "🔐" },
+  other: { ar: "أخرى", en: "Other", icon: "➕" },
 };
 
 let syncTimer = null;
@@ -57,11 +60,23 @@ let syncStore = {
   games: [],
   apps: [],
   cards: [],
+  other: [],
   subscriptions: [],
   telegramPrices: null,
   numbers: [],
   sessions: [],
 };
+
+function resolveStoreUser(appStore, userId, fallback = null) {
+  if (!appStore) return fallback || { userId, language: "ar" };
+  if (typeof appStore.findUserById === "function") {
+    return appStore.findUserById(userId) || fallback || { userId, language: "ar" };
+  }
+  if (typeof appStore.getUser === "function") {
+    return appStore.getUser(userId) || fallback || { userId, language: "ar" };
+  }
+  return fallback || { userId, language: "ar" };
+}
 
 function loadSyncCache() {
   try {
@@ -75,6 +90,7 @@ function loadSyncCache() {
         games: Array.isArray(raw.games) ? raw.games : [],
         apps: Array.isArray(raw.apps) ? raw.apps : [],
         cards: Array.isArray(raw.cards) ? raw.cards : [],
+        other: Array.isArray(raw.other) ? raw.other : [],
         subscriptions: Array.isArray(raw.subscriptions) ? raw.subscriptions : [],
         telegramPrices: raw.telegramPrices || null,
         numbers: Array.isArray(raw.numbers) ? raw.numbers : [],
@@ -124,15 +140,24 @@ function isFresh() {
   return syncStore.lastSyncMs > 0 && Date.now() - syncStore.lastSyncMs < SYNC_TTL_MS;
 }
 
+function hasExtraTgstorexServices() {
+  return Boolean(
+    (Array.isArray(syncStore.sessions) && syncStore.sessions.length > 0) ||
+    (Array.isArray(syncStore.other) && syncStore.other.length > 0)
+  );
+}
+
 function getSyncedSummary() {
   return {
     lastSyncAt: syncStore.lastSyncAt,
     games: syncStore.games.length,
     apps: syncStore.apps.length,
     cards: syncStore.cards.length,
+    other: syncStore.other.length,
     subscriptions: syncStore.subscriptions.length,
     numbers: syncStore.numbers.length,
     sessions: syncStore.sessions.length,
+    hasOther: hasExtraTgstorexServices(),
     hasStars: Boolean(syncStore.telegramPrices?.stars?.options?.length || syncStore.telegramPrices?.stars?.unitUsd > 0),
     hasPremium: Boolean(
       syncStore.telegramPrices?.premium?.["3"] > 0 ||
@@ -144,6 +169,7 @@ function getSyncedSummary() {
       syncStore.games.length +
       syncStore.apps.length +
       syncStore.cards.length +
+      syncStore.other.length +
       syncStore.subscriptions.length +
       syncStore.numbers.length +
       syncStore.sessions.length,
@@ -154,15 +180,16 @@ function bucketTopupServices(allServices = []) {
   const games = [];
   const apps = [];
   const cards = [];
+  const other = [];
   for (const svc of allServices) {
     if (!svc || typeof svc !== "object") continue;
-    const cat = String(svc.category || "games").toLowerCase();
+    const cat = String(svc.category || "").trim().toLowerCase();
     const pkgs = Array.isArray(svc.packages) ? svc.packages.filter((p) => p && Number(p.priceUsd) > 0) : [];
     const normalized = {
       id: String(svc.id || ""),
       code: String(svc.code || ""),
       slug: String(svc.slug || ""),
-      category: cat,
+      category: cat || "other",
       name: String(svc.name || svc.code || `Service ${svc.id}`).trim(),
       name_ar: String(svc.name_ar || svc.name || svc.code || `خدمة ${svc.id}`).trim(),
       imageUrl: String(svc.imageUrl || "").trim(),
@@ -175,12 +202,15 @@ function bucketTopupServices(allServices = []) {
     } else if (cat === "card" || cat === "cards" || cat === "giftcard" || cat === "giftcards" || cat === "voucher" || cat === "vouchers") {
       normalized.category = "cards";
       cards.push(normalized);
-    } else {
+    } else if (cat === "game" || cat === "games" || cat === "gaming") {
       normalized.category = "games";
       games.push(normalized);
+    } else {
+      normalized.category = "other";
+      other.push(normalized);
     }
   }
-  return { games, apps, cards };
+  return { games, apps, cards, other };
 }
 
 /**
@@ -218,6 +248,7 @@ async function syncAllTgstorexServices({ force = false } = {}) {
         syncStore.games = buckets.games;
         syncStore.apps = buckets.apps;
         syncStore.cards = buckets.cards;
+        syncStore.other = buckets.other;
         status.topups = `ok:${topupsRes.value.services.length}`;
         updatedAny = true;
       } else {
@@ -428,15 +459,60 @@ async function sendTgstorexHubMenu(bot, chatId, user, { messageId = null, appSto
   return sendOrEditMessage(bot, chatId, lines.join("\n"), { inline_keyboard: rows }, messageId, "tgx.hub");
 }
 
-async function sendTopupCategoryMenu(bot, chatId, user, catKey, page = 0, { messageId = null } = {}) {
+async function sendOtherMenu(bot, chatId, user, { messageId = null, appStore = null } = {}) {
   const lang = getUserLang(user);
   const isEn = lang === "en";
   if (!isFresh() && tgstorex.isTgstorexConfigured()) {
     await syncAllTgstorexServices({ force: false }).catch(() => {});
   }
-  const list = Array.isArray(syncStore[catKey]) ? syncStore[catKey] : [];
-  const meta = CAT_META[catKey] || CAT_META.games;
-  const catShort = CAT_TO_SHORT[catKey] || "g";
+
+  const sessionsCount = Array.isArray(syncStore.sessions) ? syncStore.sessions.length : 0;
+  const otherCount = Array.isArray(syncStore.other) ? syncStore.other.length : 0;
+  const rows = [];
+
+  if (sessionsCount > 0) {
+    rows.push([
+      {
+        text: isEn ? `🔐 Telegram Sessions (${sessionsCount})` : `🔐 جلسات تيليجرام (${sessionsCount})`,
+        callback_data: "tgx:cat:sess:0",
+        style: "primary",
+      },
+    ]);
+  }
+  if (otherCount > 0) {
+    rows.push([
+      {
+        text: isEn ? `📦 Extra Digital Services (${otherCount})` : `📦 خدمات رقمية إضافية (${otherCount})`,
+        callback_data: "tgx:cat:other:0",
+        style: "primary",
+      },
+    ]);
+  }
+
+  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub", style: "primary" }]);
+
+  const text = rows.length <= 1
+    ? (isEn
+        ? `➕ <b>Other Services</b>\n${FRAME}\nNo additional services are available right now.`
+        : `➕ <b>خدمات أخرى</b>\n${FRAME}\nلا توجد خدمات إضافية متوفرة حالياً.`)
+    : (isEn
+        ? `➕ <b>Other Available Services</b>\n${FRAME}\nChoose from the extra synced services below:`
+        : `➕ <b>خدمات إضافية متوفرة</b>\n${FRAME}\nاختر الخدمة الإضافية المتاحة حالياً:`);
+
+  return sendOrEditMessage(bot, chatId, text, { inline_keyboard: rows }, messageId, "tgx.other");
+}
+
+async function sendTopupCategoryMenu(bot, chatId, user, catKey, page = 0, { messageId = null, appStore = null } = {}) {
+  const lang = getUserLang(user);
+  const isEn = lang === "en";
+  if (!isFresh() && tgstorex.isTgstorexConfigured()) {
+    await syncAllTgstorexServices({ force: false }).catch(() => {});
+  }
+  const safeCatKey = CAT_META[catKey] && ["games", "apps", "cards", "other"].includes(catKey) ? catKey : "games";
+  const list = Array.isArray(syncStore[safeCatKey]) ? syncStore[safeCatKey] : [];
+  const meta = CAT_META[safeCatKey];
+  const catShort = CAT_TO_SHORT[safeCatKey] || "g";
+  const backCb = safeCatKey === "other" && hasExtraTgstorexServices() ? "tgx:other" : "menu:digital_hub";
 
   if (list.length === 0) {
     return sendOrEditMessage(
@@ -448,13 +524,13 @@ async function sendTopupCategoryMenu(bot, chatId, user, catKey, page = 0, { mess
       {
         inline_keyboard: [
           ...(isAdminUser(user?.userId || chatId)
-            ? [[{ text: isEn ? "🔄 Sync Now" : "🔄 مزامنة الآن", callback_data: "tgx:sync" }]]
+            ? [[{ text: isEn ? "🔄 Sync Now" : "🔄 مزامنة الآن", callback_data: "tgx:sync", style: "primary" }]]
             : []),
-          [{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }],
+          [{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: backCb, style: "primary" }],
         ],
       },
       messageId,
-      `tgx.empty.${catKey}`
+      `tgx.empty.${safeCatKey}`
     );
   }
 
@@ -477,14 +553,14 @@ async function sendTopupCategoryMenu(bot, chatId, user, catKey, page = 0, { mess
     rows.push(row);
   }
 
-  rows.push(...buildSlidingPageRows(`tgx:cat:${catKey}`, safePage, totalPages, isEn));
-  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]);
+  rows.push(...buildSlidingPageRows(`tgx:cat:${safeCatKey}`, safePage, totalPages, isEn));
+  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: backCb, style: "primary" }]);
 
   const text = isEn
     ? `${meta.icon} <b>${meta.en}</b> (${list.length} services)\n${FRAME}\nPage ${safePage + 1} of ${totalPages} — Select a service:`
     : `${meta.icon} <b>${meta.ar}</b> (${list.length} خدمة)\n${FRAME}\nالصفحة ${safePage + 1} من ${totalPages} — اختر الخدمة المطلوبة:`;
 
-  return sendOrEditMessage(bot, chatId, text, { inline_keyboard: rows }, messageId, `tgx.cat.${catKey}`);
+  return sendOrEditMessage(bot, chatId, text, { inline_keyboard: rows }, messageId, `tgx.cat.${safeCatKey}`);
 }
 
 async function sendTopupServicePackages(bot, chatId, user, catShort, svcId, retPage = 0, pkgPage = 0, { messageId = null, appStore = null } = {}) {
@@ -493,7 +569,7 @@ async function sendTopupServicePackages(bot, chatId, user, catShort, svcId, retP
   const catKey = CAT_CODE_MAP[catShort] || "games";
   const svc = getTopupService(catKey, svcId);
   if (!svc) {
-    return sendTopupCategoryMenu(bot, chatId, user, catKey, retPage, { messageId });
+    return sendTopupCategoryMenu(bot, chatId, user, catKey, retPage, { messageId, appStore });
   }
 
   const pkgs = svc.packages.filter((p) => Number(p.priceUsd) > 0);
@@ -516,7 +592,7 @@ async function sendTopupServicePackages(bot, chatId, user, catShort, svcId, retP
   if (totalPages > 1) {
     rows.push(...buildSlidingPageRows(`tgx:sp:${catShort}:${svc.id}:${retPage}`, safePkgPage, totalPages, isEn));
   }
-  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: `tgx:cat:${catKey}:${retPage}` }]);
+  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: `tgx:cat:${catKey}:${retPage}`, style: "primary" }]);
 
   const title = escapeHtml(getServiceLabel(svc, isEn));
   const text = isEn
@@ -676,7 +752,7 @@ async function sendSubscriptionsMenu(bot, chatId, user, page = 0, { messageId = 
   });
 
   rows.push(...buildSlidingPageRows("tgx:cat:subs", safePage, totalPages, isEn));
-  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]);
+  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub", style: "primary" }]);
 
   const text = isEn
     ? `💻 <b>Digital Subscriptions</b> (${list.length})\n${FRAME}\nPage ${safePage + 1} of ${totalPages} — Select a subscription:`
@@ -784,7 +860,7 @@ async function sendSessionsMenu(bot, chatId, user, page = 0, { messageId = null,
   }
 
   rows.push(...buildSlidingPageRows("tgx:cat:sess", safePage, totalPages, isEn));
-  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]);
+  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: hasExtraTgstorexServices() ? "tgx:other" : "menu:digital_hub", style: "primary" }]);
 
   const text = isEn
     ? `🔐 <b>Telegram Sessions</b> (${list.length} countries)\n${FRAME}\nPage ${safePage + 1} of ${totalPages} — Select a country:`
@@ -836,7 +912,7 @@ async function executeTopupOrder(bot, chatId, user, messageId, appStore) {
   const idemKey = tgstorex.makeIdempotencyKey("tgx_top");
 
   await withUserLock(user.userId, async () => {
-    const freshUser = appStore.getUser(user.userId) || user;
+    const freshUser = resolveStoreUser(appStore, user.userId, user);
     if (getUserUsdBalance(freshUser) + 0.0001 < totalUsd) {
       clearUserState(user.userId);
       return sendOrEditMessage(
@@ -962,7 +1038,7 @@ async function executeSubscriptionOrder(bot, chatId, user, messageId, appStore) 
   const idemKey = tgstorex.makeIdempotencyKey("tgx_sub");
 
   await withUserLock(user.userId, async () => {
-    const freshUser = appStore.getUser(user.userId) || user;
+    const freshUser = resolveStoreUser(appStore, user.userId, user);
     if (getUserUsdBalance(freshUser) + 0.0001 < totalUsd) {
       clearUserState(user.userId);
       return sendOrEditMessage(
@@ -1083,7 +1159,7 @@ async function executeSessionOrder(bot, chatId, user, iso, retPage, messageId, a
   const idemKey = tgstorex.makeIdempotencyKey("tgx_sess");
 
   await withUserLock(user.userId, async () => {
-    const freshUser = appStore.getUser(user.userId) || user;
+    const freshUser = resolveStoreUser(appStore, user.userId, user);
     if (getUserUsdBalance(freshUser) + 0.0001 < sellUsd) {
       return sendOrEditMessage(
         bot,
@@ -1191,7 +1267,7 @@ async function handleTgstorexCatalogCallback(bot, query, appStore) {
   const userId = query.from?.id;
   const chatId = query.message?.chat?.id || userId;
   const messageId = query.message?.message_id;
-  const user = appStore.getUser(userId) || { userId, language: "ar" };
+  const user = query.__cachedUser || resolveStoreUser(appStore, userId, { userId, language: "ar" });
   const lang = getUserLang(user);
   const isEn = lang === "en";
 
@@ -1208,7 +1284,15 @@ async function handleTgstorexCatalogCallback(bot, query, appStore) {
   if (action === "hub") {
     ack();
     clearUserState(userId);
-    await sendTgstorexHubMenu(bot, chatId, user, { messageId, appStore });
+    const { sendDigitalHubMenu } = require("./profileService");
+    await sendDigitalHubMenu(bot, chatId, user, { messageId });
+    return true;
+  }
+
+  if (action === "other") {
+    ack();
+    clearUserState(userId);
+    await sendOtherMenu(bot, chatId, user, { messageId, appStore });
     return true;
   }
 
@@ -1241,7 +1325,7 @@ async function handleTgstorexCatalogCallback(bot, query, appStore) {
       isEn
         ? `🔍 <b>Search Store Catalog</b>\n${FRAME}\nSend the name of a game, app, card, or subscription:`
         : `🔍 <b>بحث في الخدمات</b>\n${FRAME}\nأرسل اسم اللعبة أو التطبيق أو البطاقة أو الاشتراك:`,
-      { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
+      { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub", style: "primary" }]] },
       messageId,
       "tgx.searchPrompt"
     );
@@ -1257,7 +1341,7 @@ async function handleTgstorexCatalogCallback(bot, query, appStore) {
     } else if (catKey === "sess") {
       await sendSessionsMenu(bot, chatId, user, page, { messageId, appStore });
     } else {
-      await sendTopupCategoryMenu(bot, chatId, user, catKey, page, { messageId });
+      await sendTopupCategoryMenu(bot, chatId, user, catKey, page, { messageId, appStore });
     }
     return true;
   }
@@ -1290,7 +1374,7 @@ async function handleTgstorexCatalogCallback(bot, query, appStore) {
     const svc = getTopupService(catKey, svcId);
     const pkg = svc?.packages?.find((p) => String(p.id) === String(pkgId));
     if (!svc || !pkg) {
-      await sendTopupCategoryMenu(bot, chatId, user, catKey, 0, { messageId });
+      await sendTopupCategoryMenu(bot, chatId, user, catKey, 0, { messageId, appStore });
       return true;
     }
     const unitSellUsd = calcSellUsd(pkg.priceUsd, appStore);
@@ -1400,7 +1484,7 @@ async function handleTgstorexCatalogTextInput(bot, msg, appStore) {
 
   const chatId = msg.chat.id;
   const rawText = String(msg.text || "").trim();
-  const user = appStore.getUser(userId) || { userId, language: "ar" };
+  const user = resolveStoreUser(appStore, userId, { userId, language: "ar" });
   const lang = getUserLang(user);
   const isEn = lang === "en";
 
@@ -1413,7 +1497,7 @@ async function handleTgstorexCatalogTextInput(bot, msg, appStore) {
     clearUserState(userId);
     const q = normalizeArabicSearch(rawText);
     const matches = [];
-    for (const catKey of ["games", "apps", "cards"]) {
+    for (const catKey of ["games", "apps", "cards", "other"]) {
       const catShort = CAT_TO_SHORT[catKey];
       for (const svc of syncStore[catKey] || []) {
         const ar = normalizeArabicSearch(svc.name_ar);
@@ -1494,8 +1578,10 @@ async function handleTgstorexCatalogTextInput(bot, msg, appStore) {
 module.exports = {
   syncAllTgstorexServices,
   startTgstorexAutoSync,
+  hasExtraTgstorexServices,
   getSyncedSummary,
   sendTgstorexHubMenu,
+  sendOtherMenu,
   sendTopupCategoryMenu,
   sendSubscriptionsMenu,
   sendSessionsMenu,
