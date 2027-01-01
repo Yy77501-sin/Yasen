@@ -20,7 +20,6 @@ const SMM_REQ_HEADERS = {
 
 const SMM_SERVERS = [
   { key: "s1", icon: "1️⃣", label_ar: "سيرفر 1", label_en: "Server 1" },
-  { key: "s2", icon: "2️⃣", label_en: "Server 2", label_ar: "سيرفر 2" },
 ];
 
 const SMM_SERVER_MAP = Object.fromEntries(SMM_SERVERS.map((s) => [s.key, s]));
@@ -125,40 +124,17 @@ function getCategoryDef(categoryKey) {
 
 function normalizeSmmServerKey(rawServerKey) {
   const k = String(rawServerKey || "").trim().toLowerCase();
-  if (k === "s1" || k === "server1" || k === "1") return "s1";
-  if (k === "s2" || k === "server2" || k === "2") return "s2";
+  if (k === "s1" || k === "server1" || k === "1" || k === "s2" || k === "server2" || k === "2") return "s1";
   return "";
 }
 
-function resolveSmmServerKey(entryOrProvider = null) {
-  if (!entryOrProvider) return "s2";
-  const explicit = normalizeSmmServerKey(entryOrProvider.serverKey);
-  if (explicit) return explicit;
-
-  const haystack = [
-    entryOrProvider.providerId,
-    entryOrProvider.id,
-    entryOrProvider.providerName,
-    entryOrProvider.name,
-    entryOrProvider.providerUrl,
-    entryOrProvider.url,
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-
-  if (/(storm|vwlbot|ستورم|storm_smm|s1\b)/i.test(haystack)) {
-    return "s1";
-  }
-  if (/(tiger|smmtigers|تيجر|تايجر|default_smm|smm_env_default|s2\b)/i.test(haystack)) {
-    return "s2";
-  }
-  return "s2";
+function resolveSmmServerKey() {
+  return "s1";
 }
 
 function getSmmServerLabel(serverKey, lang = "ar") {
-  const norm = normalizeSmmServerKey(serverKey) || resolveSmmServerKey({ serverKey });
-  const def = SMM_SERVER_MAP[norm] || SMM_SERVERS[1];
+  const norm = normalizeSmmServerKey(serverKey) || resolveSmmServerKey();
+  const def = SMM_SERVER_MAP[norm] || SMM_SERVERS[0];
   return lang === "en" ? def.label_en : def.label_ar;
 }
 
@@ -174,7 +150,7 @@ function sanitizePublicSmmText(rawText, fallback = "") {
     .replace(/www\.\S+/gi, "")
     .replace(/@[a-z0-9_]{3,}/gi, "")
     .replace(/\b[a-z0-9-]+\.(com|net|org|io|ru|me|shop|store|pro|info|cc|xyz|co|app|site|online|panel|biz)\b/gi, "")
-    .replace(/(smm\s*tigers?|tigers?|\bstorm\s*bot\b|\bstorm\b|vwlbot|بوت\s*ستورم|موقع\s*تيجر|ستورم|تيجر|تايجر)/gi, "")
+    .replace(/(smm\s*tigers?|tigers?|موقع\s*تيجر|تيجر|تايجر)/gi, "")
     .replace(/[\[\(]\s*[\]\)]/g, "")
     .replace(/(\|\s*){2,}/g, "| ")
     .replace(/(-\s*){2,}/g, "- ")
@@ -769,7 +745,7 @@ function buildEntry(apiService, providerInfo = null) {
     cancelStatus: apiService.cancel === true ? "available" : "unavailable",
     serverKey,
     providerId: providerInfo?.id ? String(providerInfo.id) : null,
-    providerName: providerInfo?.name || (serverKey === "s1" ? "STORM Bot" : "SMMTigers"),
+    providerName: providerInfo?.name || "SMMTigers",
     providerUrl: normalizeSmmApiUrl(providerInfo?.url || ""),
     isManual: false,
     executionMode: "provider",
@@ -794,30 +770,15 @@ function getCollectedSmmProviders(appStore = null) {
         name,
         url: cleanUrl,
         key: cleanKey,
-        serverKey: resolveSmmServerKey({ id, name, url: cleanUrl, serverKey: sp.serverKey }),
+        serverKey: "s1",
         enabled: true,
       });
     }
   }
 
-  // Server 1 env fallback (Storm Bot)
-  const stormUrl = normalizeSmmApiUrl(process.env.STORM_SMM_API_URL || process.env.STORM_API_URL || "");
-  const stormKey = String(process.env.STORM_API_KEY || "").trim();
-  if (stormUrl && stormKey && !seenUrls.has(stormUrl)) {
-    seenUrls.add(stormUrl);
-    providers.push({
-      id: "storm_smm",
-      name: String(process.env.STORM_NAME || "STORM Bot").trim(),
-      url: stormUrl,
-      key: stormKey,
-      serverKey: "s1",
-      enabled: true,
-    });
-  }
-
-  // Server 2 env fallback (SMMTigers)
-  const envUrl = normalizeSmmApiUrl(process.env.SMM_API_URL || "");
+  // Server 1 env fallback (SMMTigers)
   const envKey = String(process.env.SMM_API_KEY || "").trim();
+  const envUrl = normalizeSmmApiUrl(process.env.SMM_API_URL || (envKey ? "https://smmtigers.com/api/v2" : ""));
   if (envUrl && envKey && !seenUrls.has(envUrl)) {
     seenUrls.add(envUrl);
     providers.push({
@@ -825,7 +786,7 @@ function getCollectedSmmProviders(appStore = null) {
       name: String(process.env.SMM_PROVIDER_NAME || (envUrl.toLowerCase().includes("smmtigers") ? "SMMTigers" : "SMM Provider")).trim(),
       url: envUrl,
       key: envKey,
-      serverKey: "s2",
+      serverKey: "s1",
       enabled: true,
     });
   }
@@ -1075,7 +1036,7 @@ function getCachedSmmServiceById(serviceId, appStore = null) {
 
 function getSmmServersCatalog(appStore = null, lang = "ar") {
   const all = getEffectiveSmmCatalog(appStore, { includeDisabled: false });
-  const counts = { s1: 0, s2: 0 };
+  const counts = { s1: 0 };
   for (const s of all) {
     const sk = resolveSmmServerKey(s);
     counts[sk] = (counts[sk] || 0) + 1;
@@ -1204,7 +1165,7 @@ async function fetchLiveEstimatedTimeForService(service, appStore = null, lang =
   const targetServiceId = String(service.providerServiceId || service.serviceId || "").trim();
   if (!targetServiceId) return cachedRes;
 
-  const cacheKey = `${service.serverKey || "s2"}:${targetServiceId}:${lang}`;
+  const cacheKey = `${service.serverKey || "s1"}:${targetServiceId}:${lang}`;
   const memo = liveEtaCache.get(cacheKey);
   if (memo && Date.now() - memo.at < LIVE_ETA_CACHE_TTL_MS) {
     return memo.value;
@@ -1254,7 +1215,6 @@ function resolveCandidateProvidersForOrder(serviceMeta, appStore = null, preferr
     const matched = all.find((p) => p.url === normTarget);
     if (matched) pushUnique(matched);
   }
-  // Strictly scope fallback candidates to the SAME server (s1=Storm, s2=SMMTigers)
   if (targetSrv) {
     for (const p of all) {
       if (resolveSmmServerKey(p) === targetSrv) pushUnique(p);
@@ -1268,7 +1228,7 @@ function resolveCandidateProvidersForOrder(serviceMeta, appStore = null, preferr
 }
 
 /**
- * Execute SMM Order via Provider API (Server 1 = Storm Bot, Server 2 = SMMTigers)
+ * Execute SMM Order via Provider API (SMMTigers)
  * Notice: respects manual services, server scoping, and masks provider names for customer output.
  */
 async function createSmmOrder({ serviceId, link, quantity, appStore = null, serverKey = null }) {

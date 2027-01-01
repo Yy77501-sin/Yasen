@@ -1,20 +1,7 @@
-// Clean Telegram Ready provider registry — all legacy providers removed.
-// Reads strictly from unified STORM_* or explicit TG_READY_PROVIDER_* Render env vars, or AppStore.
+// Clean Telegram Ready provider registry (tgstorex + @TGLionAPI_bot).
 function buildDefaultTgReadyProviders() {
   const out = {};
-  const stormUrl = String(process.env.STORM_SMS_API_URL || process.env.STORM_API_URL || "").trim();
-  const stormKey = String(process.env.STORM_API_KEY || "").trim();
-  const stormCurr = String(process.env.STORM_CURRENCY || "USD").trim().toUpperCase();
-  if (stormUrl || stormKey) {
-    out.tg_storm = {
-      key: "tg_storm",
-      name: String(process.env.STORM_NAME || "STORM Bot (@vwlbot)").trim(),
-      baseUrl: stormUrl,
-      apiKey: stormKey,
-      currency: stormCurr,
-      enabled: Boolean(stormUrl && stormKey),
-    };
-  }
+
   const tgstorexKey = String(process.env.TGSTOREX_API_KEY || "").trim();
   const tgstorexUrl = String(process.env.TGSTOREX_API_V1_URL || "https://tgstorex.com/api/v1").trim();
   const tgstorexCurr = String(process.env.TGSTOREX_CURRENCY || "USD").trim().toUpperCase();
@@ -22,7 +9,7 @@ function buildDefaultTgReadyProviders() {
     out.tg_tgstorex = {
       key: "tg_tgstorex",
       type: "tgstorex",
-      name: String(process.env.TGSTOREX_NAME || "Server 2").trim(),
+      name: String(process.env.TGSTOREX_NAME || "Server 1").trim(),
       baseUrl: tgstorexUrl,
       apiUrl: String(process.env.TGSTOREX_API_URL || "https://tgstorex.com/api").trim(),
       apiKey: tgstorexKey,
@@ -30,6 +17,24 @@ function buildDefaultTgReadyProviders() {
       enabled: true,
     };
   }
+
+  const tglionKey = String(process.env.TGLION_API_KEY || "").trim();
+  const tglionUserId = String(process.env.TGLION_USER_ID || process.env.TGLION_YOUR_ID || "").trim();
+  const tglionUrl = String(process.env.TGLION_API_URL || "https://tg-lion.net").trim().replace(/^https?:\/\/www\.tg-lion\.net/i, "https://tg-lion.net").replace(/\/+$/, "");
+  const tglionCurr = String(process.env.TGLION_CURRENCY || "USD").trim().toUpperCase();
+  if (tglionKey || tglionUserId) {
+    out.tg_tglion = {
+      key: "tg_tglion",
+      type: "tglion",
+      name: String(process.env.TGLION_NAME || "Server 2").trim(),
+      baseUrl: tglionUrl,
+      apiKey: tglionKey,
+      userId: tglionUserId,
+      currency: tglionCurr,
+      enabled: Boolean(tglionKey && tglionUserId),
+    };
+  }
+
   return out;
 }
 
@@ -68,6 +73,7 @@ function getAllTgReadyProviders() {
 
 module.exports = {
   DEFAULT_TG_READY_PROVIDERS,
+  buildDefaultTgReadyProviders,
   getTgReadyProvider,
   getAllTgReadyProviders,
   setTgReadyProviderAppStore,

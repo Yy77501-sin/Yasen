@@ -93,7 +93,6 @@ function getSocialBoostServersKeyboard(servers, lang = "ar") {
     ? servers
     : [
         { key: "s1", icon: "1️⃣", label_ar: "سيرفر 1", label_en: "Server 1", count: 0 },
-        { key: "s2", icon: "2️⃣", label_ar: "سيرفر 2", label_en: "Server 2", count: 0 },
       ];
 
   const rows = list.map((srv) => {
@@ -114,8 +113,8 @@ function getSocialBoostServersKeyboard(servers, lang = "ar") {
   return { inline_keyboard: rows };
 }
 
-function getSocialBoostPlatformsKeyboard(platforms, lang = "ar", serverKey = "s2") {
-  const srv = serverKey === "s1" ? "s1" : "s2";
+function getSocialBoostPlatformsKeyboard(platforms, lang = "ar", serverKey = "s1") {
+  const srv = "s1";
   const rows = [];
   rows.push([
     {
@@ -139,15 +138,15 @@ function getSocialBoostPlatformsKeyboard(platforms, lang = "ar", serverKey = "s2
   }
 
   rows.push([
-    { text: lang === "ar" ? "🔙 السيرفرات" : "🔙 Servers", callback_data: "service:social_boost" },
+    { text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:digital_hub" },
     { text: lang === "ar" ? "🏠 الرئيسية" : "🏠 Main", callback_data: "menu:main" },
   ]);
 
   return { inline_keyboard: rows };
 }
 
-function getSocialBoostCategoriesKeyboard(platform, lang = "ar", serverKey = "s2") {
-  const srv = serverKey === "s1" ? "s1" : "s2";
+function getSocialBoostCategoriesKeyboard(platform, lang = "ar", serverKey = "s1") {
+  const srv = "s1";
   const cats = Array.isArray(platform?.categories) ? platform.categories : [];
   const mainCats = cats.filter((c) => c.key !== "all");
   const allCat = cats.find((c) => c.key === "all");
@@ -185,8 +184,8 @@ function getSocialBoostCategoriesKeyboard(platform, lang = "ar", serverKey = "s2
   return { inline_keyboard: rows };
 }
 
-function getSocialBoostServicesKeyboard(services, platformKey, categoryKey, lang = "ar", pagination = null, serverKey = "s2") {
-  const srv = serverKey === "s1" ? "s1" : "s2";
+function getSocialBoostServicesKeyboard(services, platformKey, categoryKey, lang = "ar", pagination = null, serverKey = "s1") {
+  const srv = "s1";
   const rows = services.map((service) => ([{ text: service.text, callback_data: service.callback_data }]));
 
   if (pagination && pagination.totalPages > 1) {

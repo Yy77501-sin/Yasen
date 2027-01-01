@@ -189,7 +189,7 @@ function sanitizeTgstorexPublicError(raw, fallback = "تعذر تنفيذ الط
   const cleaned = scrubbed
     .replace(/https?:\/\/[^\s"'<>]+/gi, "")
     .replace(/\b[a-z0-9.-]*tgstorex[a-z0-9.-]*\b/gi, "")
-    .replace(/\b(tg\s*store\s*x|tgstorex|smmtigers|storm|vwlbot)\b/gi, "")
+    .replace(/\b(tg\s*store\s*x|tgstorex|smmtigers)\b/gi, "")
     .replace(/(bearer\s+|api[_-]?key[\s:=]+|key[\s:=]+)[a-z0-9._-]+/gi, "")
     .replace(/[a-z0-9_-]{24,}/gi, "")
     .replace(/\s{2,}/g, " ")

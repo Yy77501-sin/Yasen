@@ -184,7 +184,7 @@
         <code id="baseUrlCode">https://your-domain.onrender.com/api/v1</code>
         <button class="copy-btn" data-copy-target="baseUrlCode" data-i18n="copy">نسخ</button>
       </div>
-      <div class="note" id="baseNote">يدعم الـ API اختيار السيرفر عبر الحقل <code>server_key</code>: القيمة <code>s1</code> (سيرفر 1) أو <code>s2</code> (سيرفر 2)، وتُحتسب جميع المبالغ بالدولار الأمريكي (<code>USD</code>).</div>
+      <div class="note" id="baseNote">يدعم الـ API اختيار السيرفر عبر الحقل <code>server_key</code>: القيمة <code>s1</code> (سيرفر 1)، وتُحتسب جميع المبالغ بالدولار الأمريكي (<code>USD</code>).</div>
     </section>
 
     <section id="auth" class="card">
@@ -391,14 +391,14 @@
         { code: "daily_limit_exceeded", http: 429, ar: "تجاوزت الحد اليومي المحدد لمفتاح الـ API.", en: "Daily USD spend limit exceeded for this API key." },
         { code: "rate_limited", http: 429, ar: "عدد طلبات مرتفع جداً، حاول بعد لحظات.", en: "Too many requests; retry after a short pause." },
         { code: "order_not_found", http: 404, ar: "رقم الطلب غير موجود أو لا يعود لحسابك.", en: "Order ID not found or does not belong to you." },
-        { code: "order_unavailable", http: 502, ar: "تعذر تنفيذ الطلب حالياً، جرّب لاحقاً أو سيرفر آخر.", en: "Order temporarily unavailable; try again or pick the other server." },
+        { code: "order_unavailable", http: 502, ar: "تعذر تنفيذ الطلب حالياً، جرّب مجدداً بعد قليل.", en: "Order temporarily unavailable; please try again shortly." },
       ];
 
       const TEXT = {
         ar: {
           title: "TopSIM API — مستندات الربط البرمجي",
           heroSubtitle: "مستندات الربط البرمجي الكاملة (v1 • USD Only)",
-          heroDesc: "اربط متجرك أو تطبيقك مباشرة بخدمات الرشق في TopSIM (سيرفر 1 وسيرفر 2) عبر مفتاحك الخاص بالدولار الأمريكي ($) فقط مع حماية كاملة بالحد اليومي وتقييد IP.",
+          heroDesc: "اربط متجرك أو تطبيقك مباشرة بخدمات الرشق في TopSIM (سيرفر 1) عبر مفتاحك الخاص بالدولار الأمريكي ($) فقط مع حماية كاملة بالحد اليومي وتقييد IP.",
           toggle: "EN",
           navBase: "الرابط الأساسي",
           navAuth: "المصادقة",
@@ -429,7 +429,7 @@
         en: {
           title: "TopSIM API — Developer Documentation",
           heroSubtitle: "Complete Integration Reference (v1 • USD Only)",
-          heroDesc: "Connect your store or application directly to TopSIM Boost services (Server 1 & Server 2) using your API key with strict USD ($) billing, daily spend caps, and IP allowlisting.",
+          heroDesc: "Connect your store or application directly to TopSIM Boost services (Server 1) using your API key with strict USD ($) billing, daily spend caps, and IP allowlisting.",
           toggle: "عربي",
           navBase: "Base URL",
           navAuth: "Authentication",
@@ -476,8 +476,8 @@
         const baseNote = document.getElementById("baseNote");
         if (baseNote) {
           baseNote.innerHTML = curLang === "en"
-            ? 'Specify server via <code>server_key</code>: <code>s1</code> (Server 1) or <code>s2</code> (Server 2). All amounts use <code>USD</code> only.'
-            : 'يدعم الـ API اختيار السيرفر عبر الحقل <code>server_key</code>: القيمة <code>s1</code> (سيرفر 1) أو <code>s2</code> (سيرفر 2)، وتُحتسب جميع المبالغ بالدولار الأمريكي (<code>USD</code>).';
+            ? 'Specify server via <code>server_key</code>: <code>s1</code> (Server 1). All amounts use <code>USD</code> only.'
+            : 'يدعم الـ API اختيار السيرفر عبر الحقل <code>server_key</code>: القيمة <code>s1</code> (سيرفر 1)، وتُحتسب جميع المبالغ بالدولار الأمريكي (<code>USD</code>).';
         }
         const authIntro = document.getElementById("authIntro");
         if (authIntro) {

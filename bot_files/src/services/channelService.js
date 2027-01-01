@@ -568,7 +568,7 @@ function scrubPublicProviderText(rawText, fallback = "") {
     .replace(/www\.\S+/gi, "")
     .replace(/@[a-z0-9_]{3,}/gi, "")
     .replace(/\b[a-z0-9-]+\.(com|net|org|io|ru|me|shop|store|pro|info|cc|xyz|co|app|site|online|panel|biz)\b/gi, "")
-    .replace(/(smm\s*tigers?|tigers?|\bstorm\s*bot\b|\bstorm\b|vwlbot|بوت\s*ستورم|موقع\s*تيجر|ستورم|تيجر|تايجر)/gi, "")
+    .replace(/(smm\s*tigers?|tigers?|موقع\s*تيجر|تيجر|تايجر)/gi, "")
     .replace(/[\[\(]\s*[\]\)]/g, "")
     .replace(/(\|\s*){2,}/g, "| ")
     .replace(/\s{2,}/g, " ")

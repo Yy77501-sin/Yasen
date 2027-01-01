@@ -140,7 +140,6 @@ const {
   executeReadyTelegramBuy,
   handleCheckSms,
   handleCancelSms,
-  handleStormTgLogout,
   handleTgstorexResendCode,
 } = require("../services/telegramReadyService");
 const {
@@ -2560,7 +2559,7 @@ async function handleAdminCallbacks(bot, query, appStore) {
           const hints = {
             income: "📈 <b>تسجيل دخل إضافي</b>\nأرسل سطراً بالشكل التالي:\n<code>المبلغ المحفظة الوصف</code>\nمثال:\n<code>25 binance ربح بيع خارجي</code>\n\nالمحافظ المتاحة: <code>jeeb</code>, <code>kuraimi_pos</code>, <code>binance</code>, <code>stars</code>, <code>crypto</code>, <code>cash_other</code>",
             expense: "📤 <b>تسجيل مصروف أو سحب</b>\nأرسل سطراً بالشكل التالي:\n<code>المبلغ المحفظة الوصف</code>\nمثال:\n<code>10 jeeb اشتراك استضافة Render</code>\n\nالمحافظ المتاحة: <code>jeeb</code>, <code>kuraimi_pos</code>, <code>binance</code>, <code>stars</code>, <code>crypto</code>, <code>cash_other</code>",
-            supplier_fund: "🔌 <b>تسجيل إيداع لمورد API</b>\nأرسل سطراً بالشكل التالي:\n<code>المبلغ المحفظة معرّف_المورد الوصف</code>\nمثال:\n<code>50 binance tg_storm شحن ستورم</code>\n(أو اكتب <code>auto</code> كمعرف مورد)",
+            supplier_fund: "🔌 <b>تسجيل إيداع لمورد API</b>\nأرسل سطراً بالشكل التالي:\n<code>المبلغ المحفظة معرّف_المورد الوصف</code>\nمثال:\n<code>50 binance tg_tglion شحن رصيد</code>\n(أو اكتب <code>auto</code> كمعرف مورد)",
             opening: "💼 <b>ضبط رصيد افتتاحي لمحفظة</b>\nأرسل سطراً بالشكل التالي:\n<code>المبلغ المحفظة</code>\nمثال:\n<code>120 binance</code>",
           };
           setUserState(query.from.id, "ADMIN_ACC_ENTRY", { kind });
@@ -4005,7 +4004,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
         if (query.data.startsWith("sb:v:")) {
           clearUserState(user.userId);
-          const serverKey = normalizeSmmServerKey(query.data.split(":")[2]) || "s2";
+          const serverKey = normalizeSmmServerKey(query.data.split(":")[2]) || "s1";
           await sendSocialBoostMenu(bot, chatId, user, { messageId, appStore, serverKey });
           return true;
         }
@@ -4014,7 +4013,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           clearUserState(user.userId);
           const parts = query.data.split(":");
           const maybeSrv = normalizeSmmServerKey(parts[2]);
-          const serverKey = maybeSrv || "s2";
+          const serverKey = maybeSrv || "s1";
           const platformKey = maybeSrv ? parts[3] : parts[2];
           await sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, { messageId, appStore, serverKey });
           return true;
@@ -4024,7 +4023,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           clearUserState(user.userId);
           const parts = query.data.split(":");
           const maybeSrv = normalizeSmmServerKey(parts[2]);
-          const serverKey = maybeSrv || "s2";
+          const serverKey = maybeSrv || "s1";
           const platformKey = maybeSrv ? parts[3] : parts[2];
           const categoryKey = maybeSrv ? parts[4] : parts[3];
           await sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, { messageId, appStore, serverKey, page: 1 });
@@ -4035,7 +4034,7 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
           clearUserState(user.userId);
           const parts = query.data.split(":");
           const maybeSrv = normalizeSmmServerKey(parts[2]);
-          const serverKey = maybeSrv || "s2";
+          const serverKey = maybeSrv || "s1";
           const platformKey = maybeSrv ? parts[3] : parts[2];
           const categoryKey = maybeSrv ? parts[4] : parts[3];
           const pageStr = maybeSrv ? parts[5] : parts[4];
@@ -4185,12 +4184,6 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         if (query.data.startsWith("tg_ready:cancel:")) {
           const [, , providerKey, activationId, priceRub] = query.data.split(":");
           await handleCancelSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, "tg");
-          return true;
-        }
-
-        if (query.data.startsWith("tg_ready:logout:")) {
-          const [, , providerKey, activationId] = query.data.split(":");
-          await handleStormTgLogout(bot, chatId, query, providerKey, activationId, appStore);
           return true;
         }
 

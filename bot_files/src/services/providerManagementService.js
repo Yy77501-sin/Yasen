@@ -121,9 +121,9 @@ async function checkSmsProviderBalance(providerKey, appStore) {
     };
   }
 
-  const stormService = require("./stormService");
-  if (stormService.isStormProvider(provider)) {
-    const info = await stormService.getNumbersInfo(provider);
+  const tgLionService = require("./tgLionService");
+  if (tgLionService.isTgLionProvider(provider)) {
+    const info = await tgLionService.getBalance(provider);
     if (!info.ok) {
       return {
         success: false,
@@ -131,56 +131,51 @@ async function checkSmsProviderBalance(providerKey, appStore) {
         name,
         balance: "0.00",
         currency: providerCurrency,
-        formatted: info.formattedError || info.message || "تعذر الاتصال بستورم",
-        statusText: info.status === 429 ? "انتظر قليلاً (429) ⏳" : "تعذر الاتصال ❌",
-        raw: info.raw || null,
-        error: info.formattedError || info.message || info.code || "storm_error",
+        formatted: info.message || "تعذر الاتصال بمزود تيليجرام",
+        statusText: info.code === "UNAUTHORIZED" ? "مفتاح خاطئ ❌" : "تعذر الاتصال ❌",
+        raw: null,
+        error: info.message || info.code || "tglion_error",
       };
     }
-
-    const d = info.data || {};
-    const bal = d.balance_usd !== undefined ? String(d.balance_usd) : String(d.balance ?? "0");
-    const curr = String(d.currency || "USD").toUpperCase();
-    const isWa = keyStr.startsWith("wa_");
-    const isTg = keyStr.startsWith("tg_");
-    const enabledServices = d.services || {};
-    if (isWa && enabledServices && enabledServices.whatsapp === undefined && Object.keys(enabledServices).length > 0) {
-      return {
-        success: false,
-        key: providerKey,
-        name,
-        balance: bal,
-        currency: curr,
-        formatted: `متصل (${bal} ${curr}) لكن خدمة WhatsApp غير مفعّلة على مفتاحك`,
-        statusText: "واتساب غير مفعّل ⚠️",
-        raw: d,
-        error: "whatsapp_not_enabled_on_key",
-      };
-    }
-    if (isTg && enabledServices && enabledServices.telegram === undefined && Object.keys(enabledServices).length > 0) {
-      return {
-        success: false,
-        key: providerKey,
-        name,
-        balance: bal,
-        currency: curr,
-        formatted: `متصل (${bal} ${curr}) لكن خدمة Telegram غير مفعّلة على مفتاحك`,
-        statusText: "تيليجرام غير مفعّل ⚠️",
-        raw: d,
-        error: "telegram_not_enabled_on_key",
-      };
-    }
-
-    const sym = curr === "USD" ? "$" : (curr === "RUB" ? "₽" : curr);
+    const bal = String(Number(info.balance || 0).toFixed(2));
     return {
       success: true,
       key: providerKey,
       name,
       balance: bal,
-      currency: curr,
-      formatted: `${bal} ${sym}`,
+      currency: "USD",
+      formatted: `${bal} $`,
       statusText: "متصل بنجاح ✅",
-      raw: d,
+      raw: info,
+    };
+  }
+
+  const wsnumxService = require("./wsnumxService");
+  if (wsnumxService.isWsnumxProvider(provider)) {
+    const info = await wsnumxService.getBalance(provider);
+    if (!info.ok) {
+      return {
+        success: false,
+        key: providerKey,
+        name,
+        balance: "0.00",
+        currency: providerCurrency,
+        formatted: info.message || "تعذر الاتصال بمزود واتساب",
+        statusText: info.code === "UNAUTHORIZED" ? "مفتاح خاطئ ❌" : "تعذر الاتصال ❌",
+        raw: null,
+        error: info.message || info.code || "wsnumx_error",
+      };
+    }
+    const bal = String(Number(info.balance || 0).toFixed(2));
+    return {
+      success: true,
+      key: providerKey,
+      name,
+      balance: bal,
+      currency: "USD",
+      formatted: `${bal} $`,
+      statusText: "متصل بنجاح ✅",
+      raw: info,
     };
   }
 
@@ -344,7 +339,7 @@ async function checkSmsProviderBalance(providerKey, appStore) {
         };
       }
 
-      // Single fast check: is this URL actually an SMM v2 endpoint (like STORM)?
+      // Single fast check: is this URL actually an SMM v2 endpoint?
       if (sawUnknownAction || /HTTP 400/i.test(lastErrorDetail)) {
         try {
           const smmRes = await axios.post(
@@ -550,7 +545,7 @@ async function checkAllProviders(appStore) {
 
   // Also include default SMM if defined in environment and not already in store
   const { normalizeSmmApiUrl } = require("./smmCacheService");
-  const envSmmUrl = normalizeSmmApiUrl(process.env.SMM_API_URL || "");
+  const envSmmUrl = normalizeSmmApiUrl(process.env.SMM_API_URL || "https://smmtigers.com/api/v2");
   const envSmmKey = String(process.env.SMM_API_KEY || "").trim();
   const envSmmName = String(process.env.SMM_PROVIDER_NAME || "SMMTigers").trim();
   if (envSmmUrl && envSmmKey && !smmProviders.some((p) => normalizeSmmApiUrl(p.url) === envSmmUrl)) {
@@ -754,7 +749,7 @@ function buildSmmProvidersMenu(lang = "ar", appStore) {
   }
 
   // Include default env provider if exists
-  const envUrl = normalizeSmmApiUrl(process.env.SMM_API_URL || "");
+  const envUrl = normalizeSmmApiUrl(process.env.SMM_API_URL || "https://smmtigers.com/api/v2");
   const envKey = String(process.env.SMM_API_KEY || "").trim();
   const envName = String(process.env.SMM_PROVIDER_NAME || "SMMTigers").trim();
   if (envUrl && envKey && !providers.some((p) => normalizeSmmApiUrl(p.url) === envUrl)) {
@@ -931,6 +926,7 @@ function buildSingleTgReadyProviderMenu(lang = "ar", provider) {
     `• <b>الحالة:</b> ${provider.enabled !== false ? "✅ مفعّل" : "❌ معطّل"}`,
     `• <b>الرابط (Base URL):</b> <code>${provider.baseUrl || "غير محدد"}</code>`,
     `• <b>المفتاح (API Key):</b> <code>${provider.apiKey ? "••••" + provider.apiKey.slice(-4) : "غير محدد"}</code>`,
+    ...(provider.userId ? [`• <b>معرّف التاجر (YourID):</b> <code>${provider.userId}</code>`] : []),
     "────────────────────",
   ];
 

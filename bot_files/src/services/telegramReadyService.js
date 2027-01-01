@@ -1,6 +1,7 @@
 const { getServicePrices, requestNumber, getSmsStatus, setSmsStatus, getLastProviderError } = require("./grizzlyService");
-const stormService = require("./stormService");
 const tgstorexService = require("./tgstorexService");
+const tgLionService = require("./tgLionService");
+const wsnumxService = require("./wsnumxService");
 const { getSmsProvider } = require("../constants/smsProviders");
 const { getAllTgReadyProviders } = require("../constants/tgReadyProviders");
 const { isAdminUser } = require("../config");
@@ -193,15 +194,13 @@ function getReadyProvidersMeta(serviceCode = "tg", appStore = null) {
     if (!provObj) {
       provObj = getSmsProvider(provKey) || {};
     }
-    const isStorm = stormService.isStormProvider(provObj);
     const num = idx + 1;
     return {
       key: provKey,
       publicId: `s${num}`,
       name: `Server (${num})`,
-      isStorm,
       currency: String(provObj?.currency || "USD").trim().toUpperCase(),
-      waitMinutes: isStorm && serviceCode === "wa" ? 25 : 20,
+      waitMinutes: 20,
     };
   });
 }
@@ -265,7 +264,15 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
   if (candidates.length > 0) {
     const settled = await Promise.allSettled(
       candidates.map(async (provKey) => {
-        const provObj = getSmsProvider(provKey) || {};
+        let provObj = null;
+        if (meta.code === "wa" && appStore && typeof appStore.getWaReadyProvider === "function") {
+          provObj = appStore.getWaReadyProvider(provKey);
+        } else if (meta.code === "tg" && appStore && typeof appStore.getTgReadyProvider === "function") {
+          provObj = appStore.getTgReadyProvider(provKey);
+        }
+        if (!provObj) {
+          provObj = getSmsProvider(provKey) || {};
+        }
         if (tgstorexService.isTgstorexProvider(provObj)) {
           const tgRes = await tgstorexService.getReadyCountries(meta.code, provObj, {
             forceRefresh: Boolean(options.forceRefresh),
@@ -273,16 +280,25 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
           if (!tgRes.ok || !Array.isArray(tgRes.countries) || tgRes.countries.length === 0) {
             return null;
           }
-          return { provKey, currency: "USD", isStorm: true, isTgstorex: true, stormCountries: tgRes.countries };
+          return { provKey, currency: "USD", isDirectCatalog: true, isTgstorex: true, catalogCountries: tgRes.countries };
         }
-        if (stormService.isStormProvider(provObj)) {
-          const stormRes = await stormService.getCountries(meta.code, provObj, {
+        if (tgLionService.isTgLionProvider(provObj) && meta.code === "tg") {
+          const lionRes = await tgLionService.getCountries(provObj, {
             forceRefresh: Boolean(options.forceRefresh),
           });
-          if (!stormRes.ok || !Array.isArray(stormRes.countries) || stormRes.countries.length === 0) {
+          if (!lionRes.ok || !Array.isArray(lionRes.countries) || lionRes.countries.length === 0) {
             return null;
           }
-          return { provKey, currency: "USD", isStorm: true, stormCountries: stormRes.countries };
+          return { provKey, currency: "USD", isDirectCatalog: true, isTgLion: true, catalogCountries: lionRes.countries };
+        }
+        if (wsnumxService.isWsnumxProvider(provObj) && meta.code === "wa") {
+          const wsRes = await wsnumxService.getCountries(provObj, {
+            forceRefresh: Boolean(options.forceRefresh),
+          });
+          if (!wsRes.ok || !Array.isArray(wsRes.countries) || wsRes.countries.length === 0) {
+            return null;
+          }
+          return { provKey, currency: "USD", isDirectCatalog: true, isWsnumx: true, catalogCountries: wsRes.countries };
         }
         const currency = String(provObj.currency || "USD").trim().toUpperCase();
         const data = await getServicePrices(meta.code, provKey, {
@@ -292,7 +308,7 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
         if (!data || typeof data !== "object" || Object.keys(data).length === 0) {
           return null;
         }
-        return { provKey, currency, isStorm: false, data };
+        return { provKey, currency, isDirectCatalog: false, data };
       })
     );
     for (const r of settled) {
@@ -306,18 +322,29 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
   const countries = [];
 
   if (hasLiveData) {
-    // Handle STORM providers directly (preserve STORM's exact country_id, Arabic name, flag, dialCode, and price_usd!)
-    const stormResults = liveResults.filter((lr) => lr.isStorm);
-    const smsActivateResults = liveResults.filter((lr) => !lr.isStorm);
+    // Handle ISO-based direct ready catalogs (tgstorex / TGLion / WSnumX) and merge across servers cleanly
+    const directResults = liveResults.filter((lr) => lr.isDirectCatalog);
+    const smsActivateResults = liveResults.filter((lr) => !lr.isDirectCatalog);
 
-    if (stormResults.length > 0) {
-      const stormById = new Map();
-      for (const lr of stormResults) {
-        for (const sc of lr.stormCountries) {
-          const existing = stormById.get(sc.id);
+    if (directResults.length > 0) {
+      const byIso = new Map();
+      const readyDialMap = new Map(READY_COUNTRIES.map((c) => [String(c.code || "").toUpperCase(), c]));
+      for (const lr of directResults) {
+        for (const sc of lr.catalogCountries) {
+          const normId = String(sc.id || sc.iso || "").trim().toUpperCase();
+          if (!normId) continue;
+          const refMeta = tgLionService.ISO_COUNTRY_META[normId] || {};
+          const fallbackMeta = readyDialMap.get(normId) || {};
+          const existing = byIso.get(normId);
           if (!existing) {
-            stormById.set(sc.id, {
+            byIso.set(normId, {
               ...sc,
+              id: normId,
+              iso: sc.iso || normId,
+              dialCode: sc.dialCode || refMeta.dial || fallbackMeta.dialCode || "",
+              name: sc.name || refMeta.ar || fallbackMeta.name_ar || normId,
+              nameEn: sc.nameEn || refMeta.en || fallbackMeta.name_en || sc.name || normId,
+              flag: sc.flag || fallbackMeta.flag || tgLionService.isoToFlag(normId),
               bestCostUsd: sc.priceUsd,
               bestProviderKey: lr.provKey,
               totalStock: sc.available,
@@ -334,29 +361,29 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
         }
       }
 
-      for (const sc of stormById.values()) {
+      for (const sc of byIso.values()) {
         if (!(sc.bestCostUsd > 0) || !(sc.totalStock > 0)) continue;
         const usdPrice = Math.ceil(sc.bestCostUsd * marginMultiplier * 100 - 1e-9) / 100;
         const rubPrice = Math.ceil(usdPrice * rateRub);
         countries.push({
           id: sc.id,
-          code: sc.iso || "",
+          code: sc.iso || sc.id,
           dialCode: sc.dialCode || "",
           name_ar: sc.name || `دولة ${sc.id}`,
-          name_en: sc.name || `Country ${sc.id}`,
+          name_en: sc.nameEn || sc.name || `Country ${sc.id}`,
           flag: sc.flag || "🌍",
           supplierUsd: Number(sc.bestCostUsd.toFixed(4)),
           priceUsd: usdPrice,
           priceRub: rubPrice,
           stock: sc.totalStock,
           bestProviderKey: sc.bestProviderKey,
-          isStorm: true,
+          preferNameLabel: true,
           isLive: true,
-          liveProvidersCount: stormResults.length,
+          liveProvidersCount: directResults.length,
           marginPercent,
         });
       }
-      // Sort STORM countries by lowest price, then highest stock
+      // Sort countries by lowest price, then highest stock
       countries.sort((a, b) => {
         if (a.priceUsd !== b.priceUsd) return a.priceUsd - b.priceUsd;
         return b.stock - a.stock;
@@ -417,14 +444,14 @@ async function getReadyCountries(serviceCode = "tg", appStore = null, options = 
           priceRub: rubPrice,
           stock: totalStock,
           bestProviderKey,
-          isStorm: false,
+          preferNameLabel: false,
           isLive: true,
           liveProvidersCount: smsActivateResults.length,
           marginPercent,
         });
       }
 
-      if (stormResults.length === 0) {
+      if (directResults.length === 0) {
         const orderIndex = new Map(READY_COUNTRIES.map((c, idx) => [String(c.id), idx]));
         countries.sort((a, b) => {
           const ia = orderIndex.has(a.id) ? orderIndex.get(a.id) : 9999;
@@ -463,7 +490,7 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
   const formatBtnLabel = (c) => {
     const p = formatUsdInCurrency(c.priceUsd, "USD");
     const cName = isEn ? (c.name_en || c.name_ar) : (c.name_ar || c.name_en);
-    if (c.isStorm || !c.dialCode) {
+    if (c.preferNameLabel || !c.dialCode) {
       return `${c.flag} ${cName} ¦ ${p}`;
     }
     return `${c.flag}${c.code}+${c.dialCode} ¦ ${p}`;
@@ -710,17 +737,28 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
     if (isAdmin && catalog.configuredProvidersCount > 0) {
       const candidates = getReadyProviderCandidates(meta.code, options.appStore || null);
       for (const pk of candidates) {
-        const provObj = getSmsProvider(pk) || {};
+        let provObj = null;
+        if (meta.code === "wa" && options.appStore?.getWaReadyProvider) {
+          provObj = options.appStore.getWaReadyProvider(pk);
+        } else if (meta.code === "tg" && options.appStore?.getTgReadyProvider) {
+          provObj = options.appStore.getTgReadyProvider(pk);
+        }
+        if (!provObj) provObj = getSmsProvider(pk) || {};
         const lastErr = tgstorexService.isTgstorexProvider(provObj)
           ? tgstorexService.getLastTgstorexError()
-          : stormService.isStormProvider(provObj)
-            ? stormService.getLastStormError(pk)
-            : getLastProviderError(pk);
+          : tgLionService.isTgLionProvider(provObj)
+            ? tgLionService.getLastTgLionError(pk)
+            : wsnumxService.isWsnumxProvider(provObj)
+              ? wsnumxService.getLastWsnumxError(pk)
+              : getLastProviderError(pk);
         if (lastErr) {
           adminErrLines.push(`• <code>${escapeHtml(pk)}</code>: <code>${escapeHtml(lastErr.slice(0, 140))}</code>`);
         }
       }
     }
+    const adminEnvHint = meta.code === "wa"
+      ? "<code>WSNUMX_API_KEY</code>"
+      : "<code>TGSTOREX_API_KEY</code> أو <code>TGLION_API_KEY</code> و<code>TGLION_USER_ID</code>";
     const emptyText = isEn
       ? [
           `💠  <b>${bannerLabel}</b>  💠`,
@@ -737,7 +775,7 @@ async function sendReadyMenu(bot, chatId, user, page = 0, options = {}, serviceC
           `• ⚡ <b>${titleLabel}</b> ⚡ •`,
           `━━━━━━━━━━━━━━━━━━━━`,
           catalog.configuredProvidersCount === 0
-            ? `⚠️ <b>لم يتم ربط أي مزود API لقسم ${appShortLabel} حالياً.</b>\n\n<i>للحفاظ على دقة الأسعار ومنع أي خسارة، لا يتم عرض أسعار تقديرية أو عشوائية.</i>${isAdmin ? "\n\n🔧 <i>للمالك: أضف <code>TGSTOREX_API_KEY</code> في متغيرات البيئة على Render أو أضف المزود من لوحة الإدارة.</i>" : ""}`
+            ? `⚠️ <b>لم يتم ربط أي مزود API لقسم ${appShortLabel} حالياً.</b>\n\n<i>للحفاظ على دقة الأسعار ومنع أي خسارة، لا يتم عرض أسعار تقديرية أو عشوائية.</i>${isAdmin ? `\n\n🔧 <i>للمالك: أضف ${adminEnvHint} في متغيرات البيئة على Render أو أضف المزود من لوحة الإدارة.</i>` : ""}`
             : `🟡 <b>لا تتوفر أرقام حية حالياً أو تعذر جلب الأسعار من المزود.</b>\n\nاضغط «🔄 تحديث» للمحاولة مرة أخرى أو راجع إعدادات المزود من لوحة الإدارة.`,
           ...(adminErrLines.length ? [`\n🔧 <b>سبب الخطأ (ظاهر للمالك فقط):</b>\n${adminErrLines.join("\n")}`] : []),
           `━━━━━━━━━━━━━━━━━━━━`,
@@ -1093,13 +1131,15 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   let chosenProvider = country.bestProviderKey || providerCandidates[0];
   let activationId = "";
   let phoneNumber = "";
-  let isStormOrder = false;
+  let rawPhone = "";
   let isTgstorexOrder = false;
+  let isTgLionOrder = false;
+  let isWsnumxOrder = false;
   let tgstorexItemId = "";
-  let stormOrderStatus = "";
-  let stormError = null;
-  let stormTwoFa = null;
-  let stormClientRef = "";
+  let providerOrderStatus = "";
+  let providerError = null;
+  let twoFactorPassword = null;
+  let orderClientRef = "";
 
   const orderedProviders = [
     ...(country.bestProviderKey && providerCandidates.includes(country.bestProviderKey) ? [country.bestProviderKey] : []),
@@ -1107,7 +1147,14 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   ];
 
   for (const provKey of orderedProviders) {
-    const provObj = getSmsProvider(provKey) || {};
+    let provObj = null;
+    if (meta.code === "wa" && appStore?.getWaReadyProvider) {
+      provObj = appStore.getWaReadyProvider(provKey);
+    } else if (meta.code === "tg" && appStore?.getTgReadyProvider) {
+      provObj = appStore.getTgReadyProvider(provKey);
+    }
+    if (!provObj) provObj = getSmsProvider(provKey) || {};
+
     if (tgstorexService.isTgstorexProvider(provObj)) {
       const ref = `topsim_tg_${user.userId}_${Date.now()}`;
       const buyRes = await tgstorexService.buyReadyNumber(meta.code, provObj, {
@@ -1121,39 +1168,60 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
         chosenProvider = provKey;
         activationId = buyRes.orderId;
         phoneNumber = buyRes.phoneNumber;
+        rawPhone = buyRes.phoneNumber ? `+${buyRes.phoneNumber}` : "";
         isTgstorexOrder = true;
-        isStormOrder = false;
         tgstorexItemId = buyRes.orderItemId || "";
-        stormOrderStatus = buyRes.status;
-        stormTwoFa = buyRes.twoFactorPassword || null;
-        stormClientRef = buyRes.idempotencyKey || ref;
+        providerOrderStatus = buyRes.status;
+        twoFactorPassword = buyRes.twoFactorPassword || null;
+        orderClientRef = buyRes.idempotencyKey || ref;
         break;
       }
-      stormError = buyRes;
-      if (["INSUFFICIENT_BALANCE", "PRICE_CHANGED", "RATE_LIMITED", "UNAUTHORIZED", "INVALID_COUNTRY"].includes(buyRes.code)) {
+      providerError = buyRes;
+      if (["PRICE_CHANGED", "INVALID_COUNTRY"].includes(buyRes.code) && orderedProviders.length === 1) {
         break;
       }
       continue;
     }
-    if (stormService.isStormProvider(provObj)) {
-      const ref = `topsim_${meta.code}_${user.userId}_${Date.now()}`;
-      const buyRes = await stormService.buyNumber(meta.code, provObj, {
+
+    if (tgLionService.isTgLionProvider(provObj) && meta.code === "tg") {
+      const buyRes = await tgLionService.buyReadyNumber(provObj, {
+        countryIso: country.code,
         countryId: country.id,
         maxPriceUsd: country.supplierUsd,
-        clientRef: ref,
       });
       if (buyRes.ok && buyRes.orderId) {
         chosenProvider = provKey;
         activationId = buyRes.orderId;
         phoneNumber = buyRes.phoneNumber;
-        isStormOrder = true;
-        stormOrderStatus = buyRes.status;
-        stormTwoFa = buyRes.twoFactorPassword || null;
-        stormClientRef = buyRes.clientRef || ref;
+        rawPhone = buyRes.rawPhone || buyRes.orderId;
+        isTgLionOrder = true;
+        providerOrderStatus = buyRes.status || "waiting";
+        twoFactorPassword = buyRes.twoFactorPassword || null;
         break;
       }
-      stormError = buyRes;
-      if (["INSUFFICIENT_BALANCE", "PRICE_CHANGED", "SERVICE_DISABLED", "ORDERS_PAUSED", "RATE_LIMITED"].includes(buyRes.code)) {
+      providerError = buyRes;
+      if (["PRICE_CHANGED", "INVALID_COUNTRY"].includes(buyRes.code) && orderedProviders.length === 1) {
+        break;
+      }
+      continue;
+    }
+
+    if (wsnumxService.isWsnumxProvider(provObj) && meta.code === "wa") {
+      const buyRes = await wsnumxService.buyReadyNumber(provObj, {
+        countryIso: country.code,
+        countryId: country.id,
+      });
+      if (buyRes.ok && buyRes.orderId) {
+        chosenProvider = provKey;
+        activationId = buyRes.orderId;
+        phoneNumber = buyRes.phoneNumber;
+        rawPhone = buyRes.rawPhone || `+${buyRes.phoneNumber}`;
+        isWsnumxOrder = true;
+        providerOrderStatus = buyRes.status || "waiting";
+        break;
+      }
+      providerError = buyRes;
+      if (["INVALID_COUNTRY"].includes(buyRes.code) && orderedProviders.length === 1) {
         break;
       }
       continue;
@@ -1165,6 +1233,7 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
         const [, actId, rawNum] = res.split(":");
         activationId = String(actId || "").trim();
         phoneNumber = String(rawNum || "").replace(/[^0-9]/g, "");
+        rawPhone = phoneNumber ? `+${phoneNumber}` : "";
         chosenProvider = provKey;
         break;
       }
@@ -1181,26 +1250,26 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     let errMessage = isEn
       ? `⚠️ <b>Sorry, stock temporarily ran out for ${itemLabel} in ${country.flag} ${countryName}.</b>`
       : `⚠️ <b>عذراً، نفد المخزون المؤقت لـ ${itemLabel} في دولة ${country.flag} ${countryName}!</b>`;
-    if (stormError?.code === "INSUFFICIENT_BALANCE") {
+    if (providerError?.code === "INSUFFICIENT_BALANCE") {
       errMessage = isEn
         ? `⚠️ <b>Sorry, this service is temporarily unavailable.</b>`
         : `⚠️ <b>عذراً، الخدمة غير متاحة مؤقتاً حالياً.</b>\n${isAdminUser(user.userId) ? `\n🔧 <i>للمالك فقط: رصيد حساب المزود غير كافٍ لشراء هذا الرقم.</i>` : "يرجى المحاولة لاحقاً أو التواصل مع الدعم."}`;
-    } else if (stormError?.code === "PRICE_CHANGED") {
+    } else if (providerError?.code === "PRICE_CHANGED") {
       errMessage = isEn
         ? `⚠️ <b>Number price just changed!</b>\nPurchase stopped to protect your balance. Tap Refresh.`
         : `⚠️ <b>تغيّر سعر الرقم للتو!</b>\nتم إيقاف الشراء تلقائياً لحمايتك ولم يتم خصم أي مبلغ. اضغط «تحديث القائمة» لعرض السعر الجديد.`;
-    } else if (stormError?.code === "ORDERS_PAUSED" || stormError?.code === "SERVICE_UNAVAILABLE") {
+    } else if (providerError?.code === "ORDERS_PAUSED" || providerError?.code === "SERVICE_UNAVAILABLE") {
       errMessage = isEn
         ? `⏸️ <b>Orders are temporarily paused.</b> Please try again shortly.`
         : `⏸️ <b>استقبال الطلبات متوقف مؤقتاً.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد قليل.`;
-    } else if (stormError?.code === "RATE_LIMITED") {
+    } else if (providerError?.code === "RATE_LIMITED") {
       errMessage = isEn
         ? `⏳ <b>Server is busy right now.</b> Please try again in a minute.`
         : `⏳ <b>ضغط طلبات مؤقت على الخادم.</b>\nلم يتم خصم أي مبلغ، يرجى المحاولة بعد دقيقة.`;
-    } else if (stormError?.code === "SERVICE_DISABLED") {
+    } else if (providerError?.code === "SERVICE_DISABLED" || providerError?.code === "UNAUTHORIZED") {
       errMessage = isEn
-        ? `⚠️ <b>This service is currently disabled.</b>`
-        : `⚠️ <b>هذه الخدمة غير مفعّلة حالياً.</b>\n${isAdminUser(user.userId) ? `🔧 <i>للمالك فقط: فعّل خدمة ${appShortLabel} في إعدادات API للمزود.</i>` : ""}`;
+        ? `⚠️ <b>This service is currently unavailable.</b>`
+        : `⚠️ <b>هذه الخدمة غير مفعّلة حالياً.</b>\n${isAdminUser(user.userId) ? `🔧 <i>للمالك فقط: تأكد من مفاتيح API لخدمة ${appShortLabel} في Render.</i>` : ""}`;
     }
 
     return await bot.sendMessage(
@@ -1242,11 +1311,12 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     number: phoneNumber,
     amount: country.priceRub,
     currency: "RUB",
-    status: stormOrderStatus === "review" ? "review" : "pending",
+    status: providerOrderStatus === "review" ? "review" : "pending",
     details: {
       activationId,
       orderItemId: tgstorexItemId || undefined,
       number: phoneNumber,
+      rawPhone: rawPhone || (phoneNumber ? `+${phoneNumber}` : undefined),
       countryId: country.id,
       countryName: country.name_ar,
       flag: country.flag,
@@ -1257,10 +1327,11 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
       profitRub,
       providerKey: chosenProvider,
       service: meta.code,
-      isStorm: isStormOrder,
       isTgstorex: isTgstorexOrder,
-      clientRef: stormClientRef || undefined,
-      twoFactorPassword: stormTwoFa || undefined,
+      isTgLion: isTgLionOrder,
+      isWsnumx: isWsnumxOrder,
+      clientRef: orderClientRef || undefined,
+      twoFactorPassword: twoFactorPassword || undefined,
     },
   });
 
@@ -1274,7 +1345,7 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
   const phoneDisplay = phoneNumber
     ? `<code>+${phoneNumber}</code>`
     : (isEn ? `⏳ Preparing (Order <code>${escapeHtml(activationId)}</code>)` : `⏳ قيد التجهيز (طلب <code>${escapeHtml(activationId)}</code>)`);
-  const isReview = stormOrderStatus === "review";
+  const isReview = providerOrderStatus === "review";
   const bannerLabel = isEn ? meta.bannerEn : meta.bannerAr;
 
   const successText = isEn
@@ -1288,9 +1359,9 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
         `🌍 <b>Country:</b> ${country.flag} ${countryName}${dialSuffix}`,
         `📞 <b>Number:</b> ${phoneDisplay}`,
         `🔑 <b>Activation Code:</b> ⏳ <b>Waiting for SMS code...</b>`,
-        ...(stormTwoFa ? [`🔐 <b>2FA Password:</b> <code>${escapeHtml(stormTwoFa)}</code>`] : []),
+        ...(twoFactorPassword ? [`🔐 <b>2FA Password:</b> <code>${escapeHtml(twoFactorPassword)}</code>`] : []),
         `💰 <b>Price:</b> <code>${displayPrice} USD</code>`,
-        `⏱️ <b>Validity:</b> ${isStormOrder && meta.code === "wa" ? "25 minutes" : "20 minutes"}`,
+        `⏱️ <b>Validity:</b> 20 minutes`,
         "━━━━━━━━━━━━━━━━━━━━",
         isReview
           ? "💡 <i>Please wait and tap «Check Code Now» to continue.</i>"
@@ -1306,9 +1377,9 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
         `🌍 <b>الدولة:</b> ${country.flag} ${countryName}${dialSuffix}`,
         `📞 <b>الرقم:</b> ${phoneDisplay}`,
         `🔑 <b>كود التفعيل:</b> ⏳ <b>في انتظار وصول الكود...</b>`,
-        ...(stormTwoFa ? [`🔐 <b>كلمة مرور التحقق بخطوتين (2FA):</b> <code>${escapeHtml(stormTwoFa)}</code>`] : []),
+        ...(twoFactorPassword ? [`🔐 <b>كلمة مرور التحقق بخطوتين (2FA):</b> <code>${escapeHtml(twoFactorPassword)}</code>`] : []),
         `💰 <b>السعر:</b> <code>${displayPrice} USD</code>`,
-        `⏱️ <b>الصلاحية:</b> ${isStormOrder && meta.code === "wa" ? "25 دقيقة" : "20 دقيقة"}`,
+        `⏱️ <b>الصلاحية:</b> 20 دقيقة`,
         `━━━━━━━━━━━━━━━━━━━━`,
         isReview
           ? `💡 <i>الطلب قيد التحقق لدى المزود والمبلغ محجوز — لا تعِد الشراء واضغط «جلب الكود الآن» للمتابعة.</i>`
@@ -1324,14 +1395,14 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
 
   const secondaryRow = isTgstorexOrder
     ? [{ text: isEn ? "🔁 Resend Code" : "🔁 إعادة إرسال الكود", callback_data: `tg_ready:resend:${chosenProvider}:${activationId}` }]
-    : (isStormOrder && meta.code === "tg"
-      ? [{ text: isEn ? "🚪 Logout Number Session" : "🚪 إنهاء جلسة الرقم (Logout)", callback_data: `tg_ready:logout:${chosenProvider}:${activationId}` }]
+    : (isTgLionOrder
+      ? []
       : [{ text: isEn ? "❌ Cancel & Refund" : "❌ إلغاء واسترجاع الرصيد", callback_data: `${meta.prefix}:cancel:${chosenProvider}:${activationId}:${country.priceRub}` }]);
 
   const orderMarkup = {
     inline_keyboard: [
       actionRow,
-      secondaryRow,
+      ...(secondaryRow.length ? [secondaryRow] : []),
       [{ text: isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
     ],
   };
@@ -1355,9 +1426,13 @@ async function executeReadyBuy(bot, chatId, user, countryId, page, appStore, ser
     purchaseTx?.id,
     appContext,
     displayPrice,
-    isStormOrder,
-    isTgstorexOrder,
-    tgstorexItemId
+    {
+      isTgstorexOrder,
+      isTgLionOrder,
+      isWsnumxOrder,
+      tgstorexItemId,
+      rawPhone,
+    }
   );
 
   return true;
@@ -1370,7 +1445,7 @@ async function executeReadyTelegramBuy(bot, chatId, user, countryId, page, appSt
 /**
  * Helper to finalize & notify when an activation code arrives
  */
-async function finalizeCodeReceived(bot, chatId, userId, providerKey, activationId, phoneNumber, country, messageId, appStore, meta, txId, appContext, priceLabel, code, createdAt, twoFactorPassword = null, isStormOrder = false) {
+async function finalizeCodeReceived(bot, chatId, userId, providerKey, activationId, phoneNumber, country, messageId, appStore, meta, txId, appContext, priceLabel, code, createdAt, twoFactorPassword = null) {
   const userObj = appStore && typeof appStore.findUserById === "function" ? appStore.findUserById(userId) : null;
   const lang = getUserLang(userObj);
   const isEn = lang === "en";
@@ -1408,9 +1483,6 @@ async function finalizeCodeReceived(bot, chatId, userId, providerKey, activation
   }, appContext).catch(() => {});
 
   const afterButtons = [
-    ...(isStormOrder && meta.code === "tg"
-      ? [[{ text: isEn ? "🚪 Logout Number Session" : "🚪 إنهاء جلسة الرقم (Logout)", callback_data: `tg_ready:logout:${providerKey}:${activationId}` }]]
-      : []),
     [{ text: isEn ? meta.buyMoreTextEn : meta.buyMoreTextAr, callback_data: `${meta.prefix}:page:0` }],
     [{ text: isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية", callback_data: "menu:main" }],
   ];
@@ -1484,18 +1556,24 @@ async function finalizeCodeReceived(bot, chatId, userId, providerKey, activation
 }
 
 /**
- * Background SMS Polling Loop for TG or WA Code (supports both STORM and SMS-Activate)
- * Guarantees automatic cancel & double-refund-safe balance refund when provider timeout expires!
+ * Background SMS Polling Loop for TG or WA Code (tgstorex, TGLion, WSnumX, SMS-Activate)
+ * Guarantees automatic double-refund-safe balance refund when provider confirms refund / timeout!
  */
-function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNumber, country, messageId, appStore, serviceCode = "tg", txId = null, appContext = null, priceLabel = null, isStormOrder = false, isTgstorexOrder = false, tgstorexItemId = "") {
+function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNumber, country, messageId, appStore, serviceCode = "tg", txId = null, appContext = null, priceLabel = null, orderMeta = {}) {
   const meta = getReadyServiceMeta(serviceCode);
+  const {
+    isTgstorexOrder = false,
+    isTgLionOrder = false,
+    isWsnumxOrder = false,
+    tgstorexItemId = "",
+    rawPhone = "",
+  } = (orderMeta && typeof orderMeta === "object" ? orderMeta : {});
   const createdAt = new Date();
-  const timeoutMinutes = isStormOrder && meta.code === "wa" ? 25 : 20;
+  const timeoutMinutes = isWsnumxOrder ? 30 : 20;
   const deadlineMs = createdAt.getTime() + timeoutMinutes * 60 * 1000;
-  const canAutoRefund = !(isStormOrder && meta.code === "tg") && !isTgstorexOrder;
+  const canAutoRefund = !isTgstorexOrder && !isTgLionOrder && !isWsnumxOrder;
   let stopped = false;
   let livePhone = phoneNumber;
-  let cancelRetryCount = 0;
 
   const scheduleNext = (delayMs = 7000) => {
     if (stopped) return;
@@ -1542,7 +1620,7 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
         chatId,
         isEn
           ? [
-              `⏱️ <b>Verification timeout expired (${timeoutMinutes} min)</b>`,
+              `⏱️ <b>Verification timeout expired</b>`,
               "━━━━━━━━━━━━━━━━━━━━",
               `🧾 <b>Order ID:</b> <code>${escapeHtml(activationId)}</code>`,
               `💰 <b>Automatically Refunded:</b> <code>${refundUsdText} USD</code>`,
@@ -1550,7 +1628,7 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
               "<i>You can request a new number anytime.</i>",
             ].join("\n")
           : [
-              `⏱️ <b>انتهت مهلة انتظار كود التفعيل (${timeoutMinutes} دقيقة)</b>`,
+              `⏱️ <b>انتهت مهلة انتظار كود التفعيل</b>`,
               `━━━━━━━━━━━━━━━━━━━━`,
               `🧾 <b>رقم الطلب:</b> <code>${escapeHtml(activationId)}</code>`,
               `💰 <b>تم استرجاع المبلغ تلقائياً:</b> <code>${refundUsdText} USD</code>`,
@@ -1578,6 +1656,16 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
     return Boolean(latestTx && ["cancelled", "refunded", "completed"].includes(String(latestTx.status || "").toLowerCase()));
   };
 
+  const resolveProvObj = () => {
+    let provObj = null;
+    if (meta.code === "wa" && appStore?.getWaReadyProvider) {
+      provObj = appStore.getWaReadyProvider(providerKey);
+    } else if (meta.code === "tg" && appStore?.getTgReadyProvider) {
+      provObj = appStore.getTgReadyProvider(providerKey);
+    }
+    return provObj || getSmsProvider(providerKey) || {};
+  };
+
   const pollOnce = async () => {
     if (stopped) return;
     if (isAlreadyFinalized()) {
@@ -1589,20 +1677,18 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
 
     try {
       if (isTgstorexOrder) {
-        const provObj = getSmsProvider(providerKey) || {};
+        const provObj = resolveProvObj();
         const st = await tgstorexService.getOrderStatus(activationId, provObj, {
           orderItemId: tgstorexItemId,
           activateIfWaiting: true,
         });
         if (st.ok) {
-          if (st.phoneNumber && !livePhone) {
-            livePhone = st.phoneNumber;
-          }
+          if (st.phoneNumber && !livePhone) livePhone = st.phoneNumber;
           if (st.code || st.orderStatus === "completed") {
             stopped = true;
             await finalizeCodeReceived(
               bot, chatId, userId, providerKey, activationId, livePhone, country, messageId,
-              appStore, meta, txId, appContext, priceLabel, st.code || "", createdAt, st.twoFactorPassword, false
+              appStore, meta, txId, appContext, priceLabel, st.code || "", createdAt, st.twoFactorPassword
             );
             return;
           }
@@ -1624,67 +1710,65 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
         return;
       }
 
-      if (isStormOrder) {
-        const provObj = getSmsProvider(providerKey) || {};
-        const st = await stormService.checkOrderStatus(meta.code, provObj, activationId);
+      if (isTgLionOrder) {
+        const provObj = resolveProvObj();
+        const st = await tgLionService.getOrderStatus(activationId, provObj);
         if (st.ok) {
-          if (st.phoneNumber && !livePhone) {
-            livePhone = st.phoneNumber;
-          }
+          if (st.phoneNumber && !livePhone) livePhone = st.phoneNumber;
           if (st.code || st.orderStatus === "completed") {
             stopped = true;
             await finalizeCodeReceived(
               bot, chatId, userId, providerKey, activationId, livePhone, country, messageId,
-              appStore, meta, txId, appContext, priceLabel, st.code || "", createdAt, st.twoFactorPassword, true
+              appStore, meta, txId, appContext, priceLabel, st.code || "", createdAt, st.twoFactorPassword
             );
             return;
           }
-          if (["cancelled", "expired", "failed", "logged_out"].includes(st.orderStatus)) {
+          if (["cancelled", "refunded", "expired", "failed"].includes(st.orderStatus)) {
             stopped = true;
             if (st.refunded) {
-              await refundSafely(`storm_${st.orderStatus}`);
+              await refundSafely(`tglion_${st.orderStatus}`);
             } else if (txId && appStore?.updateTransactionById) {
               appStore.updateTransactionById(txId, { status: st.orderStatus });
             }
             return;
           }
-          // Auto-cancel & refund STORM WA once provider timer expires
-          if (meta.code === "wa" && canAutoRefund && (timeExpired || st.secondsLeft === 0 || st.canCancel)) {
-            const cancelRes = await stormService.cancelWaOrder(provObj, activationId);
-            if (cancelRes.ok && (cancelRes.code || cancelRes.orderStatus === "completed")) {
-              stopped = true;
-              await finalizeCodeReceived(
-                bot, chatId, userId, providerKey, activationId, livePhone, country, messageId,
-                appStore, meta, txId, appContext, priceLabel, cancelRes.code || "", createdAt, null, true
-              );
-              return;
-            }
-            if (cancelRes.ok && (cancelRes.refunded || ["cancelled", "expired", "failed"].includes(cancelRes.orderStatus))) {
-              stopped = true;
-              await refundSafely("timeout_auto_cancel");
-              return;
-            }
-            if (!cancelRes.ok && cancelRes.code === "CANCEL_NOT_ALLOWED_YET" && cancelRetryCount < 3) {
-              cancelRetryCount++;
-              const waitSec = Math.max(10, Number(cancelRes.secondsLeft || 30));
-              scheduleNext((waitSec + 5) * 1000);
-              return;
-            }
-            stopped = true;
-            return;
-          }
-          if (timeExpired) {
-            stopped = true;
-            return;
-          }
-          scheduleNext(Math.max(7000, (st.retryAfter || 7) * 1000));
-          return;
         }
-        if (timeExpired && cancelRetryCount >= 3) {
+        if (timeExpired) {
           stopped = true;
           return;
         }
-        scheduleNext(Math.max(8000, (st.retryAfter || 10) * 1000));
+        scheduleNext(7000);
+        return;
+      }
+
+      if (isWsnumxOrder) {
+        const provObj = resolveProvObj();
+        const st = await wsnumxService.getOrderStatus(activationId, provObj, { rawPhone });
+        if (st.ok) {
+          if (st.phoneNumber && !livePhone) livePhone = st.phoneNumber;
+          if (st.code || st.orderStatus === "completed") {
+            stopped = true;
+            await finalizeCodeReceived(
+              bot, chatId, userId, providerKey, activationId, livePhone, country, messageId,
+              appStore, meta, txId, appContext, priceLabel, st.code || "", createdAt, null
+            );
+            return;
+          }
+          if (st.refunded || ["cancelled", "refunded", "expired", "failed"].includes(st.orderStatus)) {
+            stopped = true;
+            if (st.refunded) {
+              await refundSafely("provider_refunded_410");
+            } else if (txId && appStore?.updateTransactionById) {
+              appStore.updateTransactionById(txId, { status: st.orderStatus });
+            }
+            return;
+          }
+        }
+        if (timeExpired) {
+          stopped = true;
+          return;
+        }
+        scheduleNext(8000);
         return;
       }
 
@@ -1697,7 +1781,7 @@ function startSmsPoller(bot, chatId, userId, providerKey, activationId, phoneNum
         const code = resText.split(":")[1]?.trim();
         await finalizeCodeReceived(
           bot, chatId, userId, providerKey, activationId, livePhone, country, messageId,
-          appStore, meta, txId, appContext, priceLabel, code, createdAt, null, false
+          appStore, meta, txId, appContext, priceLabel, code, createdAt, null
         );
         return;
       }
@@ -1739,20 +1823,36 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
   const appShortLabel = isEn ? meta.appShortEn : meta.appShortAr;
 
   try {
-    const provObj = getSmsProvider(providerKey) || {};
+    let provObj = null;
+    if (meta.code === "wa" && appStore?.getWaReadyProvider) {
+      provObj = appStore.getWaReadyProvider(providerKey);
+    } else if (meta.code === "tg" && appStore?.getTgReadyProvider) {
+      provObj = appStore.getTgReadyProvider(providerKey);
+    }
+    if (!provObj) provObj = getSmsProvider(providerKey) || {};
+
     const tx = appStore && typeof appStore.getLatestTransactionByActivationId === "function"
       ? appStore.getLatestTransactionByActivationId(activationId)
       : null;
 
-    if (tgstorexService.isTgstorexProvider(provObj) || tx?.details?.isTgstorex || stormService.isStormProvider(provObj) || tx?.details?.isStorm) {
-      const st = (tgstorexService.isTgstorexProvider(provObj) || tx?.details?.isTgstorex)
+    const isTgx = tgstorexService.isTgstorexProvider(provObj) || Boolean(tx?.details?.isTgstorex);
+    const isTgLion = tgLionService.isTgLionProvider(provObj) || Boolean(tx?.details?.isTgLion);
+    const isWsnumx = wsnumxService.isWsnumxProvider(provObj) || Boolean(tx?.details?.isWsnumx);
+
+    if (isTgx || isTgLion || isWsnumx) {
+      const st = isTgx
         ? await tgstorexService.getOrderStatus(activationId, provObj, {
             orderItemId: tx?.details?.orderItemId || "",
             activateIfWaiting: true,
           })
-        : await stormService.checkOrderStatus(meta.code, provObj, activationId);
+        : isTgLion
+          ? await tgLionService.getOrderStatus(activationId, provObj)
+          : await wsnumxService.getOrderStatus(activationId, provObj, {
+              rawPhone: tx?.details?.rawPhone || "",
+            });
+
       if (!st.ok) {
-        await safeTelegramCall("handleCheckSms.stormErr", () =>
+        await safeTelegramCall("handleCheckSms.err", () =>
           bot.answerCallbackQuery(query.id, {
             text: st.message
               ? `⏳ ${st.message.slice(0, 120)}`
@@ -1761,6 +1861,28 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
           })
         );
         return true;
+      }
+
+      if (st.refunded && isWsnumx) {
+        const guard = require("./refundGuard");
+        const uidNum = tx?.userId || query.from?.id;
+        const claimed = guard.claimRefund(appStore, activationId, uidNum);
+        if (claimed) {
+          const refundUsdText = tx?.details?.priceUsd
+            ? `$${formatUsd(tx.details.priceUsd)}`
+            : formatRubInCurrency(claimed.amount, "USD", RUB_PER_USD);
+          appStore.updateTransactionById(claimed.tx.id, { status: "refunded", refundedAt: new Date().toISOString(), refundReason: "provider_refunded_410" });
+          if (claimed.amount > 0 && appStore.addBalance) appStore.addBalance(uidNum, claimed.amount);
+          if (appStore.reverseProfit && tx?.details?.profitRub) appStore.reverseProfit(tx.details.profitRub, tx.createdAt);
+          if (appStore.decrementTransactions) appStore.decrementTransactions(uidNum);
+          await safeTelegramCall("handleCheckSms.wsRefunded", () =>
+            bot.answerCallbackQuery(query.id, {
+              text: isEn ? `✅ Provider expired/refunded order: $${refundUsdText} credited.` : `✅ انتهت صلاحية الرقم وتم استرجاع ${refundUsdText} لرصيدك.`,
+              show_alert: true,
+            })
+          );
+          return true;
+        }
       }
 
       if (st.code || st.orderStatus === "completed") {
@@ -1784,7 +1906,7 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
           activationType: "تلقائي",
         }, appContext).catch(() => {});
 
-        await safeTelegramCall("handleCheckSms.stormOk", () =>
+        await safeTelegramCall("handleCheckSms.ok", () =>
           bot.answerCallbackQuery(query.id, {
             text: isEn ? `🎉 Code arrived: ${st.code || "Completed"}` : `🎉 وصل الكود: ${st.code || "مكتمل"}`,
             show_alert: true,
@@ -1812,16 +1934,16 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
           : (st.orderStatus === "review"
               ? "قيد التحقق لدى المزود (لا تعِد الشراء)"
               : (st.orderStatus === "settling" ? "جارٍ التحقق النهائي" : "لم يصل الكود بعد"));
-        await safeTelegramCall("handleCheckSms.stormWait", () =>
+        await safeTelegramCall("handleCheckSms.wait", () =>
           bot.answerCallbackQuery(query.id, {
-            text: `⏳ ${statusMsg}${st.secondsLeft ? ` — ${Math.ceil(st.secondsLeft / 60)}m` : ""}`,
+            text: `⏳ ${statusMsg}`,
             show_alert: true,
           })
         );
         return true;
       }
 
-      await safeTelegramCall("handleCheckSms.stormOther", () =>
+      await safeTelegramCall("handleCheckSms.other", () =>
         bot.answerCallbackQuery(query.id, { text: isEn ? `Status: ${st.orderStatus}` : `الحالة: ${st.orderStatus}`, show_alert: false })
       );
       return true;
@@ -1898,7 +2020,7 @@ async function handleCheckSms(bot, chatId, query, providerKey, activationId, pri
 }
 
 /**
- * Handle Cancel and Refund (STRICT anti-loss: verifies ownership & only refunds STORM WA after provider confirms!)
+ * Handle Cancel and Refund (STRICT anti-loss: verifies ownership & only refunds after provider confirms!)
  */
 async function handleCancelSms(bot, chatId, query, providerKey, activationId, priceRub, appStore, serviceCode = "tg") {
   const meta = getReadyServiceMeta(serviceCode);
@@ -1941,9 +2063,17 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
       return true;
     }
 
-    const provObj = getSmsProvider(providerKey) || {};
+    let provObj = null;
+    if (meta.code === "wa" && appStore?.getWaReadyProvider) {
+      provObj = appStore.getWaReadyProvider(providerKey);
+    } else if (meta.code === "tg" && appStore?.getTgReadyProvider) {
+      provObj = appStore.getTgReadyProvider(providerKey);
+    }
+    if (!provObj) provObj = getSmsProvider(providerKey) || {};
+
     const isTgx = tgstorexService.isTgstorexProvider(provObj) || Boolean(existingTx?.details?.isTgstorex);
-    const isStorm = stormService.isStormProvider(provObj) || Boolean(existingTx?.details?.isStorm);
+    const isTgLion = tgLionService.isTgLionProvider(provObj) || Boolean(existingTx?.details?.isTgLion);
+    const isWsnumx = wsnumxService.isWsnumxProvider(provObj) || Boolean(existingTx?.details?.isWsnumx);
 
     if (isTgx) {
       const st = await tgstorexService.getOrderStatus(activationId, provObj, {
@@ -1961,72 +2091,45 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
         );
         return true;
       }
-    }
-
-    if (isStorm && meta.code === "tg") {
-      await safeTelegramCall("handleCancelSms.stormTgNoCancel", () =>
+    } else if (isTgLion) {
+      await safeTelegramCall("handleCancelSms.tgLionNoCancel", () =>
         bot.answerCallbackQuery(query.id, {
           text: isEn
-            ? "ℹ️ Ready Telegram numbers cannot be canceled after issuance. Use Logout after signing in."
-            : "ℹ️ أرقام تيليجرام الجاهزة لا تدعم الإلغاء أو الاسترجاع بعد استخراجها، استخدم زر تسجيل الخروج بعد الدخول.",
+            ? "ℹ️ Ready Telegram numbers do not support manual cancellation after issuance. Use Check Code."
+            : "ℹ️ أرقام تيليجرام الجاهزة لا تدعم الإلغاء اليدوي بعد استخراجها، استخدم زر «جلب الكود الآن».",
           show_alert: true,
         })
       );
       return true;
-    }
-
-    if (isStorm && meta.code === "wa") {
-      const cancelRes = await stormService.cancelWaOrder(provObj, activationId);
-      if (!cancelRes.ok) {
-        if (cancelRes.code === "CANCEL_NOT_ALLOWED_YET") {
-          const mins = Math.max(1, Math.ceil((cancelRes.secondsLeft || 60) / 60));
-          await safeTelegramCall("handleCancelSms.waitCancel", () =>
-            bot.answerCallbackQuery(query.id, {
-              text: isEn
-                ? `⏳ Cannot cancel before cooldown expires (~${mins} min remaining).`
-                : `⏳ لا يمكن الإلغاء قبل انتهاء المهلة (متبقٍ حوالي ${mins} دقيقة).`,
-              show_alert: true,
-            })
-          );
-          return true;
-        }
-        await safeTelegramCall("handleCancelSms.stormCancelErr", () =>
-          bot.answerCallbackQuery(query.id, {
-            text: isEn
-              ? `⚠️ Unable to cancel right now: ${(cancelRes.message || cancelRes.code || "").slice(0, 110)}`
-              : `⚠️ تعذر الإلغاء الآن: ${(cancelRes.message || cancelRes.code || "").slice(0, 110)}`,
-            show_alert: true,
-          })
-        );
-        return true;
-      }
-
-      if (cancelRes.code || cancelRes.orderStatus === "completed") {
+    } else if (isWsnumx) {
+      const st = await wsnumxService.getOrderStatus(activationId, provObj, {
+        rawPhone: existingTx?.details?.rawPhone || "",
+      });
+      if (st.ok && (st.code || st.orderStatus === "completed")) {
         if (existingTx?.id && appStore?.updateTransactionById) {
-          appStore.updateTransactionById(existingTx.id, { status: "completed", code: cancelRes.code || "" });
+          appStore.updateTransactionById(existingTx.id, { status: "completed", code: st.code || "" });
         }
         await safeTelegramCall("handleCancelSms.lateCode", () =>
           bot.answerCallbackQuery(query.id, {
-            text: isEn ? `🎉 Code just arrived: ${cancelRes.code}` : `🎉 وصل الكود في اللحظة الأخيرة: ${cancelRes.code}`,
+            text: isEn ? `🎉 Code just arrived: ${st.code}` : `🎉 وصل الكود في اللحظة الأخيرة: ${st.code}`,
             show_alert: true,
           })
         );
         await bot.sendMessage(
           chatId,
           isEn
-            ? `🔔 <b>Code arrived at the last moment (order completed):</b> <code>${escapeHtml(cancelRes.code || "")}</code>`
-            : `🔔 <b>وصل كود التفعيل في اللحظة الأخيرة ولم يُلغَ الطلب:</b> <code>${escapeHtml(cancelRes.code || "")}</code>`,
+            ? `🔔 <b>Code arrived (order completed):</b> <code>${escapeHtml(st.code || "")}</code>`
+            : `🔔 <b>وصل كود التفعيل ولم يُلغَ الطلب:</b> <code>${escapeHtml(st.code || "")}</code>`,
           { parse_mode: "HTML" }
         );
         return true;
       }
-
-      if (!cancelRes.refunded && !["cancelled", "expired", "failed"].includes(cancelRes.orderStatus)) {
-        await safeTelegramCall("handleCancelSms.notConfirmed", () =>
+      if (!st.ok || !st.refunded) {
+        await safeTelegramCall("handleCancelSms.wsAutoRefundWait", () =>
           bot.answerCallbackQuery(query.id, {
             text: isEn
-              ? `ℹ️ Provider order status: ${cancelRes.orderStatus} — not refunded yet.`
-              : `ℹ️ حالة الطلب لدى المزود: ${cancelRes.orderStatus} — لم يتم الاسترجاع بعد.`,
+              ? "⏳ Balance will be refunded automatically once the verification timer ends."
+              : "⏳ يتم استرجاع الرصيد تلقائياً عند انتهاء مهلة الانتظار إذا لم يصل الكود.",
             show_alert: true,
           })
         );
@@ -2090,53 +2193,6 @@ async function handleCancelSms(bot, chatId, query, providerKey, activationId, pr
     return true;
   } catch (err) {
     logBotError("handleCancelSms", err, { activationId, serviceCode });
-    return false;
-  }
-}
-
-/**
- * Handle STORM Telegram session logout (tg_logout)
- */
-async function handleStormTgLogout(bot, chatId, query, providerKey, activationId, appStore) {
-  const userObj = appStore && typeof appStore.findUserById === "function" ? appStore.findUserById(query.from?.id) : null;
-  const isEn = getUserLang(userObj) === "en";
-  try {
-    const existingTx = appStore?.getLatestTransactionByActivationId?.(activationId) || null;
-    if (existingTx && Number(existingTx.userId) !== Number(query.from?.id)) {
-      await safeTelegramCall("tgLogout.unauth", () =>
-        bot.answerCallbackQuery(query.id, { text: isEn ? "⛔ This order does not belong to you." : "⛔ هذا الطلب لا يخص حسابك.", show_alert: true })
-      );
-      return true;
-    }
-    const provObj = getSmsProvider(providerKey) || {};
-    const res = await stormService.logoutTgOrder(provObj, activationId);
-    if (!res.ok) {
-      await safeTelegramCall("tgLogout.err", () =>
-        bot.answerCallbackQuery(query.id, {
-          text: isEn
-            ? `⚠️ Failed to logout: ${(res.message || res.code || "").slice(0, 120)}`
-            : `⚠️ تعذر تسجيل الخروج: ${(res.message || res.code || "").slice(0, 120)}`,
-          show_alert: true,
-        })
-      );
-      return true;
-    }
-    if (existingTx?.id && appStore?.updateTransactionById) {
-      appStore.updateTransactionById(existingTx.id, { status: "logged_out" });
-    }
-    await safeTelegramCall("tgLogout.ok", () =>
-      bot.answerCallbackQuery(query.id, { text: isEn ? "✅ Session logged out successfully!" : "✅ تم إنهاء جلسة الرقم بنجاح!", show_alert: true })
-    );
-    await bot.sendMessage(
-      chatId,
-      isEn
-        ? `✅ <b>Telegram number session (Order <code>${escapeHtml(activationId)}</code>) logged out successfully.</b>`
-        : `✅ <b>تم إنهاء جلسة رقم تيليجرام (طلب <code>${escapeHtml(activationId)}</code>) بنجاح.</b>`,
-      { parse_mode: "HTML" }
-    );
-    return true;
-  } catch (err) {
-    logBotError("handleStormTgLogout", err, { activationId });
     return false;
   }
 }
@@ -2216,7 +2272,6 @@ module.exports = {
   handleReadySearch,
   handleCheckSms,
   handleCancelSms,
-  handleStormTgLogout,
   handleTgstorexResendCode,
   startSmsPoller,
 };

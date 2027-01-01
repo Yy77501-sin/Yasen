@@ -1,11 +1,29 @@
-// Clean provider registry — all legacy providers (Grizzly, HeroSMS, SMS-Activate, 5SIM) removed.
-// Providers are now configured strictly via Render ENV variables (STORM_*) or the Owner Admin Panel.
+// Clean provider registry — configured via Render ENV variables or the Owner Admin Panel.
 const SMS_PROVIDERS = {};
 
 let appStoreInstance = null;
 
 function setSmsProviderAppStore(store) {
   appStoreInstance = store;
+}
+
+function getDefaultWaProviderFromEnv(key) {
+  if (key === "wa_wsnumx") {
+    const apiKey = String(process.env.WSNUMX_API_KEY || "").trim();
+    const baseUrl = String(process.env.WSNUMX_API_URL || "https://wsnumx.com/api").trim().replace(/\/+$/, "");
+    if (apiKey) {
+      return {
+        key: "wa_wsnumx",
+        type: "wsnumx",
+        name: String(process.env.WSNUMX_NAME || "Server 1").trim(),
+        baseUrl,
+        apiKey,
+        currency: String(process.env.WSNUMX_CURRENCY || "USD").trim().toUpperCase(),
+        enabled: true,
+      };
+    }
+  }
+  return null;
 }
 
 function getSmsProvider(providerKey = "") {
@@ -71,6 +89,11 @@ function getSmsProvider(providerKey = "") {
       const envTg = getTgReadyProvider(key);
       if (envTg) return envTg;
     } catch (_) {}
+  }
+
+  if (key.startsWith("wa_")) {
+    const envWa = getDefaultWaProviderFromEnv(key);
+    if (envWa) return envWa;
   }
 
   return SMS_PROVIDERS[key] || null;

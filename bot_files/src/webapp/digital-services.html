@@ -1806,11 +1806,14 @@
             }
             if (data?.code) {
               stopPoller();
-              codeBox.textContent = `${t().codeReceived} ${data.code}`;
-              showFeedback(true, `${t().codeReceived} ${data.code}`);
+              const passText = data.twoFactorPassword ? ` • 2FA: ${data.twoFactorPassword}` : "";
+              codeBox.textContent = `${t().codeReceived} ${data.code}${passText}`;
+              showFeedback(true, `${t().codeReceived} ${data.code}${passText}`);
+            } else if (data?.status === "refunded" || data?.status === "cancelled" || data?.status === "expired") {
+              stopPoller();
+              showFeedback(Boolean(data?.ok), data?.message || t().serverError);
             } else if (action !== "check") {
               showFeedback(Boolean(data?.ok), data?.message || t().serverError);
-              if (data?.status === "cancelled" || data?.status === "logged_out") stopPoller();
             }
           } catch (_) {
             if (action !== "check") showFeedback(false, t().serverError);
@@ -1827,12 +1830,6 @@
           rsBtn.type = "button";
           rsBtn.addEventListener("click", () => doAction("resend"));
           sheetBody.appendChild(rsBtn);
-        }
-        if (orderData.canLogout) {
-          const loBtn = el("button", "btn-ghost", t().logoutSession);
-          loBtn.type = "button";
-          loBtn.addEventListener("click", () => doAction("logout"));
-          sheetBody.appendChild(loBtn);
         }
         if (orderData.canCancel) {
           const caBtn = el("button", "btn-danger", t().cancelRefund);

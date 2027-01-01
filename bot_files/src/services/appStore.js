@@ -134,23 +134,12 @@ class AppStore {
       },
       smsProviders: {},
       smmProviders: [
-        ...((process.env.STORM_SMM_API_URL || process.env.STORM_API_URL) && process.env.STORM_API_KEY
-          ? [
-              {
-                id: "storm_smm",
-                name: process.env.STORM_NAME || "STORM Bot (@vwlbot)",
-                url: normalizeSmmApiUrl(process.env.STORM_SMM_API_URL || process.env.STORM_API_URL),
-                key: String(process.env.STORM_API_KEY).trim(),
-                enabled: true,
-              },
-            ]
-          : []),
-        ...(process.env.SMM_API_URL && process.env.SMM_API_KEY
+        ...(process.env.SMM_API_KEY
           ? [
               {
                 id: "default_smm",
-                name: detectSmmProviderName(process.env.SMM_API_URL, process.env.SMM_PROVIDER_NAME),
-                url: normalizeSmmApiUrl(process.env.SMM_API_URL),
+                name: detectSmmProviderName(process.env.SMM_API_URL || "https://smmtigers.com/api/v2", process.env.SMM_PROVIDER_NAME),
+                url: normalizeSmmApiUrl(process.env.SMM_API_URL || "https://smmtigers.com/api/v2"),
                 key: String(process.env.SMM_API_KEY).trim(),
                 enabled: true,
               },
@@ -189,26 +178,8 @@ class AppStore {
     const prefix = kind === "wa" ? "WA_READY" : "TG_READY";
     const keyPrefix = kind === "wa" ? "wa" : "tg";
 
-    // Unified single-key provider: STORM Bot (@vwlbot) powers WhatsApp, Telegram, and SMM
-    // If STORM uses a separate URL for numbers/SMS, set STORM_SMS_API_URL
-    const stormUrl = String(process.env.STORM_SMS_API_URL || process.env.STORM_API_URL || "").trim();
-    const stormKey = String(process.env.STORM_API_KEY || "").trim();
-    const stormName = String(process.env.STORM_NAME || "STORM Bot (@vwlbot)").trim();
-    const stormCurr = String(process.env.STORM_CURRENCY || "USD").trim().toUpperCase();
-    if (stormUrl || stormKey) {
-      const sk = `${keyPrefix}_storm`;
-      out[sk] = {
-        key: sk,
-        name: stormName,
-        baseUrl: stormUrl,
-        apiKey: stormKey,
-        currency: stormCurr,
-        enabled: Boolean(stormUrl && stormKey),
-      };
-    }
-
-    // Unified provider: tgstorex.com (Telegram Ready Numbers, Stars, Premium, Game Top-up)
     if (kind === "tg") {
+      // Server 1: tgstorex.com
       const tgstorexKey = String(process.env.TGSTOREX_API_KEY || "").trim();
       const tgstorexUrl = String(process.env.TGSTOREX_API_V1_URL || "https://tgstorex.com/api/v1").trim();
       const tgstorexApiUrl = String(process.env.TGSTOREX_API_URL || "https://tgstorex.com/api").trim();
@@ -217,11 +188,50 @@ class AppStore {
         out.tg_tgstorex = {
           key: "tg_tgstorex",
           type: "tgstorex",
-          name: String(process.env.TGSTOREX_NAME || "TG Ready Server 2").trim(),
+          name: String(process.env.TGSTOREX_NAME || "Server 1").trim(),
           baseUrl: tgstorexUrl,
           apiUrl: tgstorexApiUrl,
           apiKey: tgstorexKey,
           currency: tgstorexCurr,
+          enabled: true,
+        };
+      }
+
+      // Server 2: @TGLionAPI_bot (https://tg-lion.net)
+      const tglionKey = String(process.env.TGLION_API_KEY || "").trim();
+      const tglionUserId = String(process.env.TGLION_USER_ID || process.env.TGLION_YOUR_ID || "").trim();
+      const tglionUrl = String(process.env.TGLION_API_URL || "https://tg-lion.net")
+        .trim()
+        .replace(/^https?:\/\/www\.tg-lion\.net/i, "https://tg-lion.net")
+        .replace(/\/+$/, "");
+      const tglionCurr = String(process.env.TGLION_CURRENCY || "USD").trim().toUpperCase();
+      if (tglionKey || tglionUserId) {
+        out.tg_tglion = {
+          key: "tg_tglion",
+          type: "tglion",
+          name: String(process.env.TGLION_NAME || "Server 2").trim(),
+          baseUrl: tglionUrl,
+          apiKey: tglionKey,
+          userId: tglionUserId,
+          currency: tglionCurr,
+          enabled: Boolean(tglionKey && tglionUserId),
+        };
+      }
+    }
+
+    if (kind === "wa") {
+      // Server 1: @WSnumSaleBot (https://wsnumx.com/api)
+      const wsKey = String(process.env.WSNUMX_API_KEY || "").trim();
+      const wsUrl = String(process.env.WSNUMX_API_URL || "https://wsnumx.com/api").trim().replace(/\/+$/, "");
+      const wsCurr = String(process.env.WSNUMX_CURRENCY || "USD").trim().toUpperCase();
+      if (wsKey) {
+        out.wa_wsnumx = {
+          key: "wa_wsnumx",
+          type: "wsnumx",
+          name: String(process.env.WSNUMX_NAME || "Server 1").trim(),
+          baseUrl: wsUrl,
+          apiKey: wsKey,
+          currency: wsCurr,
           enabled: true,
         };
       }
@@ -257,8 +267,10 @@ class AppStore {
 
   isLegacyDefaultProvider(entry) {
     if (!entry || typeof entry !== "object") return false;
+    const idKey = `${entry.key || ""} ${entry.id || ""}`.toLowerCase();
     const raw = `${entry.name || ""} ${entry.baseUrl || ""} ${entry.url || ""}`.toLowerCase();
     return (
+      idKey.includes("storm") ||
       raw.includes("grizzlysms") ||
       raw.includes("grizzly") ||
       raw.includes("hero-sms") ||
@@ -266,7 +278,11 @@ class AppStore {
       raw.includes("sms-activate") ||
       raw.includes("5sim") ||
       raw.includes("spider") ||
-      raw.includes("tgline")
+      raw.includes("tgline") ||
+      raw.includes("storm") ||
+      raw.includes("plluspro.com") ||
+      raw.includes("vwlbot") ||
+      raw.includes("ستورم")
     );
   }
 
@@ -276,13 +292,13 @@ class AppStore {
     if (savedProviders && typeof savedProviders === "object") {
       for (const [k, v] of Object.entries(savedProviders)) {
         if (!v || typeof v !== "object") continue;
-        if (this.isLegacyDefaultProvider(v) && !envProviders[k]) {
+        if (this.isLegacyDefaultProvider({ ...v, key: v.key || k })) {
           continue;
         }
         out[k] = { ...v, key: v.key || k };
       }
     }
-    // Always overlay explicit Render ENV providers (e.g. STORM_*) so they survive Render restarts
+    // Always overlay explicit Render ENV providers so they survive Render restarts
     for (const [k, envProv] of Object.entries(envProviders || {})) {
       const saved = out[k] || {};
       out[k] = {
@@ -292,6 +308,7 @@ class AppStore {
         name: envProv.name || saved.name || k,
         baseUrl: envProv.baseUrl || saved.baseUrl || "",
         apiKey: envProv.apiKey || saved.apiKey || "",
+        ...(envProv.userId || saved.userId ? { userId: envProv.userId || saved.userId } : {}),
         currency: envProv.currency || saved.currency || "USD",
         enabled: saved.enabled !== undefined ? saved.enabled : envProv.enabled,
       };

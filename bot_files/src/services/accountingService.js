@@ -697,7 +697,7 @@ class AccountingService {
     }
 
     const supplierKey = String(
-      tx.providerKey || tx.details?.providerKey || tx.supplierKey || (dept === "smm" ? "storm_smm" : "")
+      tx.providerKey || tx.details?.providerKey || tx.supplierKey || (dept === "smm" ? "default_smm" : "")
     ).trim() || null;
 
     const isRefunded = statusCat === "cancelled" || statusCat === "failed";
@@ -1417,7 +1417,7 @@ class AccountingService {
         if (amtUsd < minOrderUsd) minOrderUsd = amtUsd;
         if (amtUsd > maxOrderUsd) maxOrderUsd = amtUsd;
 
-        const sk = String(tx.providerKey || tx.details?.providerKey || (safeDept === "smm" ? "storm_smm" : "default")).trim();
+        const sk = String(tx.providerKey || tx.details?.providerKey || (safeDept === "smm" ? "default_smm" : "default")).trim();
         if (!bySupplier[sk]) bySupplier[sk] = { key: sk, orders: 0, revenueUsd: 0, profitUsd: 0 };
         bySupplier[sk].orders += 1;
         bySupplier[sk].revenueUsd = round2(bySupplier[sk].revenueUsd + amtUsd);

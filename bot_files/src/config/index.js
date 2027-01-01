@@ -48,6 +48,15 @@ const TGSTOREX_API_KEY = String(process.env.TGSTOREX_API_KEY || "").trim();
 const TGSTOREX_CURRENCY = String(process.env.TGSTOREX_CURRENCY || "USD").trim().toUpperCase();
 const TGSTOREX_AUTH_MODE = String(process.env.TGSTOREX_AUTH_MODE || "bearer").trim().toLowerCase();
 const TGSTOREX_PROFIT_MARGIN_PERCENT = Math.max(0, Number(process.env.TGSTOREX_PROFIT_MARGIN_PERCENT || 25));
+const TGLION_API_URL = String(process.env.TGLION_API_URL || "https://tg-lion.net").trim().replace(/\/+$/, "");
+const TGLION_API_KEY = String(process.env.TGLION_API_KEY || "").trim();
+const TGLION_USER_ID = String(process.env.TGLION_USER_ID || process.env.TGLION_YOUR_ID || "").trim();
+const TGLION_NAME = String(process.env.TGLION_NAME || "Server 2").trim();
+const TGLION_CURRENCY = String(process.env.TGLION_CURRENCY || "USD").trim().toUpperCase();
+const WSNUMX_API_URL = String(process.env.WSNUMX_API_URL || "https://wsnumx.com/api").trim().replace(/\/+$/, "");
+const WSNUMX_API_KEY = String(process.env.WSNUMX_API_KEY || "").trim();
+const WSNUMX_NAME = String(process.env.WSNUMX_NAME || "Server 1").trim();
+const WSNUMX_CURRENCY = String(process.env.WSNUMX_CURRENCY || "USD").trim().toUpperCase();
 const SMS_WEBHOOK_TOKEN = String(process.env.SMS_WEBHOOK_TOKEN || "").trim();
 const JEEB_ACCOUNT_ID = String(process.env.JEEB_ACCOUNT_ID || "").trim();
 const JEEB_ALT_ACCOUNT_ID = String(process.env.JEEB_ALT_ACCOUNT_ID || "3093092").trim();
@@ -178,6 +187,15 @@ module.exports = {
   TGSTOREX_CURRENCY,
   TGSTOREX_AUTH_MODE,
   TGSTOREX_PROFIT_MARGIN_PERCENT,
+  TGLION_API_URL,
+  TGLION_API_KEY,
+  TGLION_USER_ID,
+  TGLION_NAME,
+  TGLION_CURRENCY,
+  WSNUMX_API_URL,
+  WSNUMX_API_KEY,
+  WSNUMX_NAME,
+  WSNUMX_CURRENCY,
   SMS_WEBHOOK_TOKEN,
   JEEB_ACCOUNT_ID,
   JEEB_ALT_ACCOUNT_ID,

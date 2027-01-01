@@ -415,11 +415,15 @@ async function sendSocialBoostServersMenu(bot, chatId, user, options = {}) {
 async function sendSocialBoostMenu(bot, chatId, user, options = {}) {
   const lang = getUserLang(user);
   const appStore = options.appStore || null;
-  const requestedServer = normalizeSmmServerKey(options.serverKey);
+  let requestedServer = normalizeSmmServerKey(options.serverKey);
+  const servers = getSmmServersCatalog(appStore, lang);
 
-  // Start customer Social Boost flow with Server 1 / Server 2 selection
   if (!requestedServer) {
-    return sendSocialBoostServersMenu(bot, chatId, user, options);
+    if (servers.length <= 1) {
+      requestedServer = servers[0]?.key || "s1";
+    } else {
+      return sendSocialBoostServersMenu(bot, chatId, user, options);
+    }
   }
 
   const serverLabel = getSmmServerLabel(requestedServer, lang);
@@ -431,7 +435,7 @@ async function sendSocialBoostMenu(bot, chatId, user, options = {}) {
           `🚀 <b>قسم رشق التطبيقات — ${escapeHtml(serverLabel)}</b>`,
           "━━━━━━━━━━━━━━━━━━━",
           "⚠️ لا توجد خدمات متاحة على هذا السيرفر حالياً.",
-          "💡 يمكنك اختيار السيرفر الآخر أو المحاولة بعد قليل.",
+          "💡 يرجى المحاولة بعد قليل أو مزامنة الخدمات من لوحة الإدارة.",
         ].join("\n")
       : `🚀 <b>Social Boost — ${escapeHtml(serverLabel)}</b>\n\nNo services are available on this server right now.`;
 
@@ -446,7 +450,12 @@ async function sendSocialBoostMenu(bot, chatId, user, options = {}) {
       ]);
     }
     keyboard.inline_keyboard.push([
-      { text: lang === "ar" ? "🔙 اختيار السيرفر" : "🔙 Select Server", callback_data: "service:social_boost" },
+      {
+        text: servers.length > 1
+          ? (lang === "ar" ? "🔙 اختيار السيرفر" : "🔙 Select Server")
+          : (lang === "ar" ? "🔙 رجوع" : "🔙 Back"),
+        callback_data: servers.length > 1 ? "service:social_boost" : "menu:digital_hub",
+      },
       { text: lang === "ar" ? "🏠 الرئيسية" : "🏠 Main", callback_data: "menu:main" },
     ]);
     return sendOrEditMessage(bot, chatId, emptyText, keyboard, options.messageId, "sendSocialBoostMenu.empty");
@@ -470,7 +479,7 @@ async function sendSocialBoostMenu(bot, chatId, user, options = {}) {
 async function sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, options = {}) {
   const lang = getUserLang(user);
   const appStore = options.appStore || null;
-  const serverKey = normalizeSmmServerKey(options.serverKey) || "s2";
+  const serverKey = normalizeSmmServerKey(options.serverKey) || "s1";
   const serverLabel = getSmmServerLabel(serverKey, lang);
   const platDef = getPlatformDef(platformKey);
   const categories = getSmmCategoriesForPlatform(appStore, platformKey, lang, serverKey);
@@ -536,7 +545,7 @@ async function sendSocialBoostCategoriesMenu(bot, chatId, user, platformKey, opt
 async function sendSocialBoostServicesMenu(bot, chatId, user, platformKey, categoryKey, options = {}) {
   const lang = getUserLang(user);
   const appStore = options.appStore || null;
-  const serverKey = normalizeSmmServerKey(options.serverKey) || "s2";
+  const serverKey = normalizeSmmServerKey(options.serverKey) || "s1";
   const serverLabel = getSmmServerLabel(serverKey, lang);
   const platDef = getPlatformDef(platformKey);
   const catDef = categoryKey === "all"
@@ -633,7 +642,7 @@ async function sendSocialBoostServiceDetails(bot, chatId, user, platformKey, cat
     );
   }
 
-  const serverKey = requestedSrv || cached.serverKey || "s2";
+  const serverKey = requestedSrv || normalizeSmmServerKey(cached.serverKey) || "s1";
   const serverLabel = getSmmServerLabel(serverKey, lang);
   const resolvedPlatformKey = platformKey || cached.platformKey || "telegram";
   const resolvedCategoryKey = categoryKey || cached.categoryKey || "members";
@@ -726,7 +735,7 @@ async function sendSocialBoostSearchResults(bot, chatId, user, queryText, option
 
   clearUserState(user.userId);
   const rows = results.map((s) => {
-    const srvKey = s.serverKey || serverKey || "s2";
+    const srvKey = normalizeSmmServerKey(s.serverKey) || serverKey || "s1";
     const srvTag = getSmmServerLabel(srvKey, lang);
     const label = sanitizePublicSmmText(lang === "ar" ? (s.publicNameAr || s.nameAr) : (s.publicNameEn || s.nameEn), lang === "ar" ? "خدمة رشق" : "Boost Service");
     return [{
@@ -931,7 +940,7 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
       }
 
       const cached = getCachedSmmServiceById(state.serviceId, appStore);
-      const serverKey = normalizeSmmServerKey(state.serverKey) || cached?.serverKey || "s2";
+      const serverKey = normalizeSmmServerKey(state.serverKey) || normalizeSmmServerKey(cached?.serverKey) || "s1";
       const serverLabel = getSmmServerLabel(serverKey, lang);
       const estimatedTime = resolveServiceEstimatedTime(cached, lang).text;
       const min = Number(cached?.min || 10) || 10;
@@ -1000,7 +1009,7 @@ async function handleSocialBoostTextInput(bot, msg, appStore) {
         return true;
       }
 
-      const serverKey = normalizeSmmServerKey(state.serverKey) || cached.serverKey || "s2";
+      const serverKey = normalizeSmmServerKey(state.serverKey) || normalizeSmmServerKey(cached.serverKey) || "s1";
       const serverLabel = getSmmServerLabel(serverKey, lang);
       const initialEtaInfo = resolveServiceEstimatedTime(cached, lang);
       const estimatedTime = initialEtaInfo.text;

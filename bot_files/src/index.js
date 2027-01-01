@@ -180,7 +180,8 @@ const {
   startSmsPoller,
 } = require("./services/telegramReadyService");
 const tgstorexService = require("./services/tgstorexService");
-const stormService = require("./services/stormService");
+const tgLionService = require("./services/tgLionService");
+const wsnumxService = require("./services/wsnumxService");
 
 if (!BOT_TOKEN) {
   throw new Error("BOT_TOKEN is missing. Add it to your environment before starting the bot.");
@@ -1882,7 +1883,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           .map((cached) => {
             const unit = Number(cached?.pricePerUnitRub || 0);
             const per1k = Number(cached?.pricePer1000Rub || 0);
-            const srvKey = cached.serverKey || "s2";
+            const srvKey = normalizeSmmServerKey(cached.serverKey) || "s1";
             return {
               id: String(cached.serviceId),
               serverKey: srvKey,
@@ -1963,7 +1964,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               }));
               return;
             }
-            const serverKey = requestedSrv || cached.serverKey || "s2";
+            const serverKey = requestedSrv || normalizeSmmServerKey(cached.serverKey) || "s1";
             const order = await createSmmOrder({ serviceId, link, quantity, appStore, serverKey });
             if (!order?.success) {
               res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
@@ -1971,8 +1972,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 ok: false,
                 error: "order_unavailable",
                 message: reqLang === "en"
-                  ? "Order could not be processed right now. Try again or pick the other server."
-                  : "تعذر تنفيذ الطلب حالياً، يرجى المحاولة لاحقاً أو اختيار السيرفر الآخر.",
+                  ? "Order could not be processed right now. Please try again shortly."
+                  : "تعذر تنفيذ الطلب حالياً، يرجى المحاولة مرة أخرى بعد قليل.",
               }));
               return;
             }
@@ -3083,15 +3084,19 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             let chosenProvider = orderedProviders[0] || "";
             let activationId = "";
             let phoneNumber = "";
-            let isStormOrder = false;
+            let rawPhone = "";
             let isTgstorexOrder = false;
+            let isTgLionOrder = false;
+            let isWsnumxOrder = false;
             let tgstorexItemId = "";
-            let stormOrderStatus = "";
-            let stormTwoFa = null;
-            let stormClientRef = "";
+            let providerOrderStatus = "";
+            let orderTwoFa = null;
+            let orderClientRef = "";
 
             for (const provKey of orderedProviders) {
-              const provObj = getSmsProvider(provKey) || {};
+              const provObj = (svcCode === "wa"
+                ? (appStore?.getWaReadyProvider?.(provKey) || getSmsProvider(provKey))
+                : (appStore?.getTgReadyProvider?.(provKey) || getSmsProvider(provKey))) || {};
               if (tgstorexService.isTgstorexProvider(provObj)) {
                 const ref = `topsim_${svcCode}_${verifiedUserId}_${Date.now()}`;
                 const buyRes = await tgstorexService.buyReadyNumber(svcCode, provObj, {
@@ -3107,32 +3112,48 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                   phoneNumber = buyRes.phoneNumber;
                   isTgstorexOrder = true;
                   tgstorexItemId = buyRes.orderItemId || "";
-                  stormOrderStatus = buyRes.status;
-                  stormTwoFa = buyRes.twoFactorPassword || null;
-                  stormClientRef = buyRes.idempotencyKey || ref;
+                  providerOrderStatus = buyRes.status || "";
+                  orderTwoFa = buyRes.twoFactorPassword || null;
+                  orderClientRef = buyRes.idempotencyKey || ref;
                   break;
                 }
                 if (["INSUFFICIENT_BALANCE", "PRICE_CHANGED", "RATE_LIMITED", "UNAUTHORIZED", "INVALID_COUNTRY"].includes(buyRes.code)) break;
                 continue;
               }
-              if (stormService.isStormProvider(provObj)) {
-                const ref = `topsim_${svcCode}_${verifiedUserId}_${Date.now()}`;
-                const buyRes = await stormService.buyNumber(svcCode, provObj, {
+              if (tgLionService.isTgLionProvider(provObj)) {
+                const buyRes = await tgLionService.buyReadyNumber(provObj, {
                   countryId: chosen.id,
+                  countryIso: chosen.code,
                   maxPriceUsd: chosen.supplierUsd,
-                  clientRef: ref,
                 });
                 if (buyRes.ok && buyRes.orderId) {
                   chosenProvider = provKey;
                   activationId = buyRes.orderId;
                   phoneNumber = buyRes.phoneNumber;
-                  isStormOrder = true;
-                  stormOrderStatus = buyRes.status;
-                  stormTwoFa = buyRes.twoFactorPassword || null;
-                  stormClientRef = buyRes.clientRef || ref;
+                  rawPhone = buyRes.rawPhone || "";
+                  isTgLionOrder = true;
+                  providerOrderStatus = buyRes.status || "waiting";
+                  orderTwoFa = buyRes.twoFactorPassword || null;
                   break;
                 }
-                if (["INSUFFICIENT_BALANCE", "PRICE_CHANGED", "SERVICE_DISABLED", "ORDERS_PAUSED", "RATE_LIMITED"].includes(buyRes.code)) break;
+                if (["INSUFFICIENT_BALANCE", "PRICE_CHANGED", "RATE_LIMITED", "UNAUTHORIZED", "INVALID_COUNTRY"].includes(buyRes.code)) break;
+                continue;
+              }
+              if (wsnumxService.isWsnumxProvider(provObj)) {
+                const buyRes = await wsnumxService.buyReadyNumber(provObj, {
+                  countryId: chosen.id,
+                  countryIso: chosen.code,
+                });
+                if (buyRes.ok && buyRes.orderId) {
+                  chosenProvider = provKey;
+                  activationId = buyRes.orderId;
+                  phoneNumber = buyRes.phoneNumber;
+                  rawPhone = buyRes.rawPhone || "";
+                  isWsnumxOrder = true;
+                  providerOrderStatus = buyRes.status || "waiting";
+                  break;
+                }
+                if (["INSUFFICIENT_BALANCE", "RATE_LIMITED", "UNAUTHORIZED", "INVALID_COUNTRY"].includes(buyRes.code)) break;
                 continue;
               }
               try {
@@ -3173,11 +3194,12 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               amount: priceRub,
               amountUsd: priceUsd,
               currency: "USD",
-              status: stormOrderStatus === "review" ? "review" : "pending",
+              status: providerOrderStatus === "review" ? "review" : "pending",
               details: {
                 activationId,
                 orderItemId: tgstorexItemId || undefined,
                 number: phoneNumber,
+                rawPhone: rawPhone || undefined,
                 countryId: chosen.id,
                 countryName: chosen.name_ar,
                 flag: chosen.flag,
@@ -3188,10 +3210,11 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 profitRub,
                 providerKey: chosenProvider,
                 service: svcCode,
-                isStorm: isStormOrder,
                 isTgstorex: isTgstorexOrder,
-                clientRef: stormClientRef || undefined,
-                twoFactorPassword: stormTwoFa || undefined,
+                isTgLion: isTgLionOrder,
+                isWsnumx: isWsnumxOrder,
+                clientRef: orderClientRef || undefined,
+                twoFactorPassword: orderTwoFa || undefined,
               },
             });
 
@@ -3206,7 +3229,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                   `🧾 <b>Order ID:</b> <code>${escapeHtml(activationId)}</code>`,
                   `🌍 <b>Country:</b> ${chosen.flag} ${cName}`,
                   `📞 <b>Number:</b> <code>+${phoneNumber}</code>`,
-                  ...(stormTwoFa ? [`🔐 <b>2FA Password:</b> <code>${escapeHtml(stormTwoFa)}</code>`] : []),
+                  ...(orderTwoFa ? [`🔐 <b>2FA Password:</b> <code>${escapeHtml(orderTwoFa)}</code>`] : []),
                   `💰 <b>Price:</b> <code>$${priceUsd.toFixed(2)} USD</code>`,
                   "━━━━━━━━━━━━━━━━━━━━",
                   `💡 <i>Request your code inside ${appShortLabel} — SMS arrives here automatically!</i>`,
@@ -3218,28 +3241,28 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                   `🧾 <b>رقم الطلب:</b> <code>${escapeHtml(activationId)}</code>`,
                   `🌍 <b>الدولة:</b> ${chosen.flag} ${cName}`,
                   `📞 <b>الرقم:</b> <code>+${phoneNumber}</code>`,
-                  ...(stormTwoFa ? [`🔐 <b>كلمة مرور 2FA:</b> <code>${escapeHtml(stormTwoFa)}</code>`] : []),
+                  ...(orderTwoFa ? [`🔐 <b>كلمة مرور 2FA:</b> <code>${escapeHtml(orderTwoFa)}</code>`] : []),
                   `💰 <b>السعر:</b> <code>$${priceUsd.toFixed(2)} USD</code>`,
                   "━━━━━━━━━━━━━━━━━━━━",
                   `💡 <i>اطلب الكود من داخل ${appShortLabel} وسيصلك هنا تلقائياً!</i>`,
                 ].join("\n");
 
+            const receiptRows = [
+              [
+                { text: isEn ? "📋 Copy Number" : "📋 نسخ الرقم", callback_data: `${meta.prefix}:copy:${phoneNumber}` },
+                { text: isEn ? "🔄 Check Code Now" : "🔄 جلب الكود الآن", callback_data: `${meta.prefix}:check:${chosenProvider}:${activationId}:${priceRub}` },
+              ],
+            ];
+            if (isTgstorexOrder) {
+              receiptRows.push([{ text: isEn ? "🔁 Resend Code" : "🔁 إعادة إرسال الكود", callback_data: `tg_ready:resend:${chosenProvider}:${activationId}` }]);
+            } else if (!isTgLionOrder) {
+              receiptRows.push([{ text: isEn ? "❌ Cancel & Refund" : "❌ إلغاء واسترجاع الرصيد", callback_data: `${meta.prefix}:cancel:${chosenProvider}:${activationId}:${priceRub}` }]);
+            }
+
             const sentBot = await safeTelegramCall("webapp.ready.sendReceipt", () =>
               bot.sendMessage(verifiedUserId, botMsg, {
                 parse_mode: "HTML",
-                reply_markup: {
-                  inline_keyboard: [
-                    [
-                      { text: isEn ? "📋 Copy Number" : "📋 نسخ الرقم", callback_data: `${meta.prefix}:copy:${phoneNumber}` },
-                      { text: isEn ? "🔄 Check Code Now" : "🔄 جلب الكود الآن", callback_data: `${meta.prefix}:check:${chosenProvider}:${activationId}:${priceRub}` },
-                    ],
-                    isTgstorexOrder
-                      ? [{ text: isEn ? "🔁 Resend Code" : "🔁 إعادة إرسال الكود", callback_data: `tg_ready:resend:${chosenProvider}:${activationId}` }]
-                      : (isStormOrder && svcCode === "tg"
-                        ? [{ text: isEn ? "🚪 Logout Number Session" : "🚪 إنهاء جلسة الرقم (Logout)", callback_data: `tg_ready:logout:${chosenProvider}:${activationId}` }]
-                        : [{ text: isEn ? "❌ Cancel & Refund" : "❌ إلغاء واسترجاع الرصيد", callback_data: `${meta.prefix}:cancel:${chosenProvider}:${activationId}:${priceRub}` }]),
-                  ],
-                },
+                reply_markup: { inline_keyboard: receiptRows },
               })
             );
             startSmsPoller(
@@ -3256,9 +3279,13 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               purchaseTx?.id,
               appContext,
               `$${priceUsd.toFixed(2)}`,
-              isStormOrder,
-              isTgstorexOrder,
-              tgstorexItemId
+              {
+                isTgstorexOrder,
+                isTgLionOrder,
+                isWsnumxOrder,
+                tgstorexItemId,
+                rawPhone,
+              }
             );
 
             const after = appStore.findUserById(verifiedUserId);
@@ -3267,16 +3294,16 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               orderId: activationId,
               activationId,
               number: phoneNumber ? `+${phoneNumber}` : "",
-              twoFactorPassword: stormTwoFa || null,
+              twoFactorPassword: orderTwoFa || null,
               countryName: cName,
               flag: chosen.flag || "🌍",
               priceUsd,
               providerKey: chosenProvider,
               service: svcCode,
-              status: stormOrderStatus === "review" ? "review" : "waiting",
+              status: providerOrderStatus === "review" ? "review" : "waiting",
               canResend: isTgstorexOrder,
-              canLogout: isStormOrder && svcCode === "tg",
-              canCancel: !isTgstorexOrder && !(isStormOrder && svcCode === "tg"),
+              canLogout: false,
+              canCancel: !isTgstorexOrder && !isTgLionOrder,
               balanceDisplay: formatUserBalance(after),
               message: isEn ? "✅ Number ready! Enter it in the app to receive your code live below." : "✅ الرقم جاهز! أدخله في التطبيق وسيظهر كود التفعيل هنا تلقائياً.",
             });
@@ -3675,11 +3702,15 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
         }
 
         const existingTx = appStore.getLatestTransactionByActivationId(activationId);
-        const providerKey = String(existingTx?.details?.providerKey || "tgstorex");
+        const providerKey = String(existingTx?.details?.providerKey || "tg_tgstorex");
         const svcCode = String(existingTx?.details?.service || "tg");
-        const provObj = getSmsProvider(providerKey) || {};
+        const provObj = (svcCode === "wa"
+          ? (appStore?.getWaReadyProvider?.(providerKey) || getSmsProvider(providerKey))
+          : (appStore?.getTgReadyProvider?.(providerKey) || getSmsProvider(providerKey))) || {};
         const isTgx = tgstorexService.isTgstorexProvider(provObj) || Boolean(existingTx?.details?.isTgstorex);
-        const isStorm = stormService.isStormProvider(provObj) || Boolean(existingTx?.details?.isStorm);
+        const isTgLion = tgLionService.isTgLionProvider(provObj) || Boolean(existingTx?.details?.isTgLion);
+        const isWsnumx = wsnumxService.isWsnumxProvider(provObj) || Boolean(existingTx?.details?.isWsnumx);
+        const rawPhone = String(existingTx?.details?.rawPhone || "");
 
         await withUserLock(verifiedUserId, async () => {
           if (action === "resend") {
@@ -3705,34 +3736,29 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             return;
           }
 
-          if (action === "logout") {
-            const resOut = await stormService.logoutTgOrder(provObj, activationId);
-            if (!resOut.ok) {
-              sendJson(res, 400, { ok: false, message: isEn ? "Failed to logout session." : "تعذر تسجيل الخروج." });
-              return;
-            }
-            if (existingTx?.id) appStore.updateTransactionById(existingTx.id, { status: "logged_out" });
-            sendJson(res, 200, {
-              ok: true,
-              status: "logged_out",
-              message: isEn ? "✅ Session logged out." : "✅ تم إنهاء جلسة الرقم بنجاح.",
-            });
-            return;
-          }
-
           if (action === "cancel") {
             if (existingTx && ["cancelled", "refunded", "completed"].includes(String(existingTx.status || "").toLowerCase())) {
               sendJson(res, 400, { ok: false, message: isEn ? "Order cannot be canceled now." : "لا يمكن إلغاء هذا الطلب." });
               return;
             }
-            if (!peekRefundable(appStore, activationId, verifiedUserId) || isTgx || (isStorm && svcCode === "tg")) {
-              sendJson(res, 400, { ok: false, message: isEn ? "Cancellation is not allowed for this number." : "هذا الرقم لا يدعم الإلغاء بعد استخراجه." });
+            if (!peekRefundable(appStore, activationId, verifiedUserId) || isTgx || isTgLion) {
+              sendJson(res, 400, { ok: false, message: isEn ? "Cancellation is not allowed for this number." : "هذا الرقم لا يدعم الإلغاء اليدوي بعد استخراجه." });
               return;
             }
-            if (isStorm && svcCode === "wa") {
-              const cRes = await stormService.cancelWaOrder(provObj, activationId);
-              if (!cRes.ok || (!cRes.refunded && !["cancelled", "expired", "failed"].includes(cRes.orderStatus))) {
-                sendJson(res, 400, { ok: false, message: isEn ? "Wait until cooldown completes to cancel." : "يرجى الانتظار حتى انتهاء المهلة لإتمام الإلغاء." });
+            if (isWsnumx) {
+              const st = await wsnumxService.getOrderStatus(activationId, provObj, { rawPhone });
+              if (st.ok && st.code) {
+                if (existingTx?.id) appStore.updateTransactionById(existingTx.id, { status: "completed", code: st.code });
+                sendJson(res, 400, { ok: false, message: isEn ? `Code already arrived: ${st.code}` : `وصل الكود بالفعل: ${st.code}` });
+                return;
+              }
+              if (!st.ok || !st.refunded) {
+                sendJson(res, 400, {
+                  ok: false,
+                  message: isEn
+                    ? "Refunds are processed automatically if no code arrives before the number expires."
+                    : "يتم استرجاع الرصيد تلقائياً عند انتهاء صلاحية الرقم إذا لم يصل الكود.",
+                });
                 return;
               }
             } else {
@@ -3748,13 +3774,13 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               return;
             }
             const refundUsd = Number(existingTx?.details?.priceUsd || (claimed.amount / Math.max(1, RUB_PER_USD)).toFixed(2));
-            appStore.updateTransactionById(claimed.tx.id, { status: "cancelled" });
+            appStore.updateTransactionById(claimed.tx.id, { status: isWsnumx ? "refunded" : "cancelled" });
             appStore.addUsdBalance(verifiedUserId, refundUsd);
             if (appStore.decrementTransactions) appStore.decrementTransactions(verifiedUserId);
             const after = appStore.findUserById(verifiedUserId);
             sendJson(res, 200, {
               ok: true,
-              status: "cancelled",
+              status: isWsnumx ? "refunded" : "cancelled",
               refunded: true,
               refundedUsd: refundUsd,
               balanceDisplay: formatUserBalance(after),
@@ -3787,14 +3813,78 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             });
             return;
           }
-          if (isStorm) {
-            const st = await stormService.getOrderStatus(provObj, activationId, { serviceCode: svcCode });
-            if (st.code && existingTx?.id) appStore.updateTransactionById(existingTx.id, { status: "completed", code: st.code });
+          if (isTgLion) {
+            const st = await tgLionService.getOrderStatus(activationId, provObj);
+            if (st.code && existingTx?.id) {
+              appStore.updateTransactionById(existingTx.id, {
+                status: "completed",
+                code: st.code,
+                details: {
+                  ...(existingTx.details || {}),
+                  ...(st.twoFactorPassword ? { twoFactorPassword: st.twoFactorPassword } : {}),
+                },
+              });
+            }
+            if (st.ok && st.refunded && existingTx && !["cancelled", "refunded", "completed"].includes(String(existingTx.status || "").toLowerCase())) {
+              const claimed = claimRefund(appStore, activationId, verifiedUserId);
+              if (claimed) {
+                const refundUsd = Number(existingTx?.details?.priceUsd || (claimed.amount / Math.max(1, RUB_PER_USD)).toFixed(2));
+                appStore.updateTransactionById(claimed.tx.id, { status: "refunded" });
+                appStore.addUsdBalance(verifiedUserId, refundUsd);
+                if (appStore.decrementTransactions) appStore.decrementTransactions(verifiedUserId);
+                const after = appStore.findUserById(verifiedUserId);
+                sendJson(res, 200, {
+                  ok: true,
+                  status: "refunded",
+                  refunded: true,
+                  refundedUsd: refundUsd,
+                  balanceDisplay: formatUserBalance(after),
+                  code: "",
+                  twoFactorPassword: null,
+                  message: isEn ? `⚠️ Number expired and $${refundUsd.toFixed(2)} USD refunded.` : `⚠️ انتهت مهلة الرقم وتم استرجاع $${refundUsd.toFixed(2)} USD لرصيدك.`,
+                });
+                return;
+              }
+            }
             sendJson(res, 200, {
               ok: true,
               status: st.code ? "completed" : (st.orderStatus || "waiting"),
               code: st.code || "",
               twoFactorPassword: st.twoFactorPassword || existingTx?.details?.twoFactorPassword || null,
+            });
+            return;
+          }
+          if (isWsnumx) {
+            const st = await wsnumxService.getOrderStatus(activationId, provObj, { rawPhone });
+            if (st.code && existingTx?.id) {
+              appStore.updateTransactionById(existingTx.id, { status: "completed", code: st.code });
+            }
+            if (st.ok && st.refunded && existingTx && !["cancelled", "refunded", "completed"].includes(String(existingTx.status || "").toLowerCase())) {
+              const claimed = claimRefund(appStore, activationId, verifiedUserId);
+              if (claimed) {
+                const refundUsd = Number(existingTx?.details?.priceUsd || (claimed.amount / Math.max(1, RUB_PER_USD)).toFixed(2));
+                appStore.updateTransactionById(claimed.tx.id, { status: "refunded" });
+                appStore.addUsdBalance(verifiedUserId, refundUsd);
+                if (appStore.decrementTransactions) appStore.decrementTransactions(verifiedUserId);
+                const after = appStore.findUserById(verifiedUserId);
+                sendJson(res, 200, {
+                  ok: true,
+                  status: "refunded",
+                  refunded: true,
+                  refundedUsd: refundUsd,
+                  balanceDisplay: formatUserBalance(after),
+                  code: "",
+                  twoFactorPassword: null,
+                  message: isEn ? `⚠️ Number expired and $${refundUsd.toFixed(2)} USD refunded.` : `⚠️ انتهت صلاحية الرقم وتم استرجاع $${refundUsd.toFixed(2)} USD لرصيدك.`,
+                });
+                return;
+              }
+            }
+            sendJson(res, 200, {
+              ok: true,
+              status: st.code ? "completed" : (st.orderStatus || "waiting"),
+              code: st.code || "",
+              twoFactorPassword: null,
             });
             return;
           }
@@ -4242,7 +4332,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
             const filtered = rawCatalog
               .filter((svc) => {
                 if (!svc) return false;
-                const sKey = normalizeSmmServerKey(svc.serverKey) || "s2";
+                const sKey = normalizeSmmServerKey(svc.serverKey) || "s1";
                 if (serverFilter && sKey !== serverFilter) return false;
                 if (platformFilter && String(svc.platformKey || "").toLowerCase() !== platformFilter) return false;
                 if (categoryFilter && String(svc.categoryKey || "").toLowerCase() !== categoryFilter) return false;
@@ -4254,7 +4344,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               })
               .slice(0, 500)
               .map((svc) => {
-                const sKey = normalizeSmmServerKey(svc.serverKey) || "s2";
+                const sKey = normalizeSmmServerKey(svc.serverKey) || "s1";
                 const basePer1k = Number(svc.pricePer1000Rub || (Number(svc.pricePerUnitRub || 0) * 1000));
                 const pricePer1k = Math.max(0.01, Number((basePer1k * discountFactor).toFixed(2)));
                 const basePer1kUsd = Number(svc.sellUsdPer1000 || (pricePer1k / rubRateApi));
@@ -4355,7 +4445,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 return;
               }
 
-              const serverKey = requestedSrv || normalizeSmmServerKey(cached.serverKey) || "s2";
+              const serverKey = requestedSrv || normalizeSmmServerKey(cached.serverKey) || "s1";
               const order = await createSmmOrder({ serviceId, link, quantity, appStore, serverKey });
               if (!order?.success) {
                 sendApiJson(502, {
@@ -4381,7 +4471,7 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
                 ? Math.max(0, Number((total - supplierCostUsd * rubRateApi).toFixed(2)))
                 : (smmMargin > 0 ? Math.max(0, Number((total - total / (1 + smmMargin / 100)).toFixed(2))) : 0);
 
-              const finalServerKey = normalizeSmmServerKey(order.serverKey || serverKey) || "s2";
+              const finalServerKey = normalizeSmmServerKey(order.serverKey || serverKey) || "s1";
               const finalServerLabelAr = getSmmServerLabel(finalServerKey, "ar");
               const safeServiceName = sanitizePublicSmmText(cached.publicNameAr || cached.nameAr || cached.name, "خدمة رشق");
               const liveEtaAr = await fetchLiveEstimatedTimeForService(
@@ -4485,8 +4575,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               ok: true,
               currency: "USD",
               order_id: formatBoostOrderDisplayId(tx.id),
-              server_key: normalizeSmmServerKey(tx.serverKey) || "s2",
-              server_label: getSmmServerLabel(tx.serverKey || "s2", getUserLang(apiUser)),
+              server_key: normalizeSmmServerKey(tx.serverKey) || "s1",
+              server_label: getSmmServerLabel(normalizeSmmServerKey(tx.serverKey) || "s1", getUserLang(apiUser)),
               service_name: sanitizePublicSmmText(tx.serviceName, "خدمة رشق"),
               quantity: Number(tx.quantity || 0),
               charged_usd: chargedUsd,
@@ -4535,8 +4625,8 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               .map((tx) => ({
                 order_id: formatBoostOrderDisplayId(tx.id),
                 source: tx.source === "api" ? "api" : "bot",
-                server_key: normalizeSmmServerKey(tx.serverKey) || "s2",
-                server_label: getSmmServerLabel(tx.serverKey || "s2", getUserLang(apiUser)),
+                server_key: normalizeSmmServerKey(tx.serverKey) || "s1",
+                server_label: getSmmServerLabel(normalizeSmmServerKey(tx.serverKey) || "s1", getUserLang(apiUser)),
                 service_name: sanitizePublicSmmText(tx.serviceName, "خدمة رشق"),
                 quantity: Number(tx.quantity || 0),
                 charged_usd: Number(tx.amountUsd || (Number(tx.amount || 0) / rubRateApi).toFixed(2)),
