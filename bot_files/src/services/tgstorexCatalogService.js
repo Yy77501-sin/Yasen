@@ -306,26 +306,17 @@ function startTgstorexAutoSync() {
 function buildSlidingPageRows(prefix, page, totalPages, isEn) {
   if (totalPages <= 1) return [];
   const rows = [];
-  const windowSize = 5;
-  let start = Math.max(0, page - Math.floor(windowSize / 2));
-  let end = Math.min(totalPages, start + windowSize);
-  if (end - start < windowSize) start = Math.max(0, end - windowSize);
-
-  const numRow = [];
-  for (let p = start; p < end; p++) {
-    numRow.push({
-      text: p === page ? `[${p + 1}]` : `${p + 1}`,
-      callback_data: `${prefix}:${p}`,
-    });
-  }
-  rows.push(numRow);
-
-  if (totalPages > windowSize || page > 0 || page < totalPages - 1) {
-    const navRow = [];
-    if (page > 0) navRow.push({ text: isEn ? "⬅️ Prev" : "⬅️ السابق", callback_data: `${prefix}:${page - 1}` });
-    navRow.push({ text: `📄 ${page + 1} / ${totalPages}`, callback_data: "noop" });
-    if (page < totalPages - 1) navRow.push({ text: isEn ? "Next ➡️" : "التالي ➡️", callback_data: `${prefix}:${page + 1}` });
-    rows.push(navRow);
+  const MAX_PER_ROW = 8;
+  for (let start = 0; start < totalPages; start += MAX_PER_ROW) {
+    const numRow = [];
+    const end = Math.min(totalPages, start + MAX_PER_ROW);
+    for (let p = start; p < end; p++) {
+      numRow.push({
+        text: p === page ? `[${p + 1}]` : `${p + 1}`,
+        callback_data: `${prefix}:${p}`,
+      });
+    }
+    rows.push(numRow);
   }
   return rows;
 }
@@ -440,6 +431,9 @@ async function sendTgstorexHubMenu(bot, chatId, user, { messageId = null, appSto
 async function sendTopupCategoryMenu(bot, chatId, user, catKey, page = 0, { messageId = null } = {}) {
   const lang = getUserLang(user);
   const isEn = lang === "en";
+  if (!isFresh() && tgstorex.isTgstorexConfigured()) {
+    await syncAllTgstorexServices({ force: false }).catch(() => {});
+  }
   const list = Array.isArray(syncStore[catKey]) ? syncStore[catKey] : [];
   const meta = CAT_META[catKey] || CAT_META.games;
   const catShort = CAT_TO_SHORT[catKey] || "g";
@@ -449,14 +443,14 @@ async function sendTopupCategoryMenu(bot, chatId, user, catKey, page = 0, { mess
       bot,
       chatId,
       isEn
-        ? `${meta.icon} <b>${meta.en}</b>\n${FRAME}\nNo services synced in this section yet.`
+        ? `${meta.icon} <b>${meta.en}</b>\n${FRAME}\nNo services available in this section right now.`
         : `${meta.icon} <b>${meta.ar}</b>\n${FRAME}\nلا توجد خدمات متوفرة في هذا القسم حالياً.`,
       {
         inline_keyboard: [
           ...(isAdminUser(user?.userId || chatId)
             ? [[{ text: isEn ? "🔄 Sync Now" : "🔄 مزامنة الآن", callback_data: "tgx:sync" }]]
             : []),
-          [{ text: isEn ? "🔙 Back to Catalog" : "🔙 رجوع إلى الكتالوج", callback_data: "tgx:hub" }],
+          [{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }],
         ],
       },
       messageId,
@@ -484,7 +478,7 @@ async function sendTopupCategoryMenu(bot, chatId, user, catKey, page = 0, { mess
   }
 
   rows.push(...buildSlidingPageRows(`tgx:cat:${catKey}`, safePage, totalPages, isEn));
-  rows.push([{ text: isEn ? "🔙 Back to Catalog" : "🔙 رجوع إلى الكتالوج", callback_data: "tgx:hub" }]);
+  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]);
 
   const text = isEn
     ? `${meta.icon} <b>${meta.en}</b> (${list.length} services)\n${FRAME}\nPage ${safePage + 1} of ${totalPages} — Select a service:`
@@ -638,6 +632,9 @@ async function promptNextFieldOrConfirm(bot, chatId, user, draft, { messageId = 
 async function sendSubscriptionsMenu(bot, chatId, user, page = 0, { messageId = null, appStore = null } = {}) {
   const lang = getUserLang(user);
   const isEn = lang === "en";
+  if (!isFresh() && tgstorex.isTgstorexConfigured()) {
+    await syncAllTgstorexServices({ force: false }).catch(() => {});
+  }
   const list = syncStore.subscriptions || [];
 
   if (list.length === 0) {
@@ -645,14 +642,14 @@ async function sendSubscriptionsMenu(bot, chatId, user, page = 0, { messageId = 
       bot,
       chatId,
       isEn
-        ? `💻 <b>Digital Subscriptions</b>\n${FRAME}\nNo subscriptions synced yet.`
+        ? `💻 <b>Digital Subscriptions</b>\n${FRAME}\nNo subscriptions available right now.`
         : `💻 <b>الاشتراكات الرقمية</b>\n${FRAME}\nلا توجد اشتراكات متوفرة حالياً.`,
       {
         inline_keyboard: [
           ...(isAdminUser(user?.userId || chatId)
             ? [[{ text: isEn ? "🔄 Sync Now" : "🔄 مزامنة الآن", callback_data: "tgx:sync" }]]
             : []),
-          [{ text: isEn ? "🔙 Back to Catalog" : "🔙 رجوع إلى الكتالوج", callback_data: "tgx:hub" }],
+          [{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }],
         ],
       },
       messageId,
@@ -679,7 +676,7 @@ async function sendSubscriptionsMenu(bot, chatId, user, page = 0, { messageId = 
   });
 
   rows.push(...buildSlidingPageRows("tgx:cat:subs", safePage, totalPages, isEn));
-  rows.push([{ text: isEn ? "🔙 Back to Catalog" : "🔙 رجوع إلى الكتالوج", callback_data: "tgx:hub" }]);
+  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]);
 
   const text = isEn
     ? `💻 <b>Digital Subscriptions</b> (${list.length})\n${FRAME}\nPage ${safePage + 1} of ${totalPages} — Select a subscription:`
@@ -745,6 +742,9 @@ async function sendSubscriptionDetails(bot, chatId, user, absIdx, retPage = 0, {
 async function sendSessionsMenu(bot, chatId, user, page = 0, { messageId = null, appStore = null } = {}) {
   const lang = getUserLang(user);
   const isEn = lang === "en";
+  if (!isFresh() && tgstorex.isTgstorexConfigured()) {
+    await syncAllTgstorexServices({ force: false }).catch(() => {});
+  }
   const list = syncStore.sessions || [];
 
   if (list.length === 0) {
@@ -754,7 +754,7 @@ async function sendSessionsMenu(bot, chatId, user, page = 0, { messageId = null,
       isEn
         ? `🔐 <b>Telegram Sessions</b>\n${FRAME}\nNo sessions available in stock right now.`
         : `🔐 <b>جلسات تيليجرام</b>\n${FRAME}\nلا توجد جلسات متوفرة في المخزون حالياً.`,
-      { inline_keyboard: [[{ text: isEn ? "🔙 Back to Catalog" : "🔙 رجوع إلى الكتالوج", callback_data: "tgx:hub" }]] },
+      { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
       messageId,
       "tgx.sess.empty"
     );
@@ -784,7 +784,7 @@ async function sendSessionsMenu(bot, chatId, user, page = 0, { messageId = null,
   }
 
   rows.push(...buildSlidingPageRows("tgx:cat:sess", safePage, totalPages, isEn));
-  rows.push([{ text: isEn ? "🔙 Back to Catalog" : "🔙 رجوع إلى الكتالوج", callback_data: "tgx:hub" }]);
+  rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]);
 
   const text = isEn
     ? `🔐 <b>Telegram Sessions</b> (${list.length} countries)\n${FRAME}\nPage ${safePage + 1} of ${totalPages} — Select a country:`
@@ -857,7 +857,7 @@ async function executeTopupOrder(bot, chatId, user, messageId, appStore) {
         bot,
         chatId,
         isEn ? "❌ Could not deduct balance." : "❌ تعذر خصم الرصيد حالياً.",
-        { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "tgx:hub" }]] },
+        { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
         messageId,
         "tgx.topup.deductFail"
       );
@@ -900,7 +900,7 @@ async function executeTopupOrder(bot, chatId, user, messageId, appStore) {
         isEn
           ? `❌ <b>Order failed</b>\n${FRAME}\n${safeErr}\n♻️ <b>${formatPriceUsd(totalUsd)} refunded automatically.</b>`
           : `❌ <b>تعذر تنفيذ الطلب حالياً</b>\n${FRAME}\n${safeErr}\n♻️ <b>تم إعادة ${formatPriceUsd(totalUsd)} إلى رصيدك تلقائياً.</b>`,
-        { inline_keyboard: [[{ text: isEn ? "🔙 Back to Catalog" : "🔙 رجوع إلى الكتالوج", callback_data: "tgx:hub" }]] },
+        { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
         messageId,
         "tgx.topup.failed"
       );
@@ -942,7 +942,7 @@ async function executeTopupOrder(bot, chatId, user, messageId, appStore) {
       bot,
       chatId,
       receipt,
-      { inline_keyboard: [[{ text: isEn ? "🛍️ Back to Catalog" : "🛍️ العودة للكتالوج", callback_data: "tgx:hub" }]] },
+      { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
       messageId,
       "tgx.topup.ok"
     );
@@ -983,7 +983,7 @@ async function executeSubscriptionOrder(bot, chatId, user, messageId, appStore) 
         bot,
         chatId,
         isEn ? "❌ Could not deduct balance." : "❌ تعذر خصم الرصيد حالياً.",
-        { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "tgx:hub" }]] },
+        { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
         messageId,
         "tgx.sub.deductFail"
       );
@@ -1065,7 +1065,7 @@ async function executeSubscriptionOrder(bot, chatId, user, messageId, appStore) 
       bot,
       chatId,
       receipt,
-      { inline_keyboard: [[{ text: isEn ? "🛍️ Back to Catalog" : "🛍️ العودة للكتالوج", callback_data: "tgx:hub" }]] },
+      { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
       messageId,
       "tgx.sub.ok"
     );
@@ -1177,7 +1177,7 @@ async function executeSessionOrder(bot, chatId, user, iso, retPage, messageId, a
             res.phoneNumber ? `📱 الرقم: <code>+${escapeHtml(res.phoneNumber)}</code>` : null,
             delivery ? `${FRAME}\n${delivery}` : null,
           ].filter(Boolean).join("\n"),
-      { inline_keyboard: [[{ text: isEn ? "🛍️ Back to Catalog" : "🛍️ العودة للكتالوج", callback_data: "tgx:hub" }]] },
+      { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
       messageId,
       "tgx.sess.ok"
     );
@@ -1215,7 +1215,8 @@ async function handleTgstorexCatalogCallback(bot, query, appStore) {
   if (action === "cancel") {
     ack(isEn ? "Cancelled" : "تم الإلغاء");
     clearUserState(userId);
-    await sendTgstorexHubMenu(bot, chatId, user, { messageId, appStore });
+    const { sendDigitalHubMenu } = require("./profileService");
+    await sendDigitalHubMenu(bot, chatId, user, { messageId });
     return true;
   }
 
@@ -1226,7 +1227,8 @@ async function handleTgstorexCatalogCallback(bot, query, appStore) {
     }
     ack(isEn ? "🔄 Syncing all sections..." : "🔄 جاري مزامنة جميع الأقسام...");
     await syncAllTgstorexServices({ force: true });
-    await sendTgstorexHubMenu(bot, chatId, user, { messageId, appStore });
+    const { sendDigitalHubMenu } = require("./profileService");
+    await sendDigitalHubMenu(bot, chatId, user, { messageId });
     return true;
   }
 
@@ -1238,8 +1240,8 @@ async function handleTgstorexCatalogCallback(bot, query, appStore) {
       chatId,
       isEn
         ? `🔍 <b>Search Store Catalog</b>\n${FRAME}\nSend the name of a game, app, card, or subscription:`
-        : `🔍 <b>بحث في كتالوج الخدمات</b>\n${FRAME}\nأرسل اسم اللعبة أو التطبيق أو البطاقة أو الاشتراك:`,
-      { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "tgx:hub" }]] },
+        : `🔍 <b>بحث في الخدمات</b>\n${FRAME}\nأرسل اسم اللعبة أو التطبيق أو البطاقة أو الاشتراك:`,
+      { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
       messageId,
       "tgx.searchPrompt"
     );
@@ -1441,14 +1443,14 @@ async function handleTgstorexCatalogTextInput(bot, msg, appStore) {
           : `❌ لا توجد خدمات مطابقة لـ: <b>${escapeHtml(rawText)}</b>`,
         {
           parse_mode: "HTML",
-          reply_markup: { inline_keyboard: [[{ text: isEn ? "🔙 Back to Catalog" : "🔙 رجوع إلى الكتالوج", callback_data: "tgx:hub" }]] },
+          reply_markup: { inline_keyboard: [[{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]] },
         }
       );
       return true;
     }
 
     const rows = matches.slice(0, 14).map((btn) => [btn]);
-    rows.push([{ text: isEn ? "🔙 Back to Catalog" : "🔙 رجوع إلى الكتالوج", callback_data: "tgx:hub" }]);
+    rows.push([{ text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: "menu:digital_hub" }]);
     await bot.sendMessage(
       chatId,
       isEn
@@ -1494,6 +1496,9 @@ module.exports = {
   startTgstorexAutoSync,
   getSyncedSummary,
   sendTgstorexHubMenu,
+  sendTopupCategoryMenu,
+  sendSubscriptionsMenu,
+  sendSessionsMenu,
   handleTgstorexCatalogCallback,
   handleTgstorexCatalogTextInput,
 };

@@ -153,14 +153,7 @@ function getDigitalHubKeyboard(lang = "ar") {
       [miniAppBtn],
       [
         {
-          text: isAr ? "🛍️ كتالوج الخدمات المتزامن" : "🛍️ Synced Store Catalog",
-          callback_data: "tgx:hub",
-          style: "primary",
-        },
-      ],
-      [
-        {
-          text: isAr ? "🚀 الخدمات الرقمية" : "🚀 Digital Services",
+          text: isAr ? "🚀 رشق الحسابات" : "🚀 Account Boost",
           callback_data: "service:social_boost",
           style: "success",
         },

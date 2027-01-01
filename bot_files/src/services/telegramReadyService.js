@@ -520,43 +520,19 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
     keyboard.push(row);
   }
 
-  // Sliding full pagination so ALL countries (including page 8+, e.g. Syria) are reachable
+  // Clean page numbers ONLY (no Next/Prev/counter row), chunked at 8 per row so ALL pages (incl. Syria) stay reachable
   if (totalPages > 1) {
-    const windowSize = 5;
-    let startPage = Math.max(0, page - Math.floor(windowSize / 2));
-    let endPage = Math.min(totalPages, startPage + windowSize);
-    if (endPage - startPage < windowSize) {
-      startPage = Math.max(0, endPage - windowSize);
-    }
-
-    const pageRow = [];
-    for (let p = startPage; p < endPage; p++) {
-      pageRow.push({
-        text: p === page ? `[${p + 1}]` : `${p + 1}`,
-        callback_data: `${meta.prefix}:page:${p}`,
-      });
-    }
-    keyboard.push(pageRow);
-
-    if (totalPages > windowSize || page > 0 || page < totalPages - 1) {
-      const navRow = [];
-      if (page > 0) {
-        navRow.push({
-          text: isEn ? "⬅️ Prev" : "⬅️ السابق",
-          callback_data: `${meta.prefix}:page:${page - 1}`,
+    const MAX_PER_ROW = 8;
+    for (let start = 0; start < totalPages; start += MAX_PER_ROW) {
+      const pageRow = [];
+      const end = Math.min(totalPages, start + MAX_PER_ROW);
+      for (let p = start; p < end; p++) {
+        pageRow.push({
+          text: p === page ? `[${p + 1}]` : `${p + 1}`,
+          callback_data: `${meta.prefix}:page:${p}`,
         });
       }
-      navRow.push({
-        text: `📄 ${page + 1} / ${totalPages}`,
-        callback_data: "noop",
-      });
-      if (page < totalPages - 1) {
-        navRow.push({
-          text: isEn ? "Next ➡️" : "التالي ➡️",
-          callback_data: `${meta.prefix}:page:${page + 1}`,
-        });
-      }
-      keyboard.push(navRow);
+      keyboard.push(pageRow);
     }
   }
 
@@ -565,17 +541,8 @@ function buildReadyKeyboard(countriesList, page = 0, totalPages = 1, serviceCode
   ]);
 
   keyboard.push([
-    { text: isEn ? "🖥️ Switch Server" : "🖥️ تغيير السيرفر", callback_data: `${meta.prefix}:servers` },
+    { text: isEn ? "🔙 Back" : "🔙 رجوع", callback_data: `${meta.prefix}:servers` },
     { text: isEn ? "🔍 Search" : "🔍 بحث", callback_data: `${meta.prefix}:search` },
-  ]);
-
-  keyboard.push([
-    {
-      text: backCallback === "menu:digital_hub"
-        ? (isEn ? "🔙 Back to Digital Hub" : "🔙 رجوع إلى الرشق والخدمات")
-        : (isEn ? "🔙 Main Menu" : "🔙 القائمة الرئيسية"),
-      callback_data: backCallback,
-    },
   ]);
 
   return { inline_keyboard: keyboard };

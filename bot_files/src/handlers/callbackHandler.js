@@ -81,7 +81,11 @@ const {
 } = require("../services/serviceMenusService");
 const { sendProAccountsHome, handleProAccountsCallback } = require("../services/proAccountsFlowService");
 const { handleTgStarsCallback } = require("../services/tgStarsFlowService");
-const { handleTgstorexCatalogCallback } = require("../services/tgstorexCatalogService");
+const {
+  handleTgstorexCatalogCallback,
+  sendTopupCategoryMenu,
+  sendSubscriptionsMenu,
+} = require("../services/tgstorexCatalogService");
 const { sendCloudServicesHome, handleCloudServicesCallback } = require("../services/cloudServicesFlowService");
 const { handleDigitalServicesCallback } = require("../services/digitalServicesFlowService");
 const {
@@ -4104,7 +4108,8 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data === "service:pro_accounts") {
-          await sendProAccountsHome(bot, chatId, user, { messageId });
+          clearUserState(user.userId);
+          await sendSubscriptionsMenu(bot, chatId, user, 0, { messageId, appStore });
           return true;
         }
 
@@ -4313,19 +4318,20 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
         }
 
         if (query.data === "service:virtual_visa") {
-          await sendVirtualVisaMenu(bot, chatId, user, { messageId });
+          clearUserState(user.userId);
+          await sendTopupCategoryMenu(bot, chatId, user, "cards", 0, { messageId, appStore });
           return true;
         }
 
         if (query.data === "service:app_topup") {
           clearUserState(user.userId);
-          await sendGameTopupGamesMenu(bot, chatId, user, "social_live", { messageId });
+          await sendTopupCategoryMenu(bot, chatId, user, "apps", 0, { messageId, appStore });
           return true;
         }
 
         if (query.data === "service:game_topup") {
           clearUserState(user.userId);
-          await sendGameTopupCategoriesMenu(bot, chatId, user, { messageId });
+          await sendTopupCategoryMenu(bot, chatId, user, "games", 0, { messageId, appStore });
           return true;
         }
 

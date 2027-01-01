@@ -1115,7 +1115,7 @@ async function handleProAccountsCallback(bot, query, appStore) {
               text: `💎 ${p.label} — ${formatRubInCurrency(pricing.getPriceRub(p.months), "USD", pricing.rubPerUsd)}`,
               callback_data: `pro:tgprem:plan:${p.months}`,
             }]),
-            [{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "service:pro_accounts" }],
+            [{ text: lang === "ar" ? "🔙 رجوع" : "🔙 Back", callback_data: "menu:digital_hub" }],
           ],
         },
         messageId,
