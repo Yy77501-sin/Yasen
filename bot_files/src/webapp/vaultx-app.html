@@ -150,7 +150,18 @@
       vn: { apps: [], app: "", countries: [], selectedCountry: null, order: null, loading: false },
       smm: { servers: [], server: "", platforms: [], platform: "", categories: [], category: "", services: [], service: null, query: "", loading: false },
       game: { categories: [], category: "", games: [], game: "", packages: [], custom: null, loading: false },
-      pay: { starsUsd: 2, cryptoAsset: "USDT", cryptoUsd: 5, busy: false }
+      pay: {
+        starsUsd: 2,
+        cryptoAsset: "USDT",
+        cryptoUsd: 5,
+        cryptoMode: (BOOT.crypto?.binanceDirect && !BOOT.crypto?.provider) ? "binance_direct" : (BOOT.crypto?.provider ? "invoice" : "binance_direct"),
+        cryptoNetId: (BOOT.crypto?.networks && BOOT.crypto.networks[0]?.id) || "USDT_TRX",
+        depositAddresses: {},
+        depositLoading: false,
+        depositError: "",
+        lastInvoiceId: "",
+        busy: false
+      }
     };
 
     const cache = new Map();
@@ -424,6 +435,40 @@
       return { ok: false, message: t.openInTelegram };
     }
 
+    async function loadCryptoDepositAddress(netId, force = false) {
+      if (!BOOT.crypto?.binanceDirect) return;
+      const list = Array.isArray(BOOT.crypto?.networks) ? BOOT.crypto.networks : [];
+      const net = list.find(n => n.id === netId) || list[0];
+      if (!net) return;
+      if (!force && state.pay.depositAddresses[net.id]) return;
+      if (!tg?.initData) {
+        state.pay.depositError = t.openInTelegram;
+        render();
+        return;
+      }
+      state.pay.depositLoading = true;
+      state.pay.depositError = "";
+      render();
+      try {
+        const d = await postJson('/webapp/crypto-deposit-address', {
+          initData: tg.initData,
+          coin: net.coin,
+          network: net.network,
+        });
+        if (d?.ok && d?.address) {
+          state.pay.depositAddresses[net.id] = d;
+          state.pay.depositError = "";
+        } else {
+          state.pay.depositError = d?.message || (isAr ? 'تعذر جلب عنوان الإيداع من باينانس.' : 'Failed to load deposit address.');
+        }
+      } catch (_) {
+        state.pay.depositError = isAr ? 'تعذر الاتصال بالخادم.' : 'Connection error.';
+      } finally {
+        state.pay.depositLoading = false;
+        render();
+      }
+    }
+
     function topBar() {
       return `<header class="glass rounded-2xl p-3.5 shadow-xl">
         <div class="flex items-center justify-between gap-2">
@@ -664,7 +709,7 @@
         kuraimi_bank: { icon: "🏦", badgeAr: "تلقائي", badgeEn: "Auto", badgeCls: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30" },
         binance: { icon: "💸", badgeAr: "فوري ID", badgeEn: "Auto ID", badgeCls: "bg-amber-500/15 text-amber-300 border-amber-400/30" },
         stars: { icon: "⭐", badgeAr: "فوري", badgeEn: "Instant", badgeCls: "bg-sky-500/15 text-sky-300 border-sky-400/30" },
-        crypto: { icon: "🪙", badgeAr: "آمن", badgeEn: "Secure", badgeCls: "bg-indigo-500/15 text-indigo-300 border-indigo-400/30" },
+        crypto: { icon: "🪙", badgeAr: "تلقائي", badgeEn: "Auto", badgeCls: "bg-emerald-500/15 text-emerald-300 border-emerald-400/30" },
       };
 
       const renderMethodRow = (key, title, subtitle, configured = true) => {
@@ -739,18 +784,99 @@
           `<button data-crypto-asset="${esc(a)}" class="btn-active py-2 rounded-xl border text-xs font-extrabold ${state.pay.cryptoAsset === a ? 'bg-indigo-500 text-white border-indigo-300' : 'bg-white/5 border-vxline text-[#eaf2ff]'}">${esc(a)}</button>`
         ).join('');
         const enabled = Boolean(BOOT.crypto?.enabled);
+        const hasProvider = Boolean(BOOT.crypto?.provider);
+        const hasBinanceDirect = Boolean(BOOT.crypto?.binanceDirect);
+        const activeMode = (state.pay.cryptoMode === 'binance_direct' && hasBinanceDirect)
+          ? 'binance_direct'
+          : (hasProvider ? 'invoice' : (hasBinanceDirect ? 'binance_direct' : 'invoice'));
+        const nets = Array.isArray(BOOT.crypto?.networks) && BOOT.crypto.networks.length
+          ? BOOT.crypto.networks
+          : [{ id: 'USDT_TRX', coin: 'USDT', network: 'TRX', label: 'USDT (TRC20)' }];
+        const activeNet = nets.find(n => n.id === state.pay.cryptoNetId) || nets[0];
+        const netBtns = nets.map(n =>
+          `<button data-crypto-net="${esc(n.id)}" class="btn-active px-2.5 py-2 rounded-xl border text-[11px] font-extrabold text-start ${activeNet.id === n.id ? 'bg-emerald-600/80 text-white border-emerald-300' : 'bg-white/5 border-vxline text-[#eaf2ff]'}"><div>${esc(n.label)}</div>${(isAr ? n.badgeAr : n.badgeEn) ? `<div class="text-[9px] opacity-80">${esc(isAr ? n.badgeAr : n.badgeEn)}</div>` : ''}</button>`
+        ).join('');
+        const addrObj = state.pay.depositAddresses[activeNet.id] || null;
+        const modeSwitcher = (hasProvider && hasBinanceDirect)
+          ? `<div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-black/35 border border-white/10">
+              <button data-crypto-mode="binance_direct" class="btn-active py-2 rounded-lg text-[11px] font-extrabold ${activeMode === 'binance_direct' ? 'bg-emerald-500 text-slate-950' : 'text-vxmuted'}">⚡ ${isAr ? 'إيداع باينانس المباشر' : 'Direct Binance'}</button>
+              <button data-crypto-mode="invoice" class="btn-active py-2 rounded-lg text-[11px] font-extrabold ${activeMode === 'invoice' ? 'bg-indigo-500 text-white' : 'text-vxmuted'}">🧾 ${isAr ? 'فاتورة تلقائية' : 'Auto Invoice'}</button>
+            </div>`
+          : '';
+
+        const binanceDirectBody = `
+          <div>
+            <div class="text-xs text-vxmuted mb-1.5">${isAr ? 'اختر العملة والشبكة للإيداع التلقائي:' : 'Select Coin & Network:'}</div>
+            <div class="grid grid-cols-2 gap-1.5">${netBtns}</div>
+          </div>
+          <div class="rounded-xl bg-black/35 border border-white/10 p-3 space-y-2">
+            <div class="flex items-center justify-between text-[11px] text-vxmuted">
+              <span>${isAr ? 'عنوان الإيداع المباشر:' : 'Deposit Address:'} <b class="text-emerald-300">${esc(activeNet.label)}</b></span>
+              <span>${isAr ? 'الحد الأدنى:' : 'Min:'} <b>$${Number(addrObj?.minUsd || BOOT.crypto?.minUsd || 1).toFixed(2)}</b></span>
+            </div>
+            ${state.pay.depositLoading ? `
+              <div class="py-4 flex items-center justify-center gap-2 text-xs text-vxmuted"><div class="loader"></div><span>${isAr ? 'جاري جلب العنوان من باينانس...' : 'Fetching address...'}</span></div>
+            ` : state.pay.depositError ? `
+              <div class="rounded-lg border border-amber-400/35 bg-amber-500/10 p-2.5 text-xs text-amber-100 space-y-2">
+                <div>⚠️ ${esc(state.pay.depositError)}</div>
+                <button data-action="retry-crypto-addr" class="btn-active px-3 py-1 rounded-lg bg-white/10 border border-white/20 text-[11px] font-bold">🔄 ${isAr ? 'إعادة المحاولة' : 'Retry'}</button>
+              </div>
+            ` : addrObj?.address ? `
+              <div class="flex items-center gap-2">
+                <div id="cryptoAddrText" class="font-extrabold text-xs tracking-wide text-emerald-300 flex-1 break-all select-all">${esc(addrObj.address)}</div>
+                <button data-action="copy-crypto-addr" class="btn-active shrink-0 px-3 py-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/15 text-emerald-200 text-xs font-bold">${t.copy}</button>
+              </div>
+              ${addrObj.tag ? `
+                <div class="rounded-lg border border-amber-400/40 bg-amber-500/10 p-2 space-y-1">
+                  <div class="text-[11px] text-amber-200 font-bold">⚠️ ${isAr ? 'مطلوب Memo / Tag عند الإرسال:' : 'Memo / Tag Required:'}</div>
+                  <div class="flex items-center gap-2">
+                    <div id="cryptoTagText" class="font-extrabold text-xs text-white flex-1 break-all select-all">${esc(addrObj.tag)}</div>
+                    <button data-action="copy-crypto-tag" class="btn-active shrink-0 px-2.5 py-1 rounded-lg border border-amber-400/40 bg-amber-500/20 text-amber-100 text-[11px] font-bold">${t.copy}</button>
+                  </div>
+                </div>
+              ` : ''}
+            ` : `
+              <button data-action="retry-crypto-addr" class="btn-active w-full py-2 rounded-lg bg-white/10 border border-vxline text-xs font-bold">📥 ${isAr ? 'عرض عنوان الإيداع' : 'Show Deposit Address'}</button>
+            `}
+          </div>
+          <div id="cryptoDirectFeedback" class="hidden rounded-xl px-3 py-2.5 text-sm font-extrabold text-center leading-relaxed whitespace-pre-line"></div>
+          <div class="space-y-2.5">
+            <div>
+              <label class="text-xs text-vxmuted font-semibold">${isAr ? 'القيمة المحوّلة بالدولار (USD $)' : 'Amount Sent (USD $)'}</label>
+              <input id="cryptoDirectAmount" inputmode="decimal" class="w-full mt-1 rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-emerald-400" placeholder="5.00">
+            </div>
+            <div>
+              <label class="text-xs text-vxmuted font-semibold">${isAr ? 'رقم العملية / هاش التحويل (TxID / Hash)' : 'Transaction Hash / TxID'}</label>
+              <input id="cryptoDirectTx" class="w-full mt-1 rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-emerald-400" placeholder="${isAr ? 'مثال: txid أو رقم التحويل الداخلي' : 'e.g. blockchain tx hash'}">
+            </div>
+          </div>
+          <div class="text-[11px] text-vxmuted text-center leading-relaxed">
+            ${isAr ? '🔒 تحقق فوري عبر Binance API: أرسل المبلغ أولاً ثم أدخل القيمة والـ TxID واضغط بالأسفل ليتم الشحن فوراً بعد التأكيد.' : '🔒 Instant verification via Binance API: send first, then enter USD value & TxID.'}
+          </div>
+          <button data-action="submit-crypto-direct" class="btn-active w-full rounded-xl bg-gradient-to-l from-emerald-600 to-teal-500 text-white font-extrabold py-3.5 flex items-center justify-center shadow-lg text-sm">
+            ${t.payConfirm}
+          </button>
+        `;
+
+        const invoiceBody = `
+          <div class="grid grid-cols-5 gap-1.5">${assetBtns}</div>
+          <div>
+            <div class="text-xs text-vxmuted mb-1">${isAr ? 'المبلغ بالدولار (USD) — الحد الأدنى $1' : 'Amount (USD) — Min $1'}</div>
+            <input id="cryptoUsdInput" inputmode="decimal" value="${state.pay.cryptoUsd || 5}" class="w-full rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-indigo-400" placeholder="5.00">
+          </div>
+          <button data-action="submit-crypto" class="btn-active w-full rounded-xl bg-gradient-to-l from-indigo-500 to-blue-600 text-white font-extrabold py-3 shadow-lg flex items-center justify-center gap-2">🪙 ${isAr ? 'إنشاء فاتورة دفع آمنة' : 'Create Crypto Invoice'}</button>
+          <div id="cryptoCheckFeedback" class="hidden rounded-xl px-3 py-2 text-xs font-bold text-center"></div>
+          <button data-action="check-crypto-invoice" class="btn-active w-full rounded-xl bg-white/10 border border-vxline text-white font-bold py-2.5 text-xs flex items-center justify-center gap-1.5">🔄 ${isAr ? 'تحقق من حالة الدفع الآن' : 'Verify Invoice Payment Now'}</button>
+        `;
+
         detailCard = `<div class="glass rounded-2xl p-4 space-y-3 border border-indigo-400/25">
           <div class="flex items-center justify-between">
             <div class="font-extrabold text-sm">🪙 ${isAr ? 'الدفع بالعملات الرقمية' : 'Pay with Crypto'}</div>
-            <span class="text-[11px] font-bold ${enabled ? 'text-emerald-300' : 'text-amber-300'}">${enabled ? (isAr ? 'مفعّل تلقائياً' : 'Active') : (isAr ? 'بانتظار التفعيل' : 'Not configured')}</span>
+            <span class="text-[11px] font-bold ${enabled ? 'text-emerald-300' : 'text-amber-300'}">${enabled ? (isAr ? 'تلقائي 24/7' : 'Auto 24/7') : (isAr ? 'بانتظار التفعيل' : 'Not configured')}</span>
           </div>
           ${enabled ? `
-            <div class="grid grid-cols-5 gap-1.5">${assetBtns}</div>
-            <div>
-              <div class="text-xs text-vxmuted mb-1">${isAr ? 'المبلغ بالدولار (USD) — الحد الأدنى $1' : 'Amount (USD) — Min $1'}</div>
-              <input id="cryptoUsdInput" inputmode="decimal" value="${state.pay.cryptoUsd || 5}" class="w-full rounded-xl bg-black/40 border border-vxline px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-indigo-400" placeholder="5.00">
-            </div>
-            <button data-action="submit-crypto" class="btn-active w-full rounded-xl bg-gradient-to-l from-indigo-500 to-blue-600 text-white font-extrabold py-3 shadow-lg flex items-center justify-center gap-2">🪙 ${isAr ? 'إنشاء فاتورة دفع آمنة' : 'Create Crypto Invoice'}</button>
+            ${modeSwitcher}
+            ${activeMode === 'binance_direct' ? binanceDirectBody : invoiceBody}
           ` : `
             <div class="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-100 leading-relaxed">
               ${isAr ? '⚠️ بوابة العملات الرقمية بانتظار ربط مفتاح الحساب من قِبل الإدارة. يمكنك الشحن عبر الطرق الأخرى أو التواصل مع الدعم.' : '⚠️ Crypto gateway is awaiting activation by admin.'}
@@ -767,7 +893,9 @@
         const effRate = Number(m?.yer_per_usd || (isKuraimiBank ? 540 : 550));
         const southRate = Number(m?.south_yer_per_usd || 1650);
         const rate = m?.key === 'binance'
-          ? (isAr ? 'كل $1.00 = $1.00 (تحقق فوري عبر البريد)' : '$1.00 = $1.00 (Instant email verify)')
+          ? (m?.binanceApi
+              ? (isAr ? 'كل $1.00 = $1.00 (تحقق فوري عبر Binance API)' : '$1.00 = $1.00 (Instant Binance API verify)')
+              : (isAr ? 'كل $1.00 = $1.00 (تحقق فوري عبر البريد)' : '$1.00 = $1.00 (Instant email verify)'))
           : isKuraimiBank
             ? (isAr ? `شمالي: $1.00 = ${effRate} ر.ي` : `North: $1.00 = ${effRate} YER`)
             : (isAr ? `كل $1.00 = ${effRate} ريال يمني` : `$1.00 = ${effRate} YER`);
@@ -1086,7 +1214,75 @@
       const smmSearchInput = document.getElementById('smmSearch');
       if (smmSearchInput) smmSearchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.querySelector('[data-action="smm-search-btn"]')?.click(); });
       const vc = document.querySelector('[data-action="vn-check-code"]'); if (vc) vc.onclick = () => checkCode();
-      document.querySelectorAll('[data-method]').forEach(b => b.onclick = () => { state.selectedMethod = b.dataset.method; render(); });
+      document.querySelectorAll('[data-method]').forEach(b => b.onclick = () => {
+        state.selectedMethod = b.dataset.method;
+        render();
+        if (state.selectedMethod === 'crypto' && state.pay.cryptoMode === 'binance_direct' && BOOT.crypto?.binanceDirect) {
+          loadCryptoDepositAddress(state.pay.cryptoNetId);
+        }
+      });
+
+      document.querySelectorAll('[data-crypto-mode]').forEach(b => b.onclick = () => {
+        state.pay.cryptoMode = b.dataset.cryptoMode || 'binance_direct';
+        render();
+        if (state.pay.cryptoMode === 'binance_direct' && BOOT.crypto?.binanceDirect) {
+          loadCryptoDepositAddress(state.pay.cryptoNetId);
+        }
+      });
+      document.querySelectorAll('[data-crypto-net]').forEach(b => b.onclick = () => {
+        state.pay.cryptoNetId = b.dataset.cryptoNet || 'USDT_TRX';
+        state.pay.depositError = '';
+        render();
+        loadCryptoDepositAddress(state.pay.cryptoNetId);
+      });
+      const retryAddrBtn = document.querySelector('[data-action="retry-crypto-addr"]');
+      if (retryAddrBtn) retryAddrBtn.onclick = () => loadCryptoDepositAddress(state.pay.cryptoNetId, true);
+      const copyAddrBtn = document.querySelector('[data-action="copy-crypto-addr"]');
+      if (copyAddrBtn) copyAddrBtn.onclick = async () => {
+        const txt = document.getElementById('cryptoAddrText')?.innerText || '';
+        try { await navigator.clipboard.writeText(txt); copyAddrBtn.textContent = t.copied; setTimeout(() => copyAddrBtn.textContent = t.copy, 900); } catch (_) {}
+      };
+      const copyTagBtn = document.querySelector('[data-action="copy-crypto-tag"]');
+      if (copyTagBtn) copyTagBtn.onclick = async () => {
+        const txt = document.getElementById('cryptoTagText')?.innerText || '';
+        try { await navigator.clipboard.writeText(txt); copyTagBtn.textContent = t.copied; setTimeout(() => copyTagBtn.textContent = t.copy, 900); } catch (_) {}
+      };
+      const directCryptoBtn = document.querySelector('[data-action="submit-crypto-direct"]');
+      if (directCryptoBtn) directCryptoBtn.onclick = async () => {
+        const amt = Number(normDigits(document.getElementById('cryptoDirectAmount')?.value || '').trim());
+        const tx = normDigits(document.getElementById('cryptoDirectTx')?.value || '').trim();
+        const fb = document.getElementById('cryptoDirectFeedback');
+        const showDirectFb = (msg, type) => {
+          if (!fb) return;
+          fb.classList.remove('hidden', 'border-emerald-400/40', 'bg-emerald-500/15', 'text-emerald-200', 'border-amber-400/40', 'bg-amber-500/15', 'text-amber-100', 'border-rose-400/40', 'bg-rose-500/15', 'text-rose-200');
+          fb.classList.add('border', ...(type === 'ok' ? ['border-emerald-400/40', 'bg-emerald-500/15', 'text-emerald-200'] : type === 'pending' ? ['border-amber-400/40', 'bg-amber-500/15', 'text-amber-100'] : ['border-rose-400/40', 'bg-rose-500/15', 'text-rose-200']));
+          fb.textContent = msg;
+        };
+        if (!Number.isFinite(amt) || amt <= 0 || !tx || tx.length < 4) {
+          const invalidMsg = isAr ? 'أدخل القيمة بالدولار ورقم العملية (TxID) بشكل صحيح.' : 'Enter valid USD amount and TxID';
+          showDirectFb(invalidMsg, 'err'); toast(invalidMsg, false); return;
+        }
+        directCryptoBtn.disabled = true; directCryptoBtn.innerHTML = `<div class="loader"></div>`;
+        showDirectFb(isAr ? '⏳ جاري التحقق الفوري من إيداعك عبر Binance API...' : '⏳ Verifying deposit via Binance API...', 'pending');
+        try {
+          const res = await submitGateway('crypto_binance', amt, tx);
+          if (!res?.ok || !res?.matched) {
+            const errMsg = (res?.error === 'no_matching_payment' || !res?.message)
+              ? (isAr ? 'لم يتم العثور على الإيداع بعد. تأكد من تأكيد الشبكة (Success) أو أعد المحاولة بعد دقيقة.' : 'Deposit not matched yet.')
+              : res.message;
+            showDirectFb(errMsg, 'err'); toast(errMsg, false);
+          } else {
+            await Promise.all([refreshProfile(), loadOps()]);
+            const okMsg = res.message || (isAr ? 'تم تأكيد الإيداع وشحن رصيدك ✅' : 'Deposit credited ✅');
+            showDirectFb(okMsg, 'ok'); toast(okMsg, true);
+            if (tg?.showAlert) tg.showAlert(okMsg);
+          }
+        } catch (_) {
+          showDirectFb(isAr ? 'تعذر التحقق حالياً، حاول مرة أخرى.' : 'Verification error', 'err');
+        } finally {
+          directCryptoBtn.disabled = false; directCryptoBtn.textContent = t.payConfirm;
+        }
+      };
 
       // Telegram Stars native invoice handlers
       document.querySelectorAll('[data-star-preset]').forEach(b => b.onclick = () => {
@@ -1165,6 +1361,7 @@
             const msg = d?.message || (isAr ? 'تعذر إنشاء فاتورة العملات الرقمية' : 'Crypto invoice failed');
             toast(msg, false); if (tg?.showAlert) tg.showAlert(msg);
           } else {
+            state.pay.lastInvoiceId = String(d.invoiceId || '');
             toast(isAr ? 'جاري فتح صفحة الدفع الآمنة...' : 'Opening secure invoice...', true);
             if (tg?.openLink) tg.openLink(d.payUrl);
             else window.open(d.payUrl, '_blank', 'noopener');
@@ -1173,6 +1370,33 @@
           toast(isAr ? 'خطأ في الاتصال بالخادم' : 'Connection error', false);
         } finally {
           cryptoBtn.disabled = false; cryptoBtn.innerHTML = `🪙 ${isAr ? 'إنشاء فاتورة دفع آمنة' : 'Create Crypto Invoice'}`;
+        }
+      };
+      const checkCryptoInvBtn = document.querySelector('[data-action="check-crypto-invoice"]');
+      if (checkCryptoInvBtn) checkCryptoInvBtn.onclick = async () => {
+        if (!tg?.initData) { toast(t.openInTelegram, false); return; }
+        checkCryptoInvBtn.disabled = true; checkCryptoInvBtn.innerHTML = `<div class="loader"></div>`;
+        const fb = document.getElementById('cryptoCheckFeedback');
+        try {
+          const d = await postJson('/webapp/crypto-check', {
+            initData: tg.initData,
+            invoice_id: state.pay.lastInvoiceId || '',
+          });
+          if (fb) {
+            fb.className = `rounded-xl px-3 py-2 text-xs font-bold text-center border ${d?.status === 'paid' ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200' : 'border-amber-400/40 bg-amber-500/15 text-amber-100'}`;
+            fb.textContent = d?.message || '';
+          }
+          if (d?.status === 'paid') {
+            await Promise.all([refreshProfile(), loadOps()]);
+            toast(d.message, true);
+            if (tg?.showAlert) tg.showAlert(d.message);
+            render();
+          } else {
+            toast(d?.message || (isAr ? '⏳ بانتظار تأكيد الدفع' : '⏳ Pending'), false);
+          }
+        } finally {
+          checkCryptoInvBtn.disabled = false;
+          checkCryptoInvBtn.innerHTML = `🔄 ${isAr ? 'تحقق من حالة الدفع الآن' : 'Verify Invoice Payment Now'}`;
         }
       };
 
@@ -1248,6 +1472,9 @@
 
     // Instant first paint (<100ms), then hydrate user data in parallel!
     render();
+    if (state.view === "payments" && state.selectedMethod === "crypto" && state.pay.cryptoMode === "binance_direct" && BOOT.crypto?.binanceDirect) {
+      loadCryptoDepositAddress(state.pay.cryptoNetId);
+    }
     Promise.all([refreshProfile(), loadReferral(), loadOps()]).then(() => {
       if (state.view === "dashboard" || state.view === "account" || state.view === "operations" || state.view === "referral") {
         render();

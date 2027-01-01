@@ -1250,6 +1250,9 @@ class AppStore {
       if (!isPhoneAmount && rec.claimedTxId && String(rec.claimedTxId || "").toLowerCase() === tx) {
         return rec;
       }
+      if (Array.isArray(rec.altNormalizedTxIds) && rec.altNormalizedTxIds.some((a) => String(a || "").toLowerCase() === tx)) {
+        return rec;
+      }
     }
     try {
       const acc = safeGetAccounting();
@@ -1414,8 +1417,14 @@ class AppStore {
       return { record: null, isDuplicate: false };
     }
 
+    const altNormalizedTxIds = Array.isArray(entry.altTxIds)
+      ? [...new Set(entry.altTxIds.map((x) => String(x || "").trim().replace(/^[#:\s]+/, "").replace(/\s+/g, "").toLowerCase()).filter((x) => x && x !== normalizedTxId))]
+      : [];
+
     if (hasTxId && normalizedTxId) {
-      const existing = this.findReceivedGatewayPayment(method, normalizedTxId);
+      const existing = this.findReceivedGatewayPayment(method, normalizedTxId)
+        || altNormalizedTxIds.map((alt) => this.findReceivedGatewayPayment(method, alt)).find(Boolean)
+        || null;
       if (existing) {
         return { record: existing, isDuplicate: true };
       }
@@ -1450,6 +1459,7 @@ class AppStore {
       hasTxId,
       txId: hasTxId ? String(entry.txId || normalizedTxId) : "",
       normalizedTxId: hasTxId ? normalizedTxId : `amt_${recordId}`,
+      ...(altNormalizedTxIds.length ? { altNormalizedTxIds } : {}),
       hasSenderPhone: Boolean(senderPhoneNormalized),
       senderPhone,
       senderPhoneNormalized,
@@ -1480,6 +1490,7 @@ class AppStore {
           id: record.id,
           method: record.method,
           refId: record.hasTxId ? record.txId : record.normalizedTxId,
+          ...(altNormalizedTxIds.length ? { altRefIds: altNormalizedTxIds } : {}),
           claimedTxId: record.claimedTxId || "",
           userId: record.claimedByUserId || null,
           senderPhone: record.senderPhone || record.senderPhoneNormalized || "",
@@ -1518,7 +1529,7 @@ class AppStore {
           target.method,
           target.hasTxId ? target.txId : target.normalizedTxId,
           userId,
-          { claimedTxId }
+          { claimedTxId, altRefIds: target.altNormalizedTxIds || [] }
         );
       }
     } catch (_) {}

@@ -106,9 +106,10 @@ function validateTelegramWebAppInitData(initDataRaw, botToken = BOT_TOKEN) {
 
 function normalizeMethod(method) {
   const v = String(method || "").trim().toLowerCase();
-  if (["binance", "jeeb", "jaib", "vodafone", "kuraimi_pos", "kuraimi_bank", "kuraimi", "hasib"].includes(v)) {
+  if (["binance", "crypto_binance", "crypto-binance", "binance_deposit", "binance_spot", "jeeb", "jaib", "vodafone", "kuraimi_pos", "kuraimi_bank", "kuraimi", "hasib"].includes(v)) {
     if (v === "jaib") return "jeeb";
     if (v === "kuraimi" || v === "hasib") return "kuraimi_pos";
+    if (v === "crypto-binance" || v === "binance_deposit" || v === "binance_spot") return "crypto_binance";
     return v;
   }
   return "";
@@ -117,6 +118,11 @@ function normalizeMethod(method) {
 function isKuraimiMethod(method) {
   const m = normalizeMethod(method);
   return m === "kuraimi_pos" || m === "kuraimi_bank";
+}
+
+function isUsdGatewayMethod(method) {
+  const m = normalizeMethod(method);
+  return m === "binance" || m === "crypto_binance";
 }
 
 function isYerGatewayMethod(method) {
@@ -1052,6 +1058,15 @@ function isAmountWithinTolerance(expectedLocal, actualLocal) {
   return Math.abs(exp - act) <= maxDiff;
 }
 
+function isUsdAmountMatch(expectedUsd, actualUsd) {
+  const exp = Number(expectedUsd || 0);
+  const act = Number(actualUsd || 0);
+  if (!Number.isFinite(exp) || exp <= 0) return true;
+  if (!Number.isFinite(act) || act <= 0) return false;
+  const maxDiff = Math.max(0.15, exp * 0.03);
+  return Math.abs(exp - act) <= maxDiff;
+}
+
 function isExactAmountMatch(expectedLocal, actualLocal) {
   const exp = Number(expectedLocal || 0);
   const act = Number(actualLocal || 0);
@@ -1093,7 +1108,7 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
   const verifiedAmountLocal = Number(overrides.amountLocal || 0) > 0
     ? Number(overrides.amountLocal)
     : Number(pendingTx.gatewayAmountLocal || 0);
-  const currency = String(overrides.currency || pendingTx.gatewayCurrency || (isYerGatewayMethod(method) ? "YER" : method === "binance" ? "USD" : "EGP")).toUpperCase();
+  const currency = String(overrides.currency || pendingTx.gatewayCurrency || (isYerGatewayMethod(method) ? "YER" : isUsdGatewayMethod(method) ? "USD" : "EGP")).toUpperCase();
   const computedRub = localToRub(method, verifiedAmountLocal, { currency, appStore });
   const amountRub = Number(computedRub || pendingTx.amount || 0);
 
@@ -1139,7 +1154,11 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
         ? "نقطة مشتريات كريمي (تلقائي)"
         : method === "kuraimi_bank"
           ? "حساب بنك الكريمي (شمالي)"
-          : `${method.toUpperCase()} Gateway`,
+          : method === "crypto_binance"
+            ? "العملات الرقمية (Binance Direct)"
+            : method === "binance"
+              ? "Binance Pay (تلقائي)"
+              : `${method.toUpperCase()} Gateway`,
     status: "completed",
     verifySource: source,
   });
@@ -1159,9 +1178,11 @@ async function finalizeGatewayTopup(bot, appStore, pendingTx, source = "auto", o
       ? (lang === "ar" ? "نقطة مشتريات كريمي" : "Kuraimi POS")
       : method === "kuraimi_bank"
         ? (lang === "ar" ? "حساب بنك الكريمي (شمالي)" : "Kuraimi Bank (North YER)")
-        : method === "binance"
-          ? "Binance Pay"
-          : method.toUpperCase();
+        : method === "crypto_binance"
+          ? (lang === "ar" ? "العملات الرقمية (Binance Direct)" : "Crypto Deposit (Binance)")
+          : method === "binance"
+            ? "Binance Pay"
+            : method.toUpperCase();
 
   const currLabelAr = currency === "YER" ? "ريال" : currency === "SAR" ? "ريال سعودي" : currency === "EGP" ? "جنيه" : currency === "USD" ? "دولار" : currency;
   const refLabelAr = method === "jeeb" ? "رقم الجوال / البديل" : method === "kuraimi_bank" ? "اسم المودِع / المرجع" : isKuraimiMethod(method) ? "رقم المرجع" : "رقم العملية";
@@ -1501,7 +1522,7 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
     };
   }
 
-  const defaultCurrency = isPhoneAmountMethod ? "YER" : normMethod === "binance" ? "USD" : "EGP";
+  const defaultCurrency = isPhoneAmountMethod ? "YER" : isUsdGatewayMethod(normMethod) ? "USD" : "EGP";
 
   // Helper to immediately finalize a matched unclaimed receipt (NO lingering pending queue!)
   const claimAndCredit = async (matchedRecord, verifySource) => {
@@ -1645,13 +1666,33 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
       }
     }
   } else {
-    // --- Unique Transaction ID Instant Verification (Binance Pay & Vodafone Cash) ---
-    const exactTxRecord = typeof appStore.findReceivedGatewayPayment === "function"
+    // --- Unique Transaction ID Instant Verification (Binance Pay, Crypto Binance Direct & Vodafone Cash) ---
+    let exactTxRecord = typeof appStore.findReceivedGatewayPayment === "function"
       ? appStore.findReceivedGatewayPayment(normMethod, normTx)
       : null;
 
+    if (!exactTxRecord && isUsdGatewayMethod(normMethod)) {
+      await syncBinanceApiPayments(bot, appStore, { reason: "on_demand_verify" });
+      exactTxRecord = typeof appStore.findReceivedGatewayPayment === "function"
+        ? appStore.findReceivedGatewayPayment(normMethod, normTx)
+        : null;
+    }
+
+    if (exactTxRecord && exactTxRecord.claimed) {
+      return {
+        ok: false,
+        matched: false,
+        error: "already_paid",
+        message: "رقم العملية هذا تم استخدامه وشحنه مسبقاً.",
+      };
+    }
+
     if (exactTxRecord && !exactTxRecord.claimed && Number(exactTxRecord.amountLocal || 0) > 0) {
-      if (parsedAmount > 0 && !isAmountWithinTolerance(parsedAmount, exactTxRecord.amountLocal)) {
+      const amountMatches = isUsdGatewayMethod(normMethod)
+        ? isUsdAmountMatch(parsedAmount, exactTxRecord.amountLocal)
+        : isAmountWithinTolerance(parsedAmount, exactTxRecord.amountLocal);
+
+      if (parsedAmount > 0 && !amountMatches) {
         recordUserGatewayAttempt(userId);
         return {
           ok: false,
@@ -1662,7 +1703,12 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
           currency: exactTxRecord.currency || defaultCurrency,
         };
       }
-      return claimAndCredit(exactTxRecord, `${normMethod}_instant_auto`);
+      const verifySource = normMethod === "crypto_binance"
+        ? "binance_spot_api_auto"
+        : exactTxRecord.source === "binance_api_pay"
+          ? "binance_pay_api_auto"
+          : `${normMethod}_instant_auto`;
+      return claimAndCredit(exactTxRecord, verifySource);
     }
   }
 
@@ -1726,9 +1772,11 @@ async function submitGatewayTopupRequest(bot, appStore, { userId, method, txId, 
         ? "نقطة مشتريات كريمي"
         : normMethod === "kuraimi_bank"
           ? "حساب بنك الكريمي (شمالي)"
-          : normMethod === "binance"
-            ? "Binance Pay"
-            : "محفظة جيب (Jaib)";
+          : normMethod === "crypto_binance"
+            ? "العملات الرقمية (Binance Direct)"
+            : normMethod === "binance"
+              ? "Binance Pay"
+              : "محفظة جيب (Jaib)";
       await publishRepeatedFailedVerifyAlert(bot, {
         userId,
         userName: displayName,
@@ -2311,6 +2359,219 @@ function startBinanceEmailWatcher(bot, appStore) {
   }, 60 * 1000);
 }
 
+let isBinanceApiSyncing = false;
+let lastBinanceApiSyncAt = 0;
+
+async function syncBinanceApiPayments(bot, appStore, options = {}) {
+  let binanceApi = null;
+  try {
+    binanceApi = require("./binanceApiService");
+  } catch (_) {
+    return { ok: false, configured: false, reason: "module_unavailable" };
+  }
+  if (!binanceApi.isBinanceApiConfigured()) {
+    return { ok: false, configured: false, reason: "not_configured" };
+  }
+  if (isBinanceApiSyncing) {
+    return { ok: true, skipped: true, reason: "already_syncing" };
+  }
+  const now = Date.now();
+  if (!options.force && now - lastBinanceApiSyncAt < 3000) {
+    return { ok: true, skipped: true, reason: "cooldown" };
+  }
+
+  isBinanceApiSyncing = true;
+  lastBinanceApiSyncAt = now;
+
+  const summary = {
+    ok: true,
+    configured: true,
+    payFetched: 0,
+    payAdded: 0,
+    payMatched: 0,
+    spotFetched: 0,
+    spotAdded: 0,
+    spotMatched: 0,
+    payError: "",
+    spotError: "",
+  };
+
+  try {
+    const startTime = Number(options.startTime || (now - 48 * 60 * 60 * 1000));
+    const [payRes, spotRes] = await Promise.all([
+      binanceApi.fetchIncomingPayTransactions({ startTime, limit: 50 }),
+      binanceApi.fetchCompletedDeposits({ startTime, limit: 100 }),
+    ]);
+
+    const { publishIncomingGatewayAlert } = require("./channelService");
+
+    if (payRes.ok && Array.isArray(payRes.items)) {
+      summary.payFetched = payRes.items.length;
+      for (const item of payRes.items) {
+        const normalizedTxId = normalizeTxId(item.txId);
+        if (!normalizedTxId || item.amountUsd <= 0) continue;
+
+        const recRes = typeof appStore.recordReceivedGatewayPayment === "function"
+          ? appStore.recordReceivedGatewayPayment({
+              method: "binance",
+              hasTxId: true,
+              txId: item.txId,
+              normalizedTxId,
+              altTxIds: item.altTxIds || [],
+              sender: item.payerId || item.orderType || "BinancePay",
+              senderName: item.payerName || "",
+              amountLocal: item.amountUsd,
+              currency: "USD",
+              rawPreview: `BinancePay ${item.amountCoin} ${item.coin} ($${item.amountUsd}) ${item.txId}`,
+              source: "binance_api_pay",
+            })
+          : { record: null, isDuplicate: false };
+
+        const webhookRecord = recRes.record;
+        if (!recRes.isDuplicate && webhookRecord) {
+          summary.payAdded += 1;
+        }
+
+        if (webhookRecord && !webhookRecord.claimed) {
+          let pendingTx = null;
+          const allCandidates = [item.txId, ...(Array.isArray(item.altTxIds) ? item.altTxIds : [])];
+          for (const cand of allCandidates) {
+            pendingTx = findPendingGatewayTransaction(appStore, "binance", cand);
+            if (pendingTx) break;
+          }
+          if (pendingTx && isUsdAmountMatch(pendingTx.gatewayAmountLocal, item.amountUsd)) {
+            const done = await finalizeGatewayTopup(bot, appStore, pendingTx, "binance_pay_api_auto", {
+              amountLocal: item.amountUsd,
+              currency: "USD",
+              webhookRecordId: webhookRecord.id,
+            });
+            if (done) summary.payMatched += 1;
+          } else if (
+            !recRes.isDuplicate &&
+            !webhookRecord.channelMessageId &&
+            bot &&
+            Number(item.transactionTime || now) >= now - 2 * 60 * 60 * 1000
+          ) {
+            const alertMeta = await publishIncomingGatewayAlert(bot, {
+              methodAr: "Binance Pay (API)",
+              amountLocal: item.amountUsd,
+              currency: "USD",
+              refValue: item.txId,
+              senderName: item.payerName || "",
+            });
+            if (alertMeta?.messageId && typeof appStore.setReceivedGatewayPaymentChannelMessage === "function") {
+              appStore.setReceivedGatewayPaymentChannelMessage(webhookRecord.id, alertMeta.chatId, alertMeta.messageId);
+            }
+          }
+        }
+      }
+    } else if (!payRes.ok) {
+      summary.payError = payRes.message || payRes.errorCode || "pay_api_error";
+    }
+
+    if (spotRes.ok && Array.isArray(spotRes.items)) {
+      summary.spotFetched = spotRes.items.length;
+      for (const item of spotRes.items) {
+        const normalizedTxId = normalizeTxId(item.txId);
+        if (!normalizedTxId || item.amountUsd <= 0) continue;
+
+        const recRes = typeof appStore.recordReceivedGatewayPayment === "function"
+          ? appStore.recordReceivedGatewayPayment({
+              method: "crypto_binance",
+              hasTxId: true,
+              txId: item.txId,
+              normalizedTxId,
+              altTxIds: item.altTxIds || [],
+              sender: `${item.coin}/${item.network}`,
+              amountLocal: item.amountUsd,
+              currency: "USD",
+              rawPreview: `${item.amountCoin} ${item.coin} (${item.network}) = $${item.amountUsd}`,
+              source: "binance_api_spot",
+            })
+          : { record: null, isDuplicate: false };
+
+        const webhookRecord = recRes.record;
+        if (!recRes.isDuplicate && webhookRecord) {
+          summary.spotAdded += 1;
+        }
+
+        if (webhookRecord && !webhookRecord.claimed) {
+          let pendingTx = null;
+          const allCandidates = [item.txId, ...(Array.isArray(item.altTxIds) ? item.altTxIds : [])];
+          for (const cand of allCandidates) {
+            pendingTx = findPendingGatewayTransaction(appStore, "crypto_binance", cand);
+            if (pendingTx) break;
+          }
+          if (pendingTx && isUsdAmountMatch(pendingTx.gatewayAmountLocal, item.amountUsd)) {
+            const done = await finalizeGatewayTopup(bot, appStore, pendingTx, "binance_spot_api_auto", {
+              amountLocal: item.amountUsd,
+              currency: "USD",
+              webhookRecordId: webhookRecord.id,
+            });
+            if (done) summary.spotMatched += 1;
+          } else if (
+            !recRes.isDuplicate &&
+            !webhookRecord.channelMessageId &&
+            bot &&
+            Number(item.insertTime || now) >= now - 2 * 60 * 60 * 1000
+          ) {
+            const alertMeta = await publishIncomingGatewayAlert(bot, {
+              methodAr: `إيداع كريبتو (${item.coin}/${item.network})`,
+              amountLocal: item.amountUsd,
+              currency: "USD",
+              refValue: item.txId,
+            });
+            if (alertMeta?.messageId && typeof appStore.setReceivedGatewayPaymentChannelMessage === "function") {
+              appStore.setReceivedGatewayPaymentChannelMessage(webhookRecord.id, alertMeta.chatId, alertMeta.messageId);
+            }
+          }
+        }
+      }
+    } else if (!spotRes.ok) {
+      summary.spotError = spotRes.message || spotRes.errorCode || "spot_api_error";
+    }
+
+    summary.ok = Boolean(payRes.ok || spotRes.ok);
+    return summary;
+  } catch (error) {
+    logBotError("syncBinanceApiPayments", error);
+    return {
+      ok: false,
+      configured: true,
+      error: String(error?.message || error),
+    };
+  } finally {
+    isBinanceApiSyncing = false;
+  }
+}
+
+let binanceApiWatcherTimer = null;
+
+function startBinanceApiWatcher(bot, appStore) {
+  let configured = false;
+  try {
+    configured = require("./binanceApiService").isBinanceApiConfigured();
+  } catch (_) {}
+  if (!configured) {
+    return false;
+  }
+  if (binanceApiWatcherTimer) {
+    return true;
+  }
+  // Initial sync after startup settle, then every 45 seconds
+  setTimeout(() => {
+    syncBinanceApiPayments(bot, appStore, { reason: "startup_sync" }).catch((err) => {
+      logBotError("startBinanceApiWatcher.startup", err);
+    });
+  }, 5000);
+  binanceApiWatcherTimer = setInterval(() => {
+    syncBinanceApiPayments(bot, appStore, { reason: "interval_45s" }).catch((err) => {
+      logBotError("startBinanceApiWatcher.interval", err);
+    });
+  }, 45 * 1000);
+  return true;
+}
+
 module.exports = {
   normalizeMethod,
   normalizeTxId,
@@ -2330,4 +2591,6 @@ module.exports = {
   validateTelegramWebAppInitData,
   renderGatewayWebAppPage,
   startBinanceEmailWatcher,
+  syncBinanceApiPayments,
+  startBinanceApiWatcher,
 };

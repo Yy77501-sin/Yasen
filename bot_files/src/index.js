@@ -111,6 +111,8 @@ const {
   notifyTopupChannel,
   convertAssetAmountToRub,
   verifyCryptomusWebhookSignature,
+  checkCryptoPayInvoices,
+  checkCryptomusPaymentInfo,
   usdToRub,
 } = require("./services/topupService");
 const {
@@ -135,7 +137,13 @@ const {
   validateTelegramWebAppInitData,
   renderGatewayWebAppPage,
   startBinanceEmailWatcher,
+  startBinanceApiWatcher,
 } = require("./services/topupVerificationService");
+const {
+  CRYPTO_DEPOSIT_NETWORKS,
+  isBinanceApiConfigured,
+  getDepositAddress,
+} = require("./services/binanceApiService");
 const {
   getGatewayMethodConfig,
   createStarsUsdInvoiceLink,
@@ -257,7 +265,7 @@ function isLikelyMojibake(value) {
 
 const USD_TO_RUB_RATE = Math.max(1, Number(RUB_PER_USD || 85));
 
-async function handleCryptoWebhookEvent(event) {
+async function handleCryptoWebhookEvent(event, options = {}) {
   const invoiceId = Number(event?.invoice_id);
   const status = String(event?.status || "").toLowerCase();
   if (!Number.isFinite(invoiceId) || status !== "paid") {
@@ -351,7 +359,6 @@ async function handleCryptoWebhookEvent(event) {
     )
   );
 
-  await notifyTopupChannel(bot, userId, creditedRub, lang, `Crypto Pay (${paidAsset})`);
   try {
     const { publishPaymentEvent } = require("./services/channelService");
     await publishPaymentEvent(bot, {
@@ -365,7 +372,7 @@ async function handleCryptoWebhookEvent(event) {
       localAmount: paidAmountRaw,
       localCurrency: paidAsset,
       reference: String(invoiceId),
-      source: "Crypto Pay Webhook",
+      source: options.source || "Crypto Pay Webhook",
     });
   } catch (_) {}
 
@@ -383,12 +390,12 @@ async function handleCryptoWebhookEvent(event) {
     )
   );
 
-  return { ok: true };
+  return { ok: true, creditedRub };
 }
 
-async function handleCryptomusWebhookEvent(rawBody, parsedPayload) {
+async function handleCryptomusWebhookEvent(rawBody, parsedPayload, options = {}) {
   const signature = parsedPayload?.__signature || "";
-  if (!verifyCryptomusWebhookSignature(rawBody, signature, parsedPayload)) {
+  if (!options.skipSignatureVerify && !verifyCryptomusWebhookSignature(rawBody, signature, parsedPayload)) {
     throw new Error("Invalid Cryptomus webhook signature");
   }
 
@@ -484,7 +491,6 @@ async function handleCryptomusWebhookEvent(rawBody, parsedPayload) {
     )
   );
 
-  await notifyTopupChannel(bot, userId, amountRub, lang, "Cryptomus Hosted Checkout");
   try {
     const { publishPaymentEvent } = require("./services/channelService");
     await publishPaymentEvent(bot, {
@@ -496,7 +502,7 @@ async function handleCryptomusWebhookEvent(rawBody, parsedPayload) {
       amountUsd: amountUsd > 0 ? amountUsd : Number((amountRub / Math.max(1, RUB_PER_USD)).toFixed(2)),
       amountRub,
       reference: invoiceUuid || orderId,
-      source: "Cryptomus Webhook",
+      source: options.source || "Cryptomus Webhook",
     });
   } catch (_) {}
 
@@ -514,7 +520,94 @@ async function handleCryptomusWebhookEvent(rawBody, parsedPayload) {
     )
   );
 
-  return { ok: true };
+  return { ok: true, creditedRub: amountRub };
+}
+
+let isCryptoPendingSyncing = false;
+
+async function syncPendingCryptoInvoices(options = {}) {
+  if (isCryptoPendingSyncing) return { ok: true, skipped: true };
+  isCryptoPendingSyncing = true;
+  const now = Date.now();
+  const maxAgeMs = 24 * 60 * 60 * 1000;
+  const filterUid = Number(options.userId || 0);
+  let creditedCount = 0;
+
+  try {
+    const txs = Array.isArray(appStore.transactions) ? appStore.transactions : [];
+    const pendingCryptoPay = txs.filter((tx) => {
+      if (!tx || tx.type !== "topup_crypto_pending" || tx.status !== "pending") return false;
+      if (filterUid > 0 && Number(tx.userId) !== filterUid) return false;
+      const createdMs = Date.parse(tx.createdAt || "");
+      return !Number.isFinite(createdMs) || now - createdMs <= maxAgeMs;
+    });
+
+    if (pendingCryptoPay.length > 0 && process.env.CRYPTO_PAY_TOKEN) {
+      const invIds = [...new Set(pendingCryptoPay.map((tx) => Number(tx.cryptoInvoiceId)).filter((n) => Number.isFinite(n) && n > 0))];
+      if (invIds.length > 0) {
+        const invoices = await checkCryptoPayInvoices(invIds);
+        for (const inv of invoices) {
+          if (String(inv?.status || "").toLowerCase() === "paid" && Number(inv?.invoice_id) > 0) {
+            const res = await withUserLock(`invoice:${inv.invoice_id}`, () =>
+              handleCryptoWebhookEvent(inv, { source: options.source || "Crypto Pay Auto-Sync" })
+            );
+            if (res?.ok && !res.duplicate && !res.ignored) creditedCount += 1;
+          }
+        }
+      }
+    }
+
+    const pendingCryptomus = txs.filter((tx) => {
+      if (!tx || tx.type !== "topup_cryptomus_pending" || tx.status !== "pending") return false;
+      if (filterUid > 0 && Number(tx.userId) !== filterUid) return false;
+      const createdMs = Date.parse(tx.createdAt || "");
+      return !Number.isFinite(createdMs) || now - createdMs <= maxAgeMs;
+    });
+
+    if (pendingCryptomus.length > 0 && process.env.CRYPTOMUS_MERCHANT_ID && process.env.CRYPTOMUS_API_KEY) {
+      for (const tx of pendingCryptomus.slice(-10)) {
+        const orderId = String(tx.cryptomusOrderId || tx.orderId || "").trim();
+        const uuid = String(tx.cryptomusInvoiceId || "").trim();
+        if (!orderId && !uuid) continue;
+        const info = await checkCryptomusPaymentInfo({ orderId, uuid });
+        const st = String(info?.status || "").toLowerCase();
+        if (st === "paid" || st === "paid_over") {
+          const lockKey = orderId || uuid;
+          const res = await withUserLock(`cryptomus:${lockKey}`, () =>
+            handleCryptomusWebhookEvent(JSON.stringify(info), info, {
+              skipSignatureVerify: true,
+              source: options.source || "Cryptomus Auto-Sync",
+            })
+          );
+          if (res?.ok && !res.duplicate && !res.ignored) creditedCount += 1;
+        }
+      }
+    }
+
+    return { ok: true, creditedCount };
+  } catch (err) {
+    logBotError("syncPendingCryptoInvoices", err);
+    return { ok: false, error: String(err?.message || err) };
+  } finally {
+    isCryptoPendingSyncing = false;
+  }
+}
+
+let cryptoPendingWatcherTimer = null;
+
+function startCryptoPendingWatcher() {
+  const hasCrypto = Boolean(
+    process.env.CRYPTO_PAY_TOKEN ||
+    process.env.CRYPTO_BOT_TOKEN ||
+    (process.env.CRYPTOMUS_MERCHANT_ID && process.env.CRYPTOMUS_API_KEY)
+  );
+  if (!hasCrypto || cryptoPendingWatcherTimer) return false;
+  cryptoPendingWatcherTimer = setInterval(() => {
+    syncPendingCryptoInvoices({ source: "Crypto Auto-Sync 30s" }).catch((err) => {
+      logBotError("startCryptoPendingWatcher.interval", err);
+    });
+  }, 30 * 1000);
+  return true;
 }
 
 const renderPort = Number(process.env.PORT || 3000);
@@ -707,6 +800,16 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
               matched: false,
               error: "below_minimum",
               message: `الحد الأدنى للشحن هو ${minLocal} ر.ي`,
+            }));
+            return;
+          }
+          if ((method === "binance" || method === "crypto_binance") && minLocal > 0 && amountLocal < minLocal) {
+            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({
+              ok: false,
+              matched: false,
+              error: "below_minimum",
+              message: `الحد الأدنى للشحن هو $${minLocal} USD`,
             }));
             return;
           }
@@ -948,6 +1051,115 @@ if (Number.isFinite(renderPort) && renderPort > 0) {
           logBotError("http.webapp.crypto_invoice", error);
           res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
           res.end(JSON.stringify({ ok: false, error: "crypto_error", message: "تعذر إنشاء فاتورة العملات الرقمية حالياً." }));
+        }
+        return;
+      }
+
+      if (req.method === "POST" && requestUrl.pathname === "/webapp/crypto-check") {
+        try {
+          const payload = await readJsonBody(req);
+          const initCheck = validateTelegramWebAppInitData(payload?.initData, BOT_TOKEN);
+          if (!initCheck.ok) {
+            sendJson(res, 401, { ok: false, error: "unauthorized", message: "يرجى فتح التطبيق من داخل تيليجرام." });
+            return;
+          }
+          const verifiedUserId = Number(initCheck.user.id);
+          await syncPendingCryptoInvoices({ userId: verifiedUserId, source: "MiniApp Instant Check" });
+
+          const invoiceIdParam = String(payload?.invoice_id || "").trim();
+          const txs = (appStore.transactions || []).filter((tx) => Number(tx.userId) === verifiedUserId);
+          const now = Date.now();
+          const matchedPaid = [...txs].reverse().find((tx) => {
+            if (tx.type !== "topup_crypto_paid" && tx.type !== "topup_cryptomus_paid") return false;
+            if (invoiceIdParam) {
+              return String(tx.cryptoInvoiceId || "") === invoiceIdParam
+                || String(tx.cryptomusOrderId || "") === invoiceIdParam
+                || String(tx.cryptomusInvoiceId || "") === invoiceIdParam;
+            }
+            const ts = Date.parse(tx.createdAt || "");
+            return Number.isFinite(ts) && now - ts <= 10 * 60 * 1000;
+          });
+
+          const userObj = appStore.findUserById(verifiedUserId) || {};
+          const balUsd = Number(getUserUsdBalance(userObj).toFixed(2));
+          if (matchedPaid) {
+            const usdAdded = Number((Number(matchedPaid.amount || 0) / Math.max(1, RUB_PER_USD)).toFixed(2));
+            sendJson(res, 200, {
+              ok: true,
+              status: "paid",
+              usdAdded,
+              newBalanceUsd: balUsd,
+              message: `✅ تم تأكيد الدفع وشحن حسابك بمبلغ $${usdAdded.toFixed(2)} دولار.`,
+            });
+            return;
+          }
+          sendJson(res, 200, {
+            ok: true,
+            status: "pending",
+            newBalanceUsd: balUsd,
+            message: "⏳ الفاتورة لم تُسدَّد بعد أو بانتظار تأكيد الشبكة.",
+          });
+        } catch (error) {
+          logBotError("http.webapp.crypto_check", error);
+          sendJson(res, 500, { ok: false, error: "crypto_check_error", message: "تعذر فحص حالة الفاتورة حالياً." });
+        }
+        return;
+      }
+
+      if (req.method === "POST" && requestUrl.pathname === "/webapp/crypto-deposit-address") {
+        try {
+          const payload = await readJsonBody(req);
+          const initCheck = validateTelegramWebAppInitData(payload?.initData, BOT_TOKEN);
+          if (!initCheck.ok) {
+            sendJson(res, 401, { ok: false, error: "unauthorized", message: "يرجى فتح التطبيق من داخل تيليجرام." });
+            return;
+          }
+          const verifiedUserId = Number(initCheck.user.id);
+          if (isBlockedByMaintenance(verifiedUserId, appStore)) {
+            sendJson(res, 503, { ok: false, error: "maintenance", message: appStore.getMaintenanceMessage() });
+            return;
+          }
+          const verifiedUser = appStore.getOrCreateUser(initCheck.user);
+          if (verifiedUser?.isBanned) {
+            sendJson(res, 403, { ok: false, error: "banned", message: "⛔ تم حظر حسابك." });
+            return;
+          }
+          if (!isBinanceApiConfigured()) {
+            sendJson(res, 400, { ok: false, error: "binance_api_not_configured", message: "مفاتيح Binance API غير مفعلة في الاستضافة." });
+            return;
+          }
+
+          const reqCoin = String(payload?.coin || "USDT").trim().toUpperCase();
+          const reqNetwork = String(payload?.network || "").trim().toUpperCase();
+          const allowed = CRYPTO_DEPOSIT_NETWORKS.find((n) => n.coin === reqCoin && (!reqNetwork || n.network === reqNetwork));
+          if (!allowed) {
+            sendJson(res, 400, { ok: false, error: "unsupported_network", message: "هذه العملة أو الشبكة غير مدعومة." });
+            return;
+          }
+
+          const addrRes = await getDepositAddress(allowed.coin, allowed.network);
+          if (!addrRes.ok) {
+            sendJson(res, 400, {
+              ok: false,
+              error: addrRes.errorCode || "address_error",
+              message: addrRes.message || "تعذر جلب عنوان الإيداع من باينانس.",
+            });
+            return;
+          }
+
+          const cfg = getGatewayMethodConfig("crypto_binance", appStore);
+          sendJson(res, 200, {
+            ok: true,
+            coin: addrRes.coin,
+            network: addrRes.network,
+            label: allowed.label,
+            address: addrRes.address,
+            tag: addrRes.tag || "",
+            minUsd: Number(cfg?.min_local || 1),
+          });
+        } catch (error) {
+          logBotError("http.webapp.crypto_deposit_address", error);
+          sendJson(res, 500, { ok: false, error: "server_error", message: "تعذر جلب عنوان الإيداع حالياً." });
         }
         return;
       }
@@ -5431,6 +5643,8 @@ async function bootstrap() {
     appContext.botUsername = botInfo.username;
     await setupBotCommands(bot);
     startBinanceEmailWatcher(bot, appStore);
+    startBinanceApiWatcher(bot, appStore);
+    startCryptoPendingWatcher();
     try {
       const { startAutomatedBackupScheduler } = require("./services/backupService");
       startAutomatedBackupScheduler(bot, appStore);

@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { getGatewayMethodConfig, getStarsPerUsd, CRYPTO_SUPPORTED_ASSETS } = require("./topupService");
+const { isBinanceApiConfigured, CRYPTO_DEPOSIT_NETWORKS } = require("./binanceApiService");
 const { RUB_PER_USD, getUserUsdBalance } = require("../utils/formatters");
 const { SUPPORT_URL, CRYPTO_PAY_TOKEN, CRYPTOMUS_MERCHANT_ID, CRYPTOMUS_API_KEY } = require("../config");
 
@@ -68,6 +69,7 @@ function renderVaultXWebAppPage(req, res, appStore) {
   const userId = Number(req?.query?.user_id || 0);
   const user = null; // لا تُضمَّن بيانات أي مستخدم في الصفحة؛ تُجلب بعد التحقق من initData
 
+  const binanceApiEnabled = isBinanceApiConfigured();
   const isDummy = (v) => !v || v === "123456789" || v === "777000111" || v === "000000000";
   const paymentMethods = ["jeeb", "kuraimi_pos", "kuraimi_bank", "binance"].map((key) => {
     const cfg = getGatewayMethodConfig(key, appStore) || {};
@@ -76,6 +78,7 @@ function renderVaultXWebAppPage(req, res, appStore) {
     return {
       key,
       configured: Boolean(cleanAcc),
+      binanceApi: key === "binance" ? binanceApiEnabled : false,
       title_ar: cfg.title_ar || (key === "jeeb" ? "محفظة جيب" : key === "kuraimi_pos" ? "نقطة مشتريات كريمي" : key === "kuraimi_bank" ? "حساب بنك الكريمي (شمالي)" : "باينانس باي (ID)"),
       title_en: cfg.title_en || (key === "jeeb" ? "Jaib Wallet" : key === "kuraimi_pos" ? "Kuraimi POS" : key === "kuraimi_bank" ? "Kuraimi Bank (North YER)" : "Binance Pay (ID)"),
       account_id: cleanAcc,
@@ -117,8 +120,10 @@ function renderVaultXWebAppPage(req, res, appStore) {
       presetsUsd: [1, 2, 5, 10, 25],
     },
     crypto: {
-      enabled: Boolean(cryptoProvider),
+      enabled: Boolean(cryptoProvider || binanceApiEnabled),
       provider: cryptoProvider,
+      binanceDirect: binanceApiEnabled,
+      networks: CRYPTO_DEPOSIT_NETWORKS,
       assets: CRYPTO_SUPPORTED_ASSETS || ["USDT", "TON", "TRX", "BTC", "ETH"],
       minUsd: 1,
     },

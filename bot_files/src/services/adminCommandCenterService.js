@@ -1819,20 +1819,45 @@ function buildBinanceManageMenu(appStore) {
   const cfg = typeof appStore?.getBinanceSettings === "function"
     ? appStore.getBinanceSettings()
     : { accountId: "", accountName: "", minUsd: 1 };
+  let binanceApiReady = false;
+  let diag = {};
+  try {
+    const binanceApi = require("./binanceApiService");
+    binanceApiReady = binanceApi.isBinanceApiConfigured();
+    diag = binanceApi.getLastBinanceDiagnostics();
+  } catch (_) {}
   const emailActive = Boolean(process.env.GMAIL_IMAP_USER && process.env.GMAIL_IMAP_APP_PASSWORD);
+  const paySyncCount = typeof appStore?.getReceivedGatewayPayments === "function"
+    ? appStore.getReceivedGatewayPayments("binance").length
+    : 0;
+  const spotSyncCount = typeof appStore?.getReceivedGatewayPayments === "function"
+    ? appStore.getReceivedGatewayPayments("crypto_binance").length
+    : 0;
+  const diagStatus = diag?.ok === true
+    ? "✅ آخر اتصال ناجح"
+    : diag?.ok === false
+      ? `⚠️ ${diag.message || diag.errorCode}`
+      : "جاهز (سيُختبر عند المزامنة أو الضغط على اختبار)";
   const lines = [
-    "🪙 <b>إدارة ايدي باينانس (Binance Pay ID)</b>",
+    "🪙 <b>إدارة باينانس والعملات الرقمية (Binance API)</b>",
     LINE,
     `• <b>معرف باينانس (Pay ID):</b> ${cfg.accountId ? `<code>${escapeHtml(cfg.accountId)}</code> ✅` : "🔴 <i>غير مضبوط!</i>"}`,
     `• <b>الاسم / الملاحظة:</b> ${cfg.accountName ? escapeHtml(cfg.accountName) : "<i>غير محدد (اختياري)</i>"}`,
     `• <b>الحد الأدنى للشحن:</b> <code>$${Number(cfg.minUsd || 1).toFixed(2)}</code>`,
-    `• <b>التحقق التلقائي:</b> ${emailActive ? "🟢 عبر بريد Gmail + Webhook MacroDroid" : "🟢 عبر Webhook MacroDroid"}`,
+    `• <b>مفاتيح Binance API:</b> ${binanceApiReady ? "🟢 مضافة ومفعلة تلقائياً (Pay + Crypto)" : "⚪ غير مضافة (BINANCE_API_KEY / BINANCE_API_SECRET)"}`,
+    `• <b>التحقق عبر الإيميل (اختياري):</b> ${emailActive ? "🟢 مفعل" : "⚪ غير مفعل"}`,
+    `• <b>الإيداعات المستوردة:</b> Pay: <code>${paySyncCount}</code> | Crypto: <code>${spotSyncCount}</code>`,
+    ...(binanceApiReady ? [`• <b>حالة الاتصال:</b> ${escapeHtml(diagStatus)}`] : []),
     LINE,
   ];
   return {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
+        [
+          { text: "🧪 اختبار ربط Binance API الآن", callback_data: "admin:binance_test_api", style: "primary" },
+          { text: "🔄 مزامنة الإيداعات الآن", callback_data: "admin:binance_sync_now", style: "success" },
+        ],
         [
           { text: "✏️ تعديل Binance Pay ID", callback_data: "admin:binance_set_id" },
           { text: "👤 تعديل الاسم", callback_data: "admin:binance_set_name" },
@@ -1873,12 +1898,17 @@ function buildStarsManageMenu(appStore) {
 function buildCryptoManageMenu(appStore) {
   const hasCryptoBot = Boolean(process.env.CRYPTO_PAY_TOKEN || process.env.CRYPTO_BOT_TOKEN);
   const hasCryptomus = Boolean(process.env.CRYPTOMUS_MERCHANT_ID && process.env.CRYPTOMUS_API_KEY);
+  let hasBinanceApi = false;
+  try {
+    hasBinanceApi = require("./binanceApiService").isBinanceApiConfigured();
+  } catch (_) {}
   const baseUrl = resolveWebhookBaseUrl();
   const lines = [
     "💎 <b>إدارة الشحن عبر العملات الرقمية المشفرة</b>",
     LINE,
-    `• <b>بوابة Crypto Pay (@CryptoBot):</b> ${hasCryptoBot ? "🟢 مفعلة وتعمل" : "⚪ غير مفعلة (أضف CRYPTO_PAY_TOKEN في Render)"}`,
-    `• <b>بوابة Cryptomus:</b> ${hasCryptomus ? "🟢 مفعلة وتعمل" : "⚪ غير مفعلة (أضف CRYPTOMUS_MERCHANT_ID و CRYPTOMUS_API_KEY)"}`,
+    `• <b>إيداع باينانس المباشر (Binance API):</b> ${hasBinanceApi ? "🟢 مفعل تلقائياً (USDT/TON/TRX/BTC/ETH)" : "⚪ غير مفعل (أضف BINANCE_API_KEY و BINANCE_API_SECRET)"}`,
+    `• <b>بوابة Crypto Pay (@CryptoBot):</b> ${hasCryptoBot ? "🟢 مفعلة وتعمل (Webhook + فحص تلقائي)" : "⚪ غير مفعلة"}`,
+    `• <b>بوابة Cryptomus:</b> ${hasCryptomus ? "🟢 مفعلة وتعمل (Webhook + فحص تلقائي)" : "⚪ غير مفعلة"}`,
     "",
     "📡 <b>روابط Webhook لبوابات الكريبتو:</b>",
     `• CryptoBot: <code>${escapeHtml(baseUrl ? `${baseUrl}/crypto-webhook` : "https://your-bot.onrender.com/crypto-webhook")}</code>`,
@@ -1890,6 +1920,10 @@ function buildCryptoManageMenu(appStore) {
     text: lines.join("\n"),
     keyboard: {
       inline_keyboard: [
+        [
+          { text: "🧪 اختبار Binance API", callback_data: "admin:binance_test_api", style: "primary" },
+          { text: "🔄 مزامنة باينانس", callback_data: "admin:binance_sync_now", style: "success" },
+        ],
         [{ text: "🔄 تحديث الحالة", callback_data: "admin:crypto_manage" }],
         [{ text: "🔙 العودة لإدارة طرق الدفع", callback_data: "admin:payment_methods" }],
       ],

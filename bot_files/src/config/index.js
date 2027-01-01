@@ -63,6 +63,21 @@ const KURAIMI_BANK_YER_PER_USD = Math.max(1, Number(process.env.KURAIMI_BANK_YER
 const YER_SOUTH_PER_USD = Math.max(1, Number(process.env.YER_SOUTH_PER_USD || process.env.KURAIMI_BANK_SOUTH_YER_PER_USD || 1650));
 const BINANCE_PAY_ID = String(process.env.BINANCE_PAY_ID || process.env.BINANCE_ACCOUNT_ID || "979688758").trim();
 const BINANCE_ACCOUNT_NAME = String(process.env.BINANCE_ACCOUNT_NAME || "Yassin AL yemeni").trim();
+const BINANCE_API_KEY = String(
+  process.env.BINANCE_API_KEY ||
+  process.env.BINANCE_KEY ||
+  process.env.BINANCE_PAY_API_KEY ||
+  ""
+).trim();
+const BINANCE_API_SECRET = String(
+  process.env.BINANCE_API_SECRET ||
+  process.env.BINANCE_SECRET_KEY ||
+  process.env.BINANCE_SECRET ||
+  process.env.BINANCE_PAY_SECRET ||
+  ""
+).trim();
+const BINANCE_API_URL = String(process.env.BINANCE_API_URL || "https://api.binance.com").trim().replace(/\/+$/, "");
+const BINANCE_PROXY_URL = String(process.env.BINANCE_PROXY_URL || "").trim();
 const GMAIL_IMAP_USER = String(process.env.GMAIL_IMAP_USER || "").trim();
 const GMAIL_IMAP_APP_PASSWORD = String(process.env.GMAIL_IMAP_APP_PASSWORD || "").trim();
 const BINANCE_EMAIL_FROM = String(process.env.BINANCE_EMAIL_FROM || "do-not-reply@directmail.binance.com").trim().toLowerCase();
@@ -178,6 +193,10 @@ module.exports = {
   YER_SOUTH_PER_USD,
   BINANCE_PAY_ID,
   BINANCE_ACCOUNT_NAME,
+  BINANCE_API_KEY,
+  BINANCE_API_SECRET,
+  BINANCE_API_URL,
+  BINANCE_PROXY_URL,
   GMAIL_IMAP_USER,
   GMAIL_IMAP_APP_PASSWORD,
   BINANCE_EMAIL_FROM,

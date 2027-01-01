@@ -581,6 +581,46 @@ async function handleAdminCallbacks(bot, query, appStore) {
         );
         return true;
 
+      case "admin:binance_test_api": {
+        const { testBinanceConnection } = require("../services/binanceApiService");
+        const res = await testBinanceConnection();
+        const report = !res.configured
+          ? "❌ <b>مفاتيح Binance API غير مضبوطة!</b>\nأضف <code>BINANCE_API_KEY</code> و <code>BINANCE_API_SECRET</code> في متغيرات البيئة على Render."
+          : [
+              "🧪 <b>نتيجة اختبار ربط Binance API</b>",
+              "━━━━━━━━━━━━━━━━━━━",
+              `• <b>إيداعات Spot (العملات الرقمية):</b> ${res.spotOk ? "🟢 متصل بنجاح" : `🔴 ${escapeHtml(res.spotError || "فشل")}`}`,
+              `• <b>سجل Binance Pay:</b> ${res.payOk ? "🟢 متصل بنجاح" : `⚠️ ${escapeHtml(res.payError || "فشل")}`}`,
+              `• <b>تزامن التوقيت:</b> <code>${Number(res.serverTimeOffsetMs || 0)}ms</code>`,
+              ...(res.geoBlocked
+                ? ["", "⚠️ <b>ملاحظة الحظر الجغرافي (HTTP 451):</b> بعض خوادم Render الأمريكية محظورة لدى باينانس. إذا استمر 451، أضف <code>BINANCE_PROXY_URL</code> أو انقل الخدمة إلى منطقة EU/Singapore في Render."]
+                : []),
+            ].join("\n");
+        await safeTelegramCall("admin.binanceTestApi", () =>
+          bot.sendMessage(chatId, report, { parse_mode: "HTML" })
+        );
+        return true;
+      }
+
+      case "admin:binance_sync_now": {
+        const { syncBinanceApiPayments } = require("../services/topupVerificationService");
+        const res = await syncBinanceApiPayments(bot, appStore, { reason: "admin_manual", force: true });
+        const report = !res.configured
+          ? "❌ <b>مفاتيح Binance API غير مضافة بعد في Render.</b>"
+          : [
+              "🔄 <b>نتيجة مزامنة إيداعات باينانس</b>",
+              "━━━━━━━━━━━━━━━━━━━",
+              `• <b>Binance Pay المستورد:</b> <code>${Number(res.payFetched || 0)}</code> (جديد: <code>${Number(res.payAdded || 0)}</code> | مطابَق: <code>${Number(res.payMatched || 0)}</code>)`,
+              `• <b>إيداعات الكريبتو Spot:</b> <code>${Number(res.spotFetched || 0)}</code> (جديد: <code>${Number(res.spotAdded || 0)}</code> | مطابَق: <code>${Number(res.spotMatched || 0)}</code>)`,
+              ...(res.payError ? [`• <b>تنبيه Pay:</b> ${escapeHtml(res.payError)}`] : []),
+              ...(res.spotError ? [`• <b>تنبيه Spot:</b> ${escapeHtml(res.spotError)}`] : []),
+            ].join("\n");
+        await safeTelegramCall("admin.binanceSyncNow", () =>
+          bot.sendMessage(chatId, report, { parse_mode: "HTML" })
+        );
+        return true;
+      }
+
       case "admin:stars_manage": {
         clearUserState(query.from.id);
         const menu = buildStarsManageMenu(appStore);
@@ -4517,12 +4557,59 @@ async function handleCallbackQuery(bot, query, appStore, appContext) {
 
         if (query.data === "topup:auto:crypto") {
           clearUserState(user.userId);
-          if (!CRYPTO_PAY_TOKEN && CRYPTOMUS_MERCHANT_ID) {
-            setUserState(user.userId, "AWAITING_TOPUP_CRYPTOMUS_USD");
-            await sendCryptomusUsdPrompt(bot, chatId, { messageId, lang: getUserLang(user) });
+          const lang = getUserLang(user);
+          const { isBinanceApiConfigured } = require("../services/binanceApiService");
+          if (CRYPTO_PAY_TOKEN) {
+            await sendCryptoAssetPrompt(bot, chatId, { messageId, lang });
             return true;
           }
-          await sendCryptoAssetPrompt(bot, chatId, { messageId, lang: getUserLang(user) });
+          if (CRYPTOMUS_MERCHANT_ID) {
+            setUserState(user.userId, "AWAITING_TOPUP_CRYPTOMUS_USD");
+            await sendCryptomusUsdPrompt(bot, chatId, { messageId, lang });
+            return true;
+          }
+          if (isBinanceApiConfigured()) {
+            const base = String((typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "") || PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
+            const webAppUrl = base ? `${base}/webapp/app?lang=${lang}&screen=payment&method=crypto&user_id=${user.userId}` : "";
+            const cryptoMsg = lang === "ar"
+              ? [
+                  "🪙 <b>الشحن عبر العملات الرقمية (تلقائي via Binance API)</b>",
+                  "━━━━━━━━━━━━━━━━━━━",
+                  "✅ يدعم الإيداع المباشر عبر شبكات:",
+                  "• <b>USDT</b> (TRC20 / BEP20)",
+                  "• <b>TON / TRX / BTC / ETH</b>",
+                  "",
+                  "📱 افتح التطبيق المصغر بالأسفل لعرض عنوان محفظتك المباشر والتحقق التلقائي الفوري برقم العملية (TxID / Hash).",
+                ].join("\n")
+              : [
+                  "🪙 <b>Pay with Crypto (Auto via Binance API)</b>",
+                  "━━━━━━━━━━━━━━━━━━━",
+                  "✅ Supports direct deposits on:",
+                  "• <b>USDT</b> (TRC20 / BEP20)",
+                  "• <b>TON / TRX / BTC / ETH</b>",
+                  "",
+                  "📱 Open the Mini App below to get your deposit address and verify instantly with your TxID / Hash.",
+                ].join("\n");
+            const kb = { inline_keyboard: [] };
+            if (webAppUrl && /^https:\/\//i.test(webAppUrl)) {
+              kb.inline_keyboard.push([{
+                text: lang === "ar" ? "🌐 فتح واجهة العملات الرقمية (تلقائي)" : "🌐 Open Crypto Deposit Mini App",
+                web_app: { url: webAppUrl },
+                style: "primary",
+              }]);
+            }
+            kb.inline_keyboard.push([{ text: t(lang, "common_back"), callback_data: "service:balance_topup" }]);
+            await safeTelegramCall("topup.crypto.binanceDirect", () =>
+              bot.editMessageText(cryptoMsg, {
+                chat_id: chatId,
+                message_id: messageId,
+                parse_mode: "HTML",
+                reply_markup: kb,
+              })
+            );
+            return true;
+          }
+          await sendCryptoAssetPrompt(bot, chatId, { messageId, lang });
           return true;
         }
 

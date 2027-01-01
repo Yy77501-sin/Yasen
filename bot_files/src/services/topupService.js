@@ -126,6 +126,10 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
     const runtimeAcc = String(runtime.accountId || "").trim();
     const fileAcc = String(base?.account_id || "").trim();
     const effectiveAcc = !isDummy(runtimeAcc) ? runtimeAcc : (!isDummy(envPayId) ? envPayId : (!isDummy(fileAcc) ? fileAcc : "979688758"));
+    let binanceApiReady = false;
+    try {
+      binanceApiReady = require("./binanceApiService").isBinanceApiConfigured();
+    } catch (_) {}
     return {
       ...(base || {}),
       enabled: runtime.enabled !== undefined ? Boolean(runtime.enabled) : true,
@@ -136,7 +140,21 @@ function getGatewayMethodConfig(methodKey, appStore = null) {
       local_currency: "USD",
       min_local: Math.max(0.5, Number(runtime.minUsd || process.env.BINANCE_MIN_USD || base?.min_local || 1)),
       rub_per_unit: Number(RUB_PER_USD || base?.rub_per_unit || 85),
-      verification_channel: "email",
+      verification_channel: binanceApiReady ? "binance_api" : "email",
+    };
+  }
+  if (key === "crypto_binance" || key === "crypto-binance" || key === "binance_deposit" || key === "binance_spot") {
+    const runtime = appStore && typeof appStore.getBinanceSettings === "function" ? appStore.getBinanceSettings() : {};
+    return {
+      enabled: runtime.enabled !== undefined ? Boolean(runtime.enabled) : true,
+      title_ar: "العملات الرقمية (Binance Direct)",
+      title_en: "Crypto Deposit (Binance Direct)",
+      account_id: "",
+      account_name: String(runtime.accountName ?? BINANCE_ACCOUNT_NAME ?? "Yassin AL yemeni").trim(),
+      local_currency: "USD",
+      min_local: Math.max(0.5, Number(runtime.minUsd || process.env.BINANCE_MIN_USD || 1)),
+      rub_per_unit: Number(RUB_PER_USD || 85),
+      verification_channel: "binance_api",
     };
   }
   if (key !== "jeeb") {
@@ -204,7 +222,7 @@ function localToRub(methodKey, amountLocal, options = {}) {
   const cfg = getGatewayMethodConfig(method, options.appStore || null);
   if (!cfg || !Number.isFinite(amount) || amount <= 0) return 0;
 
-  if (method === "binance") {
+  if (method === "binance" || method === "crypto_binance") {
     const rubPerUsd = Number(cfg.rub_per_unit || RUB_PER_USD || 85);
     return Number((amount * rubPerUsd).toFixed(2));
   }
@@ -432,6 +450,40 @@ function verifyCryptomusWebhookSignature(rawBody, signatureHeader, parsedBody = 
   }
 
   return false;
+}
+
+async function checkCryptoPayInvoices(invoiceIds = []) {
+  if (!CRYPTO_PAY_TOKEN) return [];
+  const ids = (Array.isArray(invoiceIds) ? invoiceIds : [invoiceIds])
+    .map((x) => Number(x))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (!ids.length) return [];
+  const res = await callCryptoPayApi("getInvoices", { invoice_ids: ids.join(",") });
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res)) return res;
+  return [];
+}
+
+async function checkCryptomusPaymentInfo({ orderId = "", uuid = "" } = {}) {
+  if (!CRYPTOMUS_MERCHANT_ID || !CRYPTOMUS_API_KEY) return null;
+  const bodyObj = {};
+  if (uuid) bodyObj.uuid = String(uuid).trim();
+  if (orderId) bodyObj.order_id = String(orderId).trim();
+  if (!bodyObj.uuid && !bodyObj.order_id) return null;
+
+  const rawBody = JSON.stringify(bodyObj);
+  const sign = cryptomusSignFromBodyString(rawBody, CRYPTOMUS_API_KEY);
+  const response = await axios.post(`${CRYPTOMUS_API_BASE}/v1/payment/info`, bodyObj, {
+    headers: {
+      merchant: CRYPTOMUS_MERCHANT_ID,
+      sign,
+      "Content-Type": "application/json",
+    },
+    timeout: 15000,
+    validateStatus: () => true,
+  });
+  if (!response?.data || response.data.state === 1) return null;
+  return response.data.result || null;
 }
 
 async function sendTopupHome(bot, chatId, options = {}) {
@@ -1247,13 +1299,16 @@ async function createCryptoInvoiceForUsd(appStore, userId, amountUsd, asset = "U
   }
 
   if (CRYPTOMUS_MERCHANT_ID && CRYPTOMUS_API_KEY) {
-    const cm = await createCryptomusPayment(userId, safeUsd);
+    const cm = await createCryptomusPayment(safeUsd, userId);
     if (appStore && typeof appStore.addTransaction === "function") {
       appStore.addTransaction({
         type: "topup_cryptomus_pending",
         userId: Number(userId),
         amount: amountRub,
+        amountUsd: safeUsd,
         usdAmount: safeUsd,
+        cryptomusOrderId: cm.orderId,
+        cryptomusInvoiceId: cm.invoiceId || "",
         orderId: cm.orderId,
         payUrl: cm.payUrl,
         serviceKey: "balance_topup",
@@ -1324,6 +1379,8 @@ module.exports = {
   createCryptoInvoiceForRub,
   createCryptomusPayment,
   verifyCryptomusWebhookSignature,
+  checkCryptoPayInvoices,
+  checkCryptomusPaymentInfo,
   getGatewayMethodConfig,
   localToRub,
   convertAssetAmountToRub,

@@ -224,6 +224,12 @@ class AccountingService {
       if (r.method && r.claimedTxId) {
         this.paymentDedupSet.add(`${String(r.method).toLowerCase()}:${String(r.claimedTxId).toLowerCase()}`);
       }
+      if (r.method && Array.isArray(r.altRefIds)) {
+        for (const alt of r.altRefIds) {
+          const cleanAlt = String(alt || "").trim().toLowerCase();
+          if (cleanAlt) this.paymentDedupSet.add(`${String(r.method).toLowerCase()}:${cleanAlt}`);
+        }
+      }
     }
 
     this.journalDedupSet = new Set();
@@ -296,7 +302,8 @@ class AccountingService {
       if (
         String(r.dedupKey || "").toLowerCase() === key ||
         `${String(r.method || "").toLowerCase()}:${String(r.refId || "").toLowerCase()}` === key ||
-        (r.claimedTxId && `${String(r.method || "").toLowerCase()}:${String(r.claimedTxId).toLowerCase()}` === key)
+        (r.claimedTxId && `${String(r.method || "").toLowerCase()}:${String(r.claimedTxId).toLowerCase()}` === key) ||
+        (Array.isArray(r.altRefIds) && r.altRefIds.some((alt) => `${String(r.method || "").toLowerCase()}:${String(alt || "").trim().toLowerCase()}` === key))
       ) {
         return r;
       }
@@ -317,11 +324,20 @@ class AccountingService {
       return { record: this.findArchivedPayment(method, rawRef) || null, isDuplicate: true };
     }
 
+    const altRefIds = Array.isArray(entry.altRefIds)
+      ? [...new Set(entry.altRefIds.map((x) => String(x || "").trim().toLowerCase()).filter(Boolean))]
+      : [];
+    const altDupRef = altRefIds.find((alt) => this.isPaymentArchived(method, alt));
+    if (altDupRef) {
+      return { record: this.findArchivedPayment(method, altDupRef) || null, isDuplicate: true };
+    }
+
     const record = {
       id: entry.id ? String(entry.id) : `pay_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
       dedupKey: dedupKey || `pay_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
       method,
       refId: rawRef,
+      ...(altRefIds.length ? { altRefIds } : {}),
       claimedTxId: entry.claimedTxId ? String(entry.claimedTxId).trim().toLowerCase() : "",
       userId: entry.userId ? Number(entry.userId) : null,
       senderPhone: String(entry.senderPhone || "").trim(),
@@ -341,6 +357,9 @@ class AccountingService {
     if (record.dedupKey) this.paymentDedupSet.add(record.dedupKey);
     if (record.refId) this.paymentDedupSet.add(`${record.method}:${record.refId.toLowerCase()}`);
     if (record.claimedTxId) this.paymentDedupSet.add(`${record.method}:${record.claimedTxId.toLowerCase()}`);
+    for (const alt of altRefIds) {
+      this.paymentDedupSet.add(`${record.method}:${alt}`);
+    }
 
     if (!options.skipPersist) {
       this.persistArchive({ immediate: Boolean(options.immediate) });
@@ -357,6 +376,17 @@ class AccountingService {
     if (extras.claimedTxId) {
       rec.claimedTxId = String(extras.claimedTxId).trim().toLowerCase();
       this.paymentDedupSet.add(`${rec.method}:${rec.claimedTxId}`);
+    }
+    if (Array.isArray(extras.altRefIds) && extras.altRefIds.length) {
+      const merged = new Set([...(Array.isArray(rec.altRefIds) ? rec.altRefIds : [])]);
+      for (const alt of extras.altRefIds) {
+        const cleanAlt = String(alt || "").trim().toLowerCase();
+        if (cleanAlt) {
+          merged.add(cleanAlt);
+          this.paymentDedupSet.add(`${rec.method}:${cleanAlt}`);
+        }
+      }
+      rec.altRefIds = [...merged];
     }
     if (extras.amountUsd) rec.amountUsd = round2(extras.amountUsd);
     if (extras.amountRub) rec.amountRub = round2(extras.amountRub);
