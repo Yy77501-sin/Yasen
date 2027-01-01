@@ -267,9 +267,12 @@ function getApiKeyRegenConfirmKeyboard(lang = "ar") {
 }
 
 function getPolicyMenuKeyboard(lang = "ar") {
+  const isAr = lang === "ar";
   return {
     inline_keyboard: [
-      [{ text: lang === "ar" ? "🛡 الدعم والمساعدة" : "🛡 Support & Help", url: SUPPORT_URL }],
+      [{ text: isAr ? "🛡 الدعم الفني والمساعدة" : "🛡 Support & Help", url: SUPPORT_URL, style: "primary" }],
+      [{ text: isAr ? "📢 قناة التعليمات والشروحات" : "📢 Guides & Instructions", url: "https://t.me/TOPSIMN", style: "primary" }],
+      [{ text: isAr ? "🎛 المزيد من الخيارات" : "🎛 More Options", callback_data: "menu:more", style: "primary" }],
       [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
     ],
   };
@@ -279,17 +282,13 @@ function getMoreMenuKeyboard(lang = "ar") {
   const isAr = lang === "ar";
   return {
     inline_keyboard: [
-      [
-        { text: isAr ? "🎁 الإحالة والربح" : "🎁 Referral", callback_data: "menu:referral" },
-        { text: isAr ? "⚙️ الإعدادات" : "⚙️ Settings", callback_data: "menu:settings" },
-      ],
-      [
-        { text: isAr ? "🌐 تغيير اللغة" : "🌐 Language", callback_data: "menu:change_language" },
-        { text: isAr ? "📢 القنوات الرسمية" : "📢 Channels", callback_data: "menu:channels" },
-      ],
-      [
-        { text: isAr ? "📊 إحصائيات البوت" : "📊 Bot Stats", callback_data: "menu:public_stats" },
-      ],
+      [{ text: isAr ? "🎁 الإحالة والربح" : "🎁 Referral & Rewards", callback_data: "menu:referral", style: "primary" }],
+      [{ text: isAr ? "⚙️ الإعدادات العامة" : "⚙️ General Settings", callback_data: "menu:settings", style: "primary" }],
+      [{ text: isAr ? "🌐 تغيير اللغة (AR / EN)" : "🌐 Language (AR / EN)", callback_data: "menu:change_language", style: "primary" }],
+      [{ text: isAr ? "📢 القنوات الرسمية" : "📢 Official Channels", callback_data: "menu:channels", style: "primary" }],
+      [{ text: isAr ? "📊 إحصائيات البوت" : "📊 Bot Statistics", callback_data: "menu:public_stats" }],
+      [{ text: isAr ? "📜 سياسة الاستخدام" : "📜 Usage Policy", callback_data: "menu:policy" }],
+      [{ text: isAr ? "🛡 الدعم الفني المباشر" : "🛡 Direct Support", url: SUPPORT_URL, style: "primary" }],
       [{ text: t(lang, "common_back"), callback_data: "menu:main" }],
     ],
   };

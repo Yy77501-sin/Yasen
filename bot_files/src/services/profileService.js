@@ -20,7 +20,7 @@ const {
   getServicesManagementKeyboard,
 } = require("../keyboards/mainMenuKeyboard");
 const { getUserApiStats, revealUserApiKey } = require("./apiKeyService");
-const { isAdminUser } = require("../config");
+const { isAdminUser, PUBLIC_BASE_URL, getRuntimePublicBaseUrl } = require("../config");
 const { getRecentErrors } = require("./errorLogger");
 const {
   escapeHtml,
@@ -57,20 +57,28 @@ function vaultCard(title, lines, footer) {
   ].join("\n");
 }
 
-async function sendOrEditMessage(bot, chatId, text, replyMarkup, messageId, scope) {
-  const payload = {
+async function sendOrEditMessage(bot, chatId, text, replyMarkup, messageId, scope, extraOptions = {}) {
+  const hasLinkPreview = Boolean(extraOptions && extraOptions.linkPreviewOptions);
+  const basePayload = {
     parse_mode: "HTML",
     reply_markup: replyMarkup,
-    disable_web_page_preview: true,
+    disable_web_page_preview: !hasLinkPreview,
   };
+  if (hasLinkPreview) {
+    basePayload.link_preview_options = extraOptions.linkPreviewOptions;
+  }
 
-  const tryCall = async (useFallback = false) => {
+  const tryCall = async (useFallback = false, dropPreview = false) => {
     const finalText = useFallback ? stripCustomEmojisFromHtml(text) : text;
     const finalMarkup = useFallback ? stripCustomEmojiIconsFromMarkup(replyMarkup) : replyMarkup;
     const finalPayload = {
-      ...payload,
+      ...basePayload,
       reply_markup: finalMarkup,
     };
+    if (dropPreview) {
+      delete finalPayload.link_preview_options;
+      finalPayload.disable_web_page_preview = true;
+    }
 
     if (messageId) {
       try {
@@ -84,9 +92,11 @@ async function sendOrEditMessage(bot, chatId, text, replyMarkup, messageId, scop
         if (!useFallback && isCustomEmojiTelegramError(err)) {
           throw err;
         }
+        const low = String(err?.message || err).toLowerCase();
+        if (!dropPreview && hasLinkPreview && (low.includes("link_preview") || low.includes("webpage_preview"))) {
+          return await tryCall(useFallback, true);
+        }
         if (isIgnorableTelegramError(err)) {
-          // If edit failed with "message is not modified", keep quiet; otherwise fall through to sendMessage only if not found
-          const low = String(err?.message || err).toLowerCase();
           if (low.includes("message is not modified")) {
             return null;
           }
@@ -102,6 +112,10 @@ async function sendOrEditMessage(bot, chatId, text, replyMarkup, messageId, scop
       if (!useFallback && isCustomEmojiTelegramError(err)) {
         throw err;
       }
+      const low = String(err?.message || err).toLowerCase();
+      if (!dropPreview && hasLinkPreview && (low.includes("link_preview") || low.includes("webpage_preview"))) {
+        return await tryCall(useFallback, true);
+      }
       if (!isIgnorableTelegramError(err)) {
         logBotError(`${scope || "sendMessage"}`, err);
       }
@@ -110,11 +124,11 @@ async function sendOrEditMessage(bot, chatId, text, replyMarkup, messageId, scop
   };
 
   try {
-    return await tryCall(false);
+    return await tryCall(false, false);
   } catch (err) {
     if (isCustomEmojiTelegramError(err)) {
       markCustomEmojisUnsupportedForRuntime();
-      return await tryCall(true);
+      return await tryCall(true, false);
     }
     return null;
   }
@@ -292,49 +306,94 @@ function buildApiKeyRegenConfirmText(lang = "ar") {
   ].join("\n");
 }
 
+function getPolicyBannerUrl() {
+  const version = String(process.env.WEBAPP_VERSION || "2027-01-01-2");
+  const base = String(
+    (typeof getRuntimePublicBaseUrl === "function" ? getRuntimePublicBaseUrl() : "") || PUBLIC_BASE_URL || ""
+  ).trim();
+  if (!base || !/^https:\/\//i.test(base)) return "";
+  return `${base.replace(/\/+$/, "")}/webapp/assets/policy_banner.jpg?v=${encodeURIComponent(version)}`;
+}
+
 function buildPolicyText(lang) {
   if (lang === "en") {
-    return vaultCard(
-      "📋 Usage Policy",
-      [
-        "1. Available services: Ready Telegram Numbers, Ready WhatsApp Numbers, and Social Boost.",
-        "2. Ready number codes are delivered automatically; cancel before code arrives for instant refund.",
-        "3. Double-check links before placing Social Boost orders — wrong or private links are non-refundable.",
-        "4. Balance transfers between users are instant and irreversible.",
-        "5. Any abuse or fraudulent activity may result in permanent account suspension.",
-      ],
-      "For assistance, contact Support anytime."
-    );
+    const clauses = [
+      "<b>1. Acceptance of Terms:</b> Using this bot automatically confirms your agreement to all policies below.",
+      "<b>2. Available Services:</b> Ready Telegram & WhatsApp numbers, Social Boost, Stars, Premium, game & app top-ups, subscriptions, and digital cards.",
+      "<b>3. Ready Numbers — Refund Before Code:</b> You may cancel and receive an instant full refund strictly before the OTP code arrives.",
+      "<b>4. Ready Numbers — After Code Delivery:</b> Once the verification code is delivered, the order is final and non-refundable.",
+      "<b>5. Account Bans After Activation:</b> We are not responsible for bans caused by spam, VPN switching, rapid actions, or violating platform rules.",
+      "<b>6. Post-Login Security:</b> Immediately enable Two-Step Verification (2FA) and add a recovery email after signing into any purchased account.",
+      "<b>7. Game & App Top-Ups:</b> Double-check Player ID, Server/Zone, and package details. Orders sent to wrong IDs cannot be refunded.",
+      "<b>8. Stars & Premium Orders:</b> Verify the exact @username before confirming. Delivered Stars and Premium activations cannot be reversed.",
+      "<b>9. Social Boost (SMM) Links:</b> Target profiles and posts must be public. Private, deleted, or renamed links are not eligible for refunds.",
+      "<b>10. Drops & Refills:</b> Delivery speed and refill coverage depend on the chosen server. Refill applies only to guaranteed services.",
+      "<b>11. Deposits & Payments:</b> Always transfer using the exact network and keep your TxID/receipt. Transfers below the minimum are not credited.",
+      "<b>12. Internal Balance Transfers:</b> User-to-user balance transfers are instant and irreversible. Always confirm the recipient ID first.",
+      "<b>13. Pricing & Stock Availability:</b> All prices are in USD ($) and may adjust automatically with provider costs and live stock.",
+      "<b>14. Technical Errors & Delays:</b> Failed automated orders refund to your wallet immediately. For delayed orders, contact Support with your order ID.",
+      "<b>15. Privacy & Fair Use:</b> Keep your API key confidential. Fraud, chargebacks, or multi-account abuse result in permanent suspension.",
+    ];
+    return [
+      "💠  <b>𝐓 𝐨 𝐩 𝐒 𝐈 𝐌</b>  💠",
+      FRAME,
+      "📜 <b>Usage Policy & Terms of Service</b>",
+      "<i>Tap the box below to expand and read all 15 policies:</i>",
+      "",
+      `<blockquote expandable>${clauses.join("\n\n")}</blockquote>`,
+      "",
+      FRAME,
+      "✅ <b>By continuing to use TopSIM, you agree to all terms above.</b>",
+    ].join("\n");
   }
 
-  return vaultCard(
-    "📋 سياسة الاستخدام",
-    [
-      "1. الخدمات المتاحة حالياً: أرقام تيليجرام جاهزة، أرقام واتساب جاهزة، وخدمة الرشق.",
-      "2. عند شراء رقم جاهز يمكنك إلغاء الطلب قبل وصول الكود واسترجاع كامل الرصيد فوراً.",
-      "3. يرجى التأكد من صحة الرابط وأنه عام قبل تأكيد أي طلب رشق (لا يمكن الاسترجاع بعد البدء).",
-      "4. تحويل الرصيد بين الحسابات فوري ولا يمكن التراجع عنه بعد التأكيد.",
-      "5. يمنع استخدام البوت في أي نشاط مخالف، وقد يؤدي ذلك لإيقاف الحساب.",
-    ],
-    "لأي استفسار أو مساعدة يمكنك التواصل مع الدعم الفني."
-  );
+  const clauses = [
+    "<b>1. الموافقة على الشروط:</b> استخدامك للبوت يُعد موافقة تلقائية وكاملة على جميع السياسات الموضحة أدناه.",
+    "<b>2. نطاق الخدمات:</b> أرقام تيليجرام وواتساب جاهزة، رشق الحسابات، نجوم تيليجرام، اشتراكات بريميوم، شحن الألعاب والتطبيقات، اشتراكات البرامج، والبطائق الرقمية.",
+    "<b>3. الأرقام الجاهزة (قبل الكود):</b> يمكنك إلغاء الطلب واسترجاع كامل الرصيد فوراً وبشكل تلقائي قبل وصول كود التفعيل.",
+    "<b>4. الأرقام الجاهزة (بعد الكود):</b> بمجرد وصول كود التفعيل يُعتبر الطلب مكتملاً ونهائياً ولا يمكن إلغاؤه أو استرداده.",
+    "<b>5. مسؤولية الحظر بعد التفعيل:</b> البوت غير مسؤول عن حظر الرقم بسبب الرسائل المزعجة، تغيير الإعدادات سريعاً، استخدام VPN سيئ، أو مخالفة سياسات التطبيق.",
+    "<b>6. حماية الحساب بعد الاستلام:</b> يُنصح فوراً بتفعيل التحقق بخطوتين (2FA) وإضافة بريد استرداد فور تسجيل الدخول لحماية حسابك.",
+    "<b>7. شحن الألعاب والتطبيقات والبطائق:</b> تحقق من رقم الـ ID والمنطقة (Server) بدقة قبل التأكيد؛ أي خطأ في البيانات المدخلة غير قابل للاسترجاع.",
+    "<b>8. النجوم واشتراكات بريميوم:</b> تأكد من صحة @اليوزرنيم قبل الدفع؛ بعد الإرسال التلقائي لا يمكن الإلغاء أو الاستبدال أو تعديل المستلم.",
+    "<b>9. شروط الرشق (SMM):</b> يجب أن يكون الحساب أو المنشور عاماً (Public)؛ لا تعويض للروابط الخاصة أو المحذوفة أو التي تغيّر يوزرها أثناء التنفيذ.",
+    "<b>10. النقص والضمان (Refill):</b> سرعة التنفيذ والضمان تخضع لوصف السيرفر المختار، ويُنفّذ التعويض فقط للخدمات المذكور بها ضمان صريح.",
+    "<b>11. الشحن والإيداع:</b> حوّل عبر الشبكة الصحيحة فقط واحتفظ برقم العملية (TxID) أو الإيصال؛ لا تُقبل التحويلات الأقل من الحد الأدنى.",
+    "<b>12. تحويل الرصيد بين الحسابات:</b> التحويل الداخلي فوري ونهائي ولا يمكن التراجع عنه بعد التأكيد؛ تحقق من آيدي المستلم قبل الإرسال.",
+    "<b>13. الأسعار والمخزون:</b> جميع الأسعار والأرصدة موحدة بالدولار ($ USD) وقد تتغير تلقائياً حسب توفر المخزون وتكلفة المزودين.",
+    "<b>14. الأعطال وتأخر التنفيذ:</b> عند فشل أي طلب تلقائياً يُعاد المبلغ لمحفظتك فوراً؛ وإن تأخر التسليم تواصل مع الدعم مرفقاً برقم الطلب.",
+    "<b>15. الخصوصية والاستخدام العادل:</b> مفاتيح API وبيانات حسابك مسؤوليتك السرية؛ يمنع التحايل أو تعدد الحسابات الوهمية، وأي مخالفة تؤدي لإيقاف الحساب نهائياً.",
+  ];
+  return [
+    "💠  <b>𝐓 𝐨 𝐩 𝐒 𝐈 𝐌</b>  💠",
+    FRAME,
+    "📜 <b>سياسة الاستخدام والشروط الرسمية</b>",
+    "<i>اضغط على المربع أدناه لعرض جميع البنود (15 بنداً):</i>",
+    "",
+    `<blockquote expandable>${clauses.join("\n\n")}</blockquote>`,
+    "",
+    FRAME,
+    "✅ <b>باستمرارك في استخدام TopSIM فأنت توافق على جميع البنود أعلاه.</b>",
+  ].join("\n");
 }
 
 function buildMoreText(lang) {
   if (lang === "en") {
     return vaultCard(
-      "🎛 More Options",
+      "🎛 <b>More Options & Settings</b>",
       [
-        "Access referral earnings, settings, language selection, official channels, and bot statistics.",
+        "Manage your referral rewards, general settings, language, official channels, and live platform tools.",
+        "Every section is organized below by priority for fast access.",
       ],
-      "Choose an option below."
+      "⬇️ Choose a section below ⬇️"
     );
   }
 
   return vaultCard(
-    "🎛 المزيد من الخيارات",
+    "🎛 <b>المزيد من الخيارات والإعدادات</b>",
     [
-      "يمكنك من هنا الوصول إلى نظام الإحالة والربح، الإعدادات، تغيير اللغة، القنوات الرسمية وإحصائيات البوت.",
+      "تحكّم في برنامج الإحالة والأرباح، الإعدادات العامة، لغة البوت، القنوات الرسمية، والإحصائيات بكل سهولة.",
+      "تم ترتيب الأقسام عمودياً حسب الأولوية للوصول السريع.",
     ],
     "⬇️ اختر القسم المطلوب من الأزرار أدناه ⬇️"
   );
@@ -795,9 +854,31 @@ module.exports = {
   },
   buildDigitalHubText,
   buildApiKeyText,
+  buildPolicyText,
+  buildMoreText,
+  getPolicyBannerUrl,
   sendPolicyMenu: (bot, chatId, user, options = {}) => {
     const lang = getUserLang(user);
-    return sendOrEditMessage(bot, chatId, buildPolicyText(lang), getPolicyMenuKeyboard(lang), options.messageId, "sendPolicyMenu");
+    const bannerUrl = getPolicyBannerUrl();
+    const extraOptions = bannerUrl
+      ? {
+          linkPreviewOptions: {
+            is_disabled: false,
+            url: bannerUrl,
+            prefer_large_media: true,
+            show_above_text: true,
+          },
+        }
+      : {};
+    return sendOrEditMessage(
+      bot,
+      chatId,
+      buildPolicyText(lang),
+      getPolicyMenuKeyboard(lang),
+      options.messageId,
+      "sendPolicyMenu",
+      extraOptions
+    );
   },
   sendMoreMenu: (bot, chatId, user, options = {}) => {
     const lang = getUserLang(user);
